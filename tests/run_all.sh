@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Pełny zestaw testów, po trzy sesje naraz (~2 min). Wymaga KDE (kwin_wayland, spectacle) i środowiska w .dev/venv:
+#   uv venv --python 3.13 .dev/venv && uv pip install --python .dev/venv/bin/python -r packaging/requirements.txt pytest
+cd "$(dirname "$0")/.." || exit 1
+py=$PWD/.dev/venv/bin/python out=$(mktemp -d); fail=0
+export out py
+one() { # nazwa, opcje sesji, skrypt i argumenty
+  local name=$1 opts=$2; shift 2
+  # shellcheck disable=SC2086
+  tests/nested.sh $opts "$out/$name" "$py" "$@" > "$out/$name.txt" 2>&1; echo $? > "$out/$name.rc"
+}
+unit() { PYTHONPATH=.:tests QT_QPA_PLATFORM=offscreen "$py" -m pytest tests -q -p no:cacheprovider > "$out/unit.txt" 2>&1; echo $? > "$out/unit.rc"; }
+x11() { QT_QPA_PLATFORM=xcb one "$@"; }
+jobs=(
+  "unit"
+  "one overlay-1 '-t 50' tests/e2e_overlay.py toggle chat drag_and_remember resize mini pin_off to_full"
+  "one overlay-2 '-t 50' tests/e2e_overlay.py over_fullscreen blur_hides new_from_hidden new_and_rebind"
+  "x11 x11 '-t 60' tests/e2e_overlay.py toggle chat drag_and_remember resize over_fullscreen new_from_hidden new_and_rebind"
+  "one czat '-t 50' tests/e2e_full.py markdown long_stream stop_and_continue races edit_and_variants draft_survives memory"
+  "one wejscie '-t 50' tests/e2e_full.py clipboard drag_drop shot_region shot_whole"
+  "one bez-myszy '-t 50' tests/e2e_full.py markdown gamepad keyboard_only touch settings_pages"
+  "one monitory '-n 2 -t 40' tests/e2e_monitors.py"
+  "one zarzadzanie '-t 50' tests/e2e_manage.py"
+  "one tryb-gry '-t 30' tests/e2e_manage.py game_mode"
+  "one plan '-t 40' tests/e2e_plan.py"
+  "one ekran '-t 50' tests/e2e_look.py"
+  "one portfel '-t 40' tests/e2e_wallet.py"
+  "one 800p '-s 1280x800 -t 40' tests/e2e_views.py"
+  "one 1080p '-s 1920x1080 -t 40' tests/e2e_views.py"
+  "one 1440p '-s 2560x1440 -t 40' tests/e2e_views.py"
+  "one 4k '-s 3840x2160 -t 40' tests/e2e_views.py"
+)
+for job in "${jobs[@]}"; do
+  while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n; done
+  eval "$job" &
+done
+wait
+for rc in "$out"/*.rc; do
+  name=$(basename "$rc" .rc); txt=$out/$name.txt
+  if [ "$(cat "$rc")" = 0 ] && ! grep -q '^BŁĄD\|: BŁĄD' "$txt"; then echo "OK    $name"; else fail=1; echo "BŁĄD  $name"; grep -E '^BŁĄD|: BŁĄD|failed|Error|przekroczono' "$txt" | head -5; fi
+done
+echo "Logi i zrzuty: $out"; exit $fail

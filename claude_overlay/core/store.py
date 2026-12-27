@@ -1,0 +1,350 @@
+"""Repozytorium danych: rozmowy, wiadomości (drzewo), projekty, foldery, szkice."""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from . import db
+
+MAX_TITLE = 200
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+def auto_title(text: str) -> str:
+    line = next((s for s in (re.sub(r"^[#>*\-\s`]+", "", raw).strip() for raw in text.splitlines()) if s), "")
+    return line if len(line) <= 60 else line[:59].rsplit(" ", 1)[0] + "…"
+
+
+class Store:
+    def __init__(self, directory: Path):
+        self.directory = directory
+        directory.mkdir(parents=True, exist_ok=True)
+        directory.chmod(0o700)
+        self.path = directory / "history.sqlite3"
+        self._lock = threading.RLock()
+        self.con = db.connect(self.path)
+        self.recover()
+
+    def close(self) -> None:
+        with self._lock:
+            self.con.close()
+
+    @contextmanager
+    def tx(self) -> Iterator[Any]:
+        with self._lock:
+            if self.con.in_transaction:
+                yield self.con
+                return
+            self.con.execute("BEGIN IMMEDIATE")
+            try:
+                yield self.con
+            except BaseException:
+                self.con.execute("ROLLBACK")
+                raise
+            self.con.execute("COMMIT")
+
+    def _all(self, sql: str, *args: Any) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.con.execute(sql, args)]
+
+    def _one(self, sql: str, *args: Any) -> dict | None:
+        with self._lock:
+            row = self.con.execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+    def recover(self) -> int:
+        """Po awarii odpowiedzi w toku stają się przerwanymi; zapisany fragment zostaje."""
+        with self.tx() as con:
+            return con.execute("UPDATE messages SET status='interrupted' WHERE status='streaming'").rowcount
+
+    # ---- rozmowy -------------------------------------------------------------
+    def create_conversation(self, project_id: str | None = None, model: str | None = None, folder_id: str | None = None,
+                            params: dict | None = None) -> dict:
+        cid, now = new_id(), time.time()
+        with self.tx() as con:
+            con.execute("INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now))
+        return self.conversation(cid)
+
+    def conversation(self, cid: str) -> dict:
+        row = self._one("SELECT * FROM conversations WHERE id=?", cid)
+        if not row:
+            raise KeyError("Rozmowa nie istnieje")
+        row["params"] = json.loads(row["params"])
+        return row
+
+    def conversations(self, archived: bool = False) -> list[dict]:
+        return self._all("""SELECT c.id,c.title,c.project_id,c.folder_id,c.model,c.pinned,c.favorite,c.archived,c.created_at,c.updated_at,c.opened_at
+            FROM conversations c WHERE c.archived=? AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
+            ORDER BY c.updated_at DESC""", int(archived))
+
+    def last_conversation(self) -> str | None:
+        row = self._one("""SELECT id FROM conversations c WHERE archived=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
+                           ORDER BY opened_at DESC LIMIT 1""")
+        return row["id"] if row else None
+
+    _EDITABLE = {"title": str, "project_id": (str, type(None)), "folder_id": (str, type(None)), "model": (str, type(None)),
+                 "pinned": bool, "favorite": bool, "archived": bool, "params": dict}
+
+    def update_conversation(self, cid: str, changes: dict) -> dict:
+        self.conversation(cid)
+        fields = []
+        for key, value in changes.items():
+            if key not in self._EDITABLE or not isinstance(value, self._EDITABLE[key]):
+                raise ValueError(f"Nie można zmienić pola {key}")
+            if key == "title":
+                value = value.strip()[:MAX_TITLE]
+                if not value:
+                    raise ValueError("Nazwa nie może być pusta")
+                fields.append(("title_auto", 0))
+            fields.append((key, json.dumps(value) if key == "params" else int(value) if isinstance(value, bool) else value))
+        if fields:
+            with self.tx() as con:
+                con.execute(f"UPDATE conversations SET {','.join(k + '=?' for k, _ in fields)} WHERE id=?", [v for _, v in fields] + [cid])
+        return self.conversation(cid)
+
+    def mark_opened(self, cid: str) -> None:
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET opened_at=? WHERE id=?", (time.time(), cid))
+
+    def delete_conversation(self, cid: str) -> None:
+        with self.tx() as con:
+            con.execute("DELETE FROM conversations WHERE id=?", (cid,))
+            con.execute("DELETE FROM drafts WHERE key=?", (cid,))
+
+    def delete_empty_conversations(self) -> None:
+        with self.tx() as con:
+            con.execute("""DELETE FROM conversations WHERE updated_at<? AND NOT EXISTS(SELECT 1 FROM messages WHERE conversation_id=conversations.id)
+                           AND NOT EXISTS(SELECT 1 FROM drafts WHERE key=conversations.id)""", (time.time() - 3600,))
+
+    def duplicate_conversation(self, cid: str, upto: str | None = None) -> dict:
+        """Kopiuje widoczną gałąź (opcjonalnie tylko do wskazanej wiadomości) do nowego wątku."""
+        src = self.conversation(cid)
+        path = self.thread(cid)
+        if upto:
+            ids = [m["id"] for m in path]
+            if upto not in ids:
+                raise KeyError("Wiadomość nie należy do tej gałęzi")
+            path = path[:ids.index(upto) + 1]
+        with self.tx():
+            conv = self.create_conversation(src["project_id"], src["model"], src["folder_id"], src["params"])
+            parent = None
+            for m in path:
+                parent = self.add_message(conv["id"], m["role"], m["text"], parent, [a["id"] for a in m["attachments"]], touch=False, **{
+                    k: m[k] for k in ("kind", "thinking", "blocks", "stop_reason", "error", "model", "usage", "prefix_hash")},
+                    status="interrupted" if m["status"] == "streaming" else m["status"])["id"]
+            title = f"{src['title'] or 'Rozmowa'} (kopia)"[:MAX_TITLE]
+            self.con.execute("UPDATE conversations SET title=?, title_auto=0 WHERE id=?", (title, conv["id"]))
+        return self.conversation(conv["id"])
+
+    # ---- wiadomości ----------------------------------------------------------
+    def add_message(self, cid: str, role: str, text: str = "", parent_id: str | None = None, attachments: list[str] | None = None,
+                    *, kind: str = "normal", status: str = "done", thinking: str = "", blocks: list | None = None, stop_reason: str | None = None,
+                    error: dict | None = None, model: str | None = None, usage: dict | None = None, prefix_hash: str | None = None,
+                    created_at: float | None = None, touch: bool = True) -> dict:
+        mid, now = new_id(), created_at or time.time()
+        with self.tx() as con:
+            con.execute("""INSERT INTO messages(id,conversation_id,parent_id,role,kind,text,thinking,blocks,status,stop_reason,error,model,usage,prefix_hash,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (mid, cid, parent_id, role, kind, text, thinking, _dump(blocks), status, stop_reason,
+                                                           _dump(error), model, _dump(usage), prefix_hash, now))
+            con.executemany("INSERT INTO message_attachments VALUES(?,?,?)", [(mid, a, i) for i, a in enumerate(attachments or [])])
+            con.execute("UPDATE conversations SET leaf_id=? WHERE id=?", (mid, cid))
+            if touch:
+                con.execute("UPDATE conversations SET updated_at=?, opened_at=? WHERE id=?", (now, now, cid))
+            if role == "user" and kind == "normal":
+                title = auto_title(text)
+                if not title and attachments:
+                    row = con.execute("SELECT name FROM attachments WHERE id=?", (attachments[0],)).fetchone()
+                    title = row["name"] if row else ""
+                con.execute("UPDATE conversations SET title=? WHERE id=? AND title_auto=1 AND title=''", (title or "Nowa rozmowa", cid))
+        return self.message(mid)
+
+    def update_message(self, mid: str, **changes: Any) -> None:
+        allowed = {"text", "thinking", "blocks", "status", "stop_reason", "error", "model", "usage", "prefix_hash"}
+        assert set(changes) <= allowed
+        values = [_dump(v) if k in ("blocks", "error", "usage") else v for k, v in changes.items()]
+        with self.tx() as con:
+            con.execute(f"UPDATE messages SET {','.join(k + '=?' for k in changes)} WHERE id=?", values + [mid])
+
+    def attach(self, mid: str, attachment: str) -> None:
+        with self.tx() as con:
+            con.execute("INSERT INTO message_attachments SELECT ?,?,COALESCE(MAX(position)+1,0) FROM message_attachments WHERE message_id=?", (mid, attachment, mid))
+
+    def message(self, mid: str) -> dict:
+        row = self._one("SELECT * FROM messages WHERE id=?", mid)
+        if not row:
+            raise KeyError("Wiadomość nie istnieje")
+        return self._hydrate([row])[0]
+
+    def _hydrate(self, rows: list[dict]) -> list[dict]:
+        for row in rows:
+            for key in ("blocks", "error", "usage"):
+                row[key] = json.loads(row[key]) if row[key] else None
+            row["attachments"] = self._all("""SELECT a.* FROM message_attachments ma JOIN attachments a ON a.id=ma.attachment_id
+                                              WHERE ma.message_id=? ORDER BY ma.position""", row["id"])
+        return rows
+
+    def thread(self, cid: str, leaf: str | None = None) -> list[dict]:
+        """Aktywna gałąź od korzenia do liścia, z informacją o wariantach (rodzeństwie)."""
+        leaf = leaf or self.conversation(cid)["leaf_id"]
+        rows = self._all("""WITH RECURSIVE up(id,depth) AS (SELECT ?,0 UNION ALL
+              SELECT m.parent_id,depth+1 FROM messages m JOIN up ON m.id=up.id WHERE m.parent_id IS NOT NULL)
+              SELECT m.* FROM messages m JOIN up ON m.id=up.id WHERE m.conversation_id=? ORDER BY up.depth DESC""", leaf, cid)
+        siblings: dict[str | None, list[str]] = {}
+        for r in self._all("SELECT id,parent_id FROM messages WHERE conversation_id=? ORDER BY created_at,rowid", cid):
+            siblings.setdefault(r["parent_id"], []).append(r["id"])
+        for row in self._hydrate(rows):
+            row["variants"] = siblings[row["parent_id"]]
+        return rows
+
+    def select_variant(self, cid: str, mid: str) -> None:
+        """Przełącza na wskazany wariant i schodzi do najnowszego potomka."""
+        if self.message(mid)["conversation_id"] != cid:
+            raise KeyError("Wiadomość nie należy do tej rozmowy")
+        leaf = mid
+        while child := self._one("SELECT id FROM messages WHERE parent_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", leaf):
+            leaf = child["id"]
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET leaf_id=? WHERE id=?", (leaf, cid))
+
+    # ---- wyszukiwanie --------------------------------------------------------
+    def search(self, query: str, limit: int = 60) -> list[dict]:
+        words = re.findall(r"\w+", db.fold(query))
+        if not words:
+            return []
+        match = " ".join(f'"{w}"*' for w in words)
+        out: dict[str, dict] = {}
+        for r in self._all("SELECT id,title,updated_at,archived FROM conversations WHERE instr(fold(title),fold(?))>0 ORDER BY updated_at DESC LIMIT ?", query.strip(), limit):
+            out[r["id"]] = {**r, "snippet": "", "message_id": None}
+        for r in self._all("""SELECT c.id,c.title,c.updated_at,c.archived,m.id AS message_id,
+                snippet(messages_fts,0,char(2),char(3),'…',14) AS snippet
+                FROM messages_fts JOIN messages m ON m.rowid=messages_fts.rowid JOIN conversations c ON c.id=m.conversation_id
+                WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?""", match, limit * 4):
+            hit = out.get(r["id"])
+            if hit is None:
+                out[r["id"]] = r
+            elif not hit["snippet"]:
+                hit.update(snippet=r["snippet"], message_id=r["message_id"])
+        return list(out.values())[:limit]
+
+    # ---- foldery i projekty --------------------------------------------------
+    def folders(self) -> list[dict]:
+        return self._all("SELECT * FROM folders ORDER BY fold(name)")
+
+    def save_folder(self, name: str, fid: str | None = None) -> dict:
+        name = name.strip()[:MAX_TITLE]
+        if not name:
+            raise ValueError("Nazwa folderu nie może być pusta")
+        with self.tx() as con:
+            if fid:
+                con.execute("UPDATE folders SET name=? WHERE id=?", (name, fid))
+            else:
+                fid = new_id()
+                con.execute("INSERT INTO folders VALUES(?,?,?)", (fid, name, time.time()))
+        return self._one("SELECT * FROM folders WHERE id=?", fid) or {}
+
+    def delete_folder(self, fid: str) -> None:
+        with self.tx() as con:
+            con.execute("DELETE FROM folders WHERE id=?", (fid,))
+
+    def projects(self) -> list[dict]:
+        return self._all("""SELECT p.*, (SELECT count(*) FROM conversations c WHERE c.project_id=p.id) AS chats,
+                            (SELECT count(*) FROM project_files f WHERE f.project_id=p.id) AS files FROM projects p ORDER BY updated_at DESC""")
+
+    def project(self, pid: str) -> dict:
+        row = self._one("SELECT * FROM projects WHERE id=?", pid)
+        if not row:
+            raise KeyError("Projekt nie istnieje")
+        row["files"] = self._all("SELECT a.* FROM project_files f JOIN attachments a ON a.id=f.attachment_id WHERE f.project_id=? ORDER BY f.position", pid)
+        return row
+
+    def save_project(self, values: dict, pid: str | None = None) -> dict:
+        clean = {k: str(values[k]) for k in ("name", "description", "instructions", "context") if k in values}
+        if "name" in clean or not pid:
+            clean["name"] = clean.get("name", "").strip()[:MAX_TITLE]
+            if not clean["name"]:
+                raise ValueError("Projekt musi mieć nazwę")
+        now = time.time()
+        with self.tx() as con:
+            if not pid:
+                pid = new_id()
+                con.execute("INSERT INTO projects(id,name,created_at,updated_at) VALUES(?,?,?,?)", (pid, clean["name"], now, now))
+            for key, value in clean.items():
+                con.execute(f"UPDATE projects SET {key}=?, updated_at=? WHERE id=?", (value, now, pid))
+        return self.project(pid)
+
+    def delete_project(self, pid: str) -> None:
+        with self.tx() as con:  # rozmowy zostają, tracą tylko przypisanie
+            con.execute("DELETE FROM projects WHERE id=?", (pid,))
+
+    def set_project_files(self, pid: str, ids: list[str]) -> dict:
+        with self.tx() as con:
+            con.execute("DELETE FROM project_files WHERE project_id=?", (pid,))
+            con.executemany("INSERT INTO project_files VALUES(?,?,?)", [(pid, a, i) for i, a in enumerate(dict.fromkeys(ids))])
+            con.execute("UPDATE projects SET updated_at=? WHERE id=?", (time.time(), pid))
+        return self.project(pid)
+
+    # ---- załączniki i szkice -------------------------------------------------
+    def add_attachment(self, row: dict) -> dict:
+        row = {"id": new_id(), "created_at": time.time(), "width": None, "height": None, **row}
+        cols = ("id", "sha", "ext", "name", "kind", "mime", "size", "width", "height", "created_at")
+        with self.tx() as con:
+            con.execute(f"INSERT INTO attachments({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [row[c] for c in cols])
+        return self.attachment(row["id"])
+
+    def attachment(self, aid: str) -> dict:
+        row = self._one("SELECT * FROM attachments WHERE id=?", aid)
+        if not row:
+            raise KeyError("Załącznik nie istnieje")
+        return row
+
+    def orphan_attachments(self, older_than: float) -> list[dict]:
+        used = {a for d in self._all("SELECT attachments FROM drafts") for a in json.loads(d["attachments"])}
+        rows = self._all("""SELECT * FROM attachments a WHERE created_at<? AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE attachment_id=a.id)
+                            AND NOT EXISTS(SELECT 1 FROM project_files WHERE attachment_id=a.id)""", older_than)
+        return [r for r in rows if r["id"] not in used]
+
+    def drop_attachments(self, ids: list[str]) -> set[str]:
+        """Usuwa wpisy i zwraca skróty plików, do których nikt już się nie odwołuje."""
+        with self.tx() as con:
+            shas = {r["sha"] for i in ids if (r := con.execute("SELECT sha FROM attachments WHERE id=?", (i,)).fetchone())}
+            con.executemany("DELETE FROM attachments WHERE id=?", [(i,) for i in ids])
+            return {s for s in shas if not con.execute("SELECT 1 FROM attachments WHERE sha=?", (s,)).fetchone()}
+
+    def save_draft(self, key: str, text: str, attachments: list[str]) -> None:
+        with self.tx() as con:
+            if text or attachments:
+                con.execute("INSERT OR REPLACE INTO drafts VALUES(?,?,?,?)", (key, text, json.dumps(attachments), time.time()))
+            else:
+                con.execute("DELETE FROM drafts WHERE key=?", (key,))
+
+    def draft(self, key: str) -> dict:
+        row = self._one("SELECT * FROM drafts WHERE key=?", key)
+        if not row:
+            return {"text": "", "attachments": []}
+        marks = json.loads(row["attachments"])
+        found = [a for i in marks if (a := self._one("SELECT * FROM attachments WHERE id=?", i))]
+        return {"text": row["text"], "attachments": found}
+
+    def usage_total(self, cid: str) -> dict:
+        total = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+        for r in self._all("SELECT usage FROM messages WHERE conversation_id=? AND usage IS NOT NULL", cid):
+            u = json.loads(r["usage"])
+            total["input"] += u.get("input_tokens") or 0
+            total["output"] += u.get("output_tokens") or 0
+            total["cache_read"] += u.get("cache_read_input_tokens") or 0
+            total["cache_write"] += u.get("cache_creation_input_tokens") or 0
+        return total
+
+
+def _dump(value: Any) -> str | None:
+    return None if value is None else json.dumps(value, ensure_ascii=False)

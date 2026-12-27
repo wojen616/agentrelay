@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Atrapa Claude Code: ten sam protokół stream-json, bez sieci. Zapisuje, z czym ją uruchomiono."""
+import json
+import os
+import subprocess
+import sys
+import time
+
+
+def out(**d):
+    print(json.dumps(d), flush=True)
+
+
+here = os.path.dirname(os.path.abspath(sys.argv[0]))
+if sys.argv[1:3] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": True, "authMethod": os.environ.get("FAKE_AUTH", "claude.ai"), "subscriptionType": "pro"}))
+    sys.exit()
+message = json.loads(sys.stdin.readline())["message"]
+child = subprocess.Popen(["sleep", "60"])  # potomek, który też musi zniknąć po zatrzymaniu
+with open(os.path.join(here, "calls.jsonl"), "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "content": message["content"], "pids": [os.getpid(), child.pid], "cwd": os.listdir(".")}) + "\n")
+last = message["content"][-1]["text"]
+out(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY" if "KLUCZ" in last else "none")
+limit = {"status": "rejected" if "LIMIT" in last else "allowed", "resetsAt": 1798424400, "unifiedWindows": {"five_hour": {"utilization": .44, "resetsAt": 1798424400}, "seven_day": {"utilization": .07, "resetsAt": 1798725600}}}
+if "LIMIT" in last:
+    out(type="rate_limit_event", rate_limit_info=limit)
+    out(type="result", is_error=True, api_error_status=429, result="limit")
+elif "LOGIN" in last:
+    out(type="result", is_error=True, api_error_status=401, result="Please run /login")
+elif "PADNIJ" not in last:
+    ev = lambda **e: out(type="stream_event", event=e, parent_tool_use_id=None)
+    ev(type="message_start", message={"model": sys.argv[sys.argv.index("--model") + 1]})
+    ev(type="content_block_start", index=0, content_block={"type": "thinking"})
+    ev(type="content_block_delta", index=0, delta={"type": "thinking_delta", "thinking": "Myślę."})
+    ev(type="content_block_start", index=1, content_block={"type": "text"})
+    for i in range(200 if "WOLNO" in last else 3):
+        ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": f"plan{i} "})
+        time.sleep(.05)
+    ev(type="message_delta", delta={"stop_reason": "end_turn"})
+    out(type="rate_limit_event", rate_limit_info=limit)
+    out(type="result", is_error=False, stop_reason="end_turn", usage={"input_tokens": 5, "output_tokens": 7, "cache_read_input_tokens": 3, "service_tier": "standard"})
+child.kill()

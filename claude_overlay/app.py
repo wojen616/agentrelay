@@ -1,0 +1,334 @@
+"""Spina moduły w całość i zarządza cyklem życia aplikacji."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import tempfile
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Callable
+
+from PySide6.QtCore import QObject, QTimer, Signal, qVersion
+from PySide6.QtGui import QGuiApplication, QIcon
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from . import APP_ID, APP_NAME, __version__, paths
+from .config import Config
+from .core import transfer
+from .core.media import Media
+from .core.secrets import Vault
+from .core.store import Store
+from .desktop import integration
+from .desktop.dbus import Bus
+from .desktop.desktop import Desktop, migrate_directory
+from .desktop.gamepad import Gamepads
+from .desktop.kwin import KWin
+from .desktop.shortcuts import Shortcuts
+from .desktop.windows import TITLES, Windows
+from .providers import claude_code
+from .providers.registry import provider_for
+from .services import api
+from .services.engine import Engine
+
+log = logging.getLogger(__name__)
+
+
+def in_game_mode() -> bool:
+    return "gamescope" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower() or bool(os.environ.get("GAMESCOPE_WAYLAND_DISPLAY"))
+
+
+class App(QObject):
+    _event = Signal(str, object, str)
+    _done = Signal(object, object)
+    command = Signal(str)
+
+    def __init__(self, qt: QApplication, bus: Bus | None):
+        super().__init__()
+        self.qt, self.bus = qt, bus
+        self.icon = QIcon.fromTheme(APP_ID, QIcon(str(paths.WEB_DIR / "icon.svg")))
+        self.config = Config()
+        self.game_mode = in_game_mode()
+        self.pool = ThreadPoolExecutor(6, "rpc")
+        self.vault = Vault()
+        self.key_loaded = False
+        self._event.connect(self._deliver)
+        self._done.connect(lambda fn, result: fn(result))
+        self.engine = Engine(self.config, self.vault, self.emit, self.grab_screen)
+        self.eye = False  # celowo nie przeżywa zamknięcia aplikacji
+        self.plan = {"installed": False, "ready": False, "type": ""}
+        self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
+        self.open_store()
+        self.current: str | None = self.store.last_conversation()
+
+        self.kwin = KWin(bus, TITLES)
+        self.windows = Windows(self)
+        self.desktop = Desktop(self, bus)
+        self.shortcuts = Shortcuts(self.config, bus)
+        self.shortcuts.triggered.connect(self.trigger)
+        self.command.connect(self.trigger)
+        self.gamepads = Gamepads(self.config.__getitem__, self.windows.any_active)
+        self.gamepads.button.connect(self._pad)
+        self.gamepads.scroll.connect(lambda v: self._to_active("pad_scroll", {"value": v}))
+        self.gamepads.changed.connect(lambda: self.emit("gamepads", {"names": self.gamepads.names()}))
+        self.tray: QSystemTrayIcon | None = None
+        self.tray_available = False
+        qt.aboutToQuit.connect(self.shutdown)
+
+    def open_store(self) -> None:
+        self.store = Store(self.config.data_dir())
+        self.media = Media(self.store, self.config.__getitem__)
+        self.engine.bind(self.store, self.media)
+
+    def start(self, command: str) -> None:
+        if self.bus:
+            self.bus.expose("Command", self.command.emit)
+            self.bus.expose("WindowState", self.windows.kwin_state)
+            self.bus.expose("WindowGeometry", self._geometry)
+            self.bus.start()
+        self.kwin.refresh()
+        self.shortcuts.apply()
+        self.gamepads.start()
+        self._build_tray()
+        self.trigger("full" if self.game_mode and command == "hidden" else command)
+        if command == "hidden":
+            QTimer.singleShot(1500, lambda: self.windows.get("overlay"))  # pierwsze Ctrl+Space ma być natychmiastowe
+        QTimer.singleShot(8000, lambda: self.background(self._housekeeping))
+        self.background(self._refresh_models)
+
+    def _geometry(self, role: str, raw: str) -> None:
+        self.windows.remember(role, json.loads(raw))
+
+    def _build_tray(self) -> None:
+        if self.game_mode or not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        menu = QMenu()
+        for text, action in (("Pokaż nakładkę", "show"), ("Pełne okno", "full"), ("Nowa rozmowa", "new"), ("Pokaż Claude ekran", "look"), ("Screenshot do Claude", "screenshot")):
+            menu.addAction(text, lambda a=action: self.trigger(a))
+        menu.addSeparator()
+        menu.addAction("Zakończ", self.quit)
+        self.tray = QSystemTrayIcon(self.icon, self)
+        self.tray.setToolTip(APP_NAME)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(lambda reason: self.trigger("toggle") if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+        self.tray.show()
+        self._menu = menu
+        self.tray_available = True
+
+    # ---- polecenia (skróty, wiersz poleceń, zasobnik) --------------------------
+    def trigger(self, action: str) -> None:
+        w = self.windows
+        if action == "toggle":
+            w.show("full") if self.game_mode else w.toggle()
+        elif action == "show":
+            w.show("full" if self.game_mode else "overlay")
+        elif action == "mini":
+            w.set_mode("mini")
+        elif action == "full":
+            w.hide("overlay")
+            w.show("full")
+        elif action == "new":
+            self._send(self._target(), "new_chat", {})
+        elif action == "screenshot":
+            self.desktop.take_screenshot("region")
+        elif action == "look":
+            self.background(self.grab_screen, self._looked)
+        elif action == "clipboard":
+            target = self._target()
+            # W Wayland schowek widzi tylko okno z fokusem, więc czekamy, aż KWin go nada.
+            self._when_active(target, lambda: self._send(target, "harvest", self.desktop.read_clipboard()))
+        elif action == "search":
+            self._send(self._target(prefer="full"), "search", {})
+        elif action == "quit":
+            self.quit()
+        elif action != "hidden":
+            log.warning("Nieznane polecenie %s", action)
+
+    def _target(self, prefer: str = "overlay"):
+        focused = self.windows.focused()
+        if focused and focused.isActiveWindow():
+            return focused
+        return self.windows.show("full" if self.game_mode else prefer)
+
+    def _send(self, window, name: str, payload: dict) -> None:
+        self.emit(name, payload, window.role)
+
+    def _when_active(self, window, fn: Callable[[], None], tries: int = 25) -> None:
+        if window.isActiveWindow() or tries == 0:
+            fn()
+        else:
+            QTimer.singleShot(40, lambda: self._when_active(window, fn, tries - 1))
+
+    def show_shot(self, attachment: dict) -> None:
+        window = self.windows.ensure_visible()
+        self._send(window, "shot", attachment)
+
+    def grab_screen(self) -> dict:
+        """Zrzut ekranu jako gotowy załącznik. Czeka na wynik, więc nie wolno wołać z wątku głównego."""
+        result: Future = Future()
+        self._done.emit(self.desktop.grab, result)
+        return result.result(40)
+
+    def _looked(self, result) -> None:
+        window = self.windows.ensure_visible()
+        if isinstance(result, Exception):
+            self._send(window, "toast", {"text": str(result) or "Nie udało się zrobić zrzutu ekranu", "kind": "error"})
+        else:
+            self._send(window, "look", result)
+
+    def _pad(self, button: str) -> None:
+        if self.desktop.shooter.selectors:
+            self.desktop.shooter.pad(button)
+        else:
+            self._to_active("pad", {"button": button})
+
+    def _to_active(self, name: str, payload: dict) -> None:
+        for w in self.windows.items.values():
+            if w.isActiveWindow():
+                w.send(name, payload)
+
+    # ---- zdarzenia i zadania w tle -------------------------------------------
+    def emit(self, name: str, payload: Any, role: str = "") -> None:
+        """Bezpieczne z każdego wątku."""
+        self._event.emit(name, payload, role)
+
+    def _deliver(self, name: str, payload: Any, role: str) -> None:
+        for w in self.windows.items.values():
+            if not role or w.role == role:
+                w.send(name, payload)
+
+    def background(self, work: Callable[[], Any], then: Callable[[Any], None] | None = None) -> None:
+        def run() -> None:
+            try:
+                result = work()
+            except Exception as exc:
+                if then is None:
+                    log.exception("Zadanie w tle nie powiodło się")
+                result = exc
+            if then:
+                self._done.emit(then, result)
+        self.pool.submit(run)
+
+    def _housekeeping(self) -> None:
+        self.store.delete_empty_conversations()
+        self.media.collect_garbage()
+        if self.config["data.auto_backup"]:
+            transfer.auto_backup(self.store, self.media, self.config["data.backup_keep"])
+
+    @property
+    def models(self) -> list[dict]:
+        """Najpierw modele z planu; modele API, gdy jest klucz albo gdy nie ma innego wyjścia."""
+        plan = [asdict(m) for m in self.engine.provider("plan").default_models()] if self.plan["ready"] else []
+        api_ready = self.vault.peek("anthropic") or os.environ.get("ANTHROPIC_API_KEY")
+        return plan + (self.api_models if api_ready or not plan else [])
+
+    def refresh_plan(self) -> None:
+        self.plan = claude_code.status()
+
+    def _refresh_models(self) -> None:
+        self.refresh_plan()
+        key = self.vault.get("anthropic")  # może czekać na odblokowanie magazynu haseł
+        self.key_loaded = True
+        self.adopt_plan()
+        self.emit("models", self.models)
+        self.emit("key", api.key_state(self))
+        if not key and not os.environ.get("ANTHROPIC_API_KEY"):
+            return
+        try:
+            self.set_models(self.engine.fetch_models())
+        except Exception as exc:
+            log.info("Lista modeli niedostępna (%s), używam wbudowanej", type(exc).__name__)
+
+    def set_models(self, models: list[dict]) -> None:
+        if models:
+            self.api_models = models
+            self.emit("models", self.models)
+
+    def adopt_plan(self) -> None:
+        """Bez klucza API jedyną działającą drogą jest plan, więc ustawiamy jego model jako domyślny."""
+        has_key = self.vault.peek("anthropic") or os.environ.get("ANTHROPIC_API_KEY")
+        if self.plan["ready"] and not has_key and provider_for(self.config["claude.model"]) != "plan":
+            self.config.set("claude.model", self.models[0]["id"])
+            self.emit("settings", self.config.all())
+
+    # ---- ustawienia i dane ---------------------------------------------------
+    def settings_changed(self, changed: set[str]) -> None:
+        if changed & {"shortcuts.keys", "shortcuts.global"}:
+            self.shortcuts.apply()
+        if "gamepad.enabled" in changed:
+            self.gamepads.start()
+        self.windows.apply_settings(changed)
+        self.emit("settings", self.config.all())
+
+    def _require_idle(self) -> None:
+        if self.engine.active():
+            raise ValueError("Najpierw zatrzymaj trwające odpowiedzi")
+
+    def restore_backup(self, source: Path) -> None:
+        self._require_idle()
+        current = self.store.directory
+        with tempfile.TemporaryDirectory(dir=current) as tmp:
+            staged = Path(tmp)
+            transfer.unpack_backup(source, staged)
+            transfer.backup(self.store, self.media, current / "backups" / "przed-przywroceniem.zip")
+            self.store.close()
+            try:
+                for name in ("history.sqlite3", "history.sqlite3-wal", "history.sqlite3-shm"):
+                    (current / name).unlink(missing_ok=True)
+                shutil.move(staged / "history.sqlite3", current / "history.sqlite3")
+                shutil.copytree(staged / "attachments", current / "attachments", dirs_exist_ok=True) if (staged / "attachments").exists() else None
+            finally:
+                self.open_store()
+        self._reloaded()
+
+    def move_data(self, parent: Path) -> str:
+        self._require_idle()
+        target = parent / APP_ID
+        source = self.store.directory
+        if target.exists():
+            raise ValueError(f"Folder {target} już istnieje")
+        if target.is_relative_to(source):
+            raise ValueError("Nie można przenieść danych do ich własnego podfolderu")
+        self.store.close()
+        try:
+            migrate_directory(source, target)
+            self.config.set("data.dir", str(target))
+        finally:
+            self.open_store()
+        self._reloaded()
+        return str(source)
+
+    def _reloaded(self) -> None:
+        self.current = self.store.last_conversation()
+        for w in self.windows.items.values():
+            w.load()
+
+    def diagnostics(self) -> dict:
+        platform = QGuiApplication.platformName()
+        return {
+            "Wersja": __version__, "Qt": qVersion(), "Sesja": f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / {platform}",
+            "Tryb gry": "tak" if self.game_mode else "nie",
+            "Sterowanie oknami": "KWin (pełne)" if self.kwin.loaded else "X11 (natywne)" if platform == "xcb" else "ograniczone: kompozytor nie pozwala ustawić pozycji ani warstwy",
+            "Skróty globalne": {"kglobalaccel": "KGlobalAccel", "portal": "portal GlobalShortcuts", "none": "niedostępne — przypisz w systemie polecenie claude-overlay --toggle"}[self.shortcuts.backend],
+            "Zrzuty ekranu": self.desktop.shooter.capture.backend, "Zasobnik": "tak" if self.tray_available else "nie",
+            "Claude Code": f"zalogowany (plan {self.plan['type'] or '?'})" if self.plan["ready"] else "bez logowania claude.ai" if self.plan["installed"] else "nie znaleziono",
+            "Magazyn haseł": "dostępny" if self.vault.persistent else "niedostępny (klucz tylko w pamięci)",
+            "Kontrolery": ", ".join(self.gamepads.names()) or "brak", "Klawiatura Steam": "tak" if integration.steam_running() else "Steam nie działa",
+            "Monitory": ", ".join(f"{s.name()} {s.geometry().width()}×{s.geometry().height()} @{s.devicePixelRatio():g}x" for s in QGuiApplication.screens()),
+        }
+
+    def quit(self) -> None:
+        self.qt.quit()
+
+    def shutdown(self) -> None:
+        log.info("Zamykanie")
+        self.gamepads.stop()
+        self.shortcuts.close()
+        self.kwin.close()
+        self.engine.shutdown()
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        self.store.close()
+        if self.bus:
+            self.bus.close()

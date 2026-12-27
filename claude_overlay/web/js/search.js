@@ -1,0 +1,26 @@
+import { act, debounce, dialog, h } from "./dom.js";
+import { call } from "./rpc.js";
+import { open } from "./state.js";
+
+const mark = (s) => s.split(/(\x02[^\x03]*\x03)/).map((part) => part.startsWith("\x02") ? h("mark", part.slice(1, -1)) : part);
+let current = null;
+
+export function openSearch(chat) {
+  if (current) return current.focus();
+  const d = dialog("Szukaj w historii", { onclose: () => { current = null; } });
+  const input = h("input", { type: "search", placeholder: "Słowa z tytułu lub treści…", "aria-label": "Szukaj" });
+  const results = h("div.results");
+  let ticket = 0;
+  const run = act(async () => {
+    const mine = ++ticket, hits = await call("chat.search", { query: input.value });
+    if (mine !== ticket) return;
+    results.replaceChildren(...hits.map((hit) => h("button.result", { type: "button", onclick: act(async () => { d.close(); await open(hit.id); if (hit.message_id) chat.scrollTo(hit.message_id); }) },
+      h("b", hit.title), hit.archived ? h("small", " archiwum") : null, hit.snippet && h("span", mark(hit.snippet)), h("small", new Date(hit.updated_at * 1000).toLocaleDateString("pl")))),
+    ...(input.value.trim() && !hits.length ? [h("p.muted", "Brak wyników.")] : []));
+  });
+  input.addEventListener("input", debounce(run, 150));
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); const first = results.querySelector("button"); e.key === "Enter" ? first?.click() : first?.focus(); } });
+  d.body.append(input, results);
+  input.focus();
+  current = input;
+}

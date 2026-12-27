@@ -1,0 +1,278 @@
+"""Silnik generowania: pętla asyncio we własnym wątku, więc interfejs nigdy nie czeka na sieć."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+from contextlib import aclosing
+from dataclasses import asdict
+from typing import Any, Callable
+
+from ..config import Config
+from ..core.media import Media
+from ..core.secrets import Vault
+from ..core.store import Store
+from ..providers.base import Provider, ProviderError, Request, Turn
+from ..providers.registry import PROVIDERS, provider_for
+from . import look
+
+log = logging.getLogger(__name__)
+CONTINUE_PROMPT = "Kontynuuj swoją poprzednią odpowiedź dokładnie od miejsca, w którym się urwała. Nie powtarzaj wcześniejszej treści i nie dodawaj wstępu."
+UI_INTERVAL = 0.04
+SAVE_INTERVAL = 1.0
+
+
+class Busy(RuntimeError):
+    pass
+
+
+class Engine:
+    def __init__(self, config: Config, vault: Vault, emit: Callable[[str, dict], None], grab: Callable[[], dict] | None = None):
+        self.config, self.vault, self.emit, self.grab = config, vault, emit, grab
+        self.store: Store
+        self.media: Media
+        self.providers: dict[str, Provider] = {}
+        self.tasks: dict[str, asyncio.Task] = {}
+        self._reserved: set[str] = set()
+        self._lock = threading.Lock()
+        self.live: dict[str, dict[str, str]] = {}  # treść już wysłana do okien; baza bywa o sekundę starsza
+        self.limits: dict[str, str] = {}
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self._run, name="engine", daemon=True)
+        self.thread.start()
+
+    def bind(self, store: Store, media: Media) -> None:
+        self.store, self.media = store, media
+
+    def _run(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_forever()
+
+    def provider(self, pid: str) -> Provider:
+        if pid not in self.providers:
+            self.providers[pid] = PROVIDERS[pid](self.config.__getitem__, lambda: self.vault.get(pid),
+                                                 lambda a: self.media.b64(a), lambda a: self.media.read(a).decode("utf-8"))
+        return self.providers[pid]
+
+    def submit(self, coro):
+        return asyncio.run_coroutine_threadsafe(coro, self.loop)
+
+    def active(self) -> list[str]:
+        with self._lock:
+            return list(self._reserved)
+
+    # ---- operacje ------------------------------------------------------------
+    def _reserve(self, cid: str) -> None:
+        with self._lock:
+            if cid in self._reserved:
+                raise Busy("W tej rozmowie trwa już generowanie odpowiedzi")
+            self._reserved.add(cid)
+
+    def _start(self, cid: str, prepare: Callable[[], str]) -> dict:
+        """Rezerwuje rozmowę, zapisuje dane wejściowe i dopiero potem rusza z siecią."""
+        self._reserve(cid)
+        try:
+            parent = prepare()
+            conv = self.store.conversation(cid)
+            model = conv["model"] or self.config["claude.model"]
+            reply = self.store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
+        except BaseException:
+            with self._lock:
+                self._reserved.discard(cid)
+            raise
+
+        def launch() -> None:
+            task = self.tasks[cid] = self.loop.create_task(self._generate(cid, parent, reply["id"], model))
+            task.add_done_callback(lambda _: self._release(cid, reply["id"]))
+        self.loop.call_soon_threadsafe(launch)
+        return reply
+
+    def send(self, cid: str, text: str, attachments: list[str]) -> dict:
+        if not text.strip() and not attachments:
+            raise ValueError("Wiadomość jest pusta")
+        return self._start(cid, lambda: self.store.add_message(cid, "user", text, self.store.conversation(cid)["leaf_id"], attachments)["id"])
+
+    def edit(self, cid: str, mid: str, text: str, attachments: list[str]) -> dict:
+        original = self._own(cid, mid, "user")
+        if not text.strip() and not attachments:
+            raise ValueError("Wiadomość jest pusta")
+        return self._start(cid, lambda: self.store.add_message(cid, "user", text, original["parent_id"], attachments)["id"])
+
+    def retry(self, cid: str, mid: str) -> dict:
+        original = self._own(cid, mid, "assistant")
+        return self._start(cid, lambda: original["parent_id"])
+
+    def resume(self, cid: str) -> dict:
+        leaf = self.store.message(self.store.conversation(cid)["leaf_id"])
+        if leaf["role"] != "assistant" or not leaf["text"].strip():
+            raise ValueError("Nie ma odpowiedzi do kontynuowania")
+        return self._start(cid, lambda: self.store.add_message(cid, "user", CONTINUE_PROMPT, leaf["id"], kind="continue")["id"])
+
+    def _own(self, cid: str, mid: str, role: str) -> dict:
+        m = self.store.message(mid)
+        if m["conversation_id"] != cid or m["role"] != role or role == "assistant" and not m["parent_id"]:
+            raise ValueError("Niepoprawna wiadomość")
+        return m
+
+    def stop(self, cid: str) -> None:
+        def cancel() -> None:
+            if task := self.tasks.get(cid):
+                task.cancel()
+        self.loop.call_soon_threadsafe(cancel)
+
+    def stop_all(self, timeout: float = 5) -> None:
+        async def wait() -> None:
+            tasks = list(self.tasks.values())
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            self.submit(wait()).result(timeout)
+        except Exception:
+            log.warning("Nie wszystkie zadania zakończyły się na czas")
+
+    def shutdown(self) -> None:
+        self.stop_all()
+        for p in self.providers.values():
+            try:
+                self.submit(p.close()).result(2)
+            except Exception:
+                pass
+        try:
+            self.submit(self.loop.shutdown_asyncgens()).result(2)
+        except Exception:
+            pass
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(2)
+
+    def _release(self, cid: str, mid: str) -> None:
+        """Biegnie zawsze, także gdy zadanie anulowano, zanim zdążyło wystartować."""
+        self.tasks.pop(cid, None)
+        self.live.pop(mid, None)
+        if self.store.message(mid)["status"] == "streaming":
+            self.store.update_message(mid, status="stopped")
+        with self._lock:
+            self._reserved.discard(cid)
+        self.emit("generation", {"conversation": cid, "message": mid, "state": "finished"})
+
+    # ---- generowanie ---------------------------------------------------------
+    def build_request(self, cid: str, leaf: str, model: str) -> Request:
+        conv = self.store.conversation(cid)
+        params = conv["params"]
+        system, files = [self.config["claude.system"]], []
+        if conv["project_id"]:
+            project = self.store.project(conv["project_id"])
+            system += [project["instructions"], project["context"] and f"Kontekst projektu „{project['name']}”:\n{project['context']}"]
+            files = project["files"]
+        system.append(params.get("system", ""))
+        if self.grab and self.config["claude.can_look"]:
+            system.append(look.PROMPT)
+        turns = [Turn(m["role"], m["text"], m["attachments"], m["blocks"], m["prefix_hash"], m["model"]) for m in self.store.thread(cid, leaf)]
+        return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
+                       context_files=files, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
+                       effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],
+                       fallback=self.config["claude.fallback"])
+
+    async def _generate(self, cid: str, parent: str, mid: str, model: str) -> None:
+        text: list[str] = []
+        thinking: list[str] = []
+        pending = {"text": "", "thinking": ""}
+        sent = {"text": 0, "thinking": 0}  # pozycje w jednostkach UTF-16, jak długość napisu w JavaScript
+        last_ui = last_save = time.monotonic()
+        self.emit("generation", {"conversation": cid, "message": mid, "state": "started"})
+
+        def add(kind: str, part: str) -> None:
+            if part:
+                (text if kind == "text" else thinking).append(part)
+                pending[kind] += part
+
+        def flush() -> None:
+            if pending["text"] or pending["thinking"]:
+                self.live[mid] = {"text": "".join(text), "thinking": "".join(thinking)}
+                self.emit("delta", {"conversation": cid, "message": mid, **pending, "at": dict(sent)})
+                for k, part in pending.items():
+                    sent[k] += len(part.encode("utf-16-le", "surrogatepass")) // 2
+                pending.update(text="", thinking="")
+
+        async def ticker() -> None:  # końcówka porcji nie może czekać na następny token
+            while True:
+                await asyncio.sleep(UI_INTERVAL * 2)
+                flush()
+
+        result: dict[str, Any] = {}
+        tick = asyncio.create_task(ticker())
+        try:
+            pid = provider_for(model)
+            if pid == "anthropic":
+                await asyncio.to_thread(self.vault.get, pid)  # ewentualne okno odblokowania nie może wstrzymać pętli
+            for attempt in range(2):
+                request = await asyncio.to_thread(self.build_request, cid, parent, model)
+                # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
+                watcher = look.Watcher() if look.PROMPT in request.system else None
+                async with aclosing(self.provider(pid).stream(request)) as events:
+                    async for event in events:
+                        if event.type in ("text", "thinking"):
+                            add(event.type, watcher.feed(event.text) if watcher and event.type == "text" else event.text)
+                            if watcher and watcher.found:
+                                break
+                            now = time.monotonic()
+                            if now - last_ui >= UI_INTERVAL:
+                                flush()
+                                last_ui = now
+                            if now - last_save >= SAVE_INTERVAL:  # przywracanie po awarii
+                                self.store.update_message(mid, text="".join(text), thinking="".join(thinking))
+                                last_save = now
+                        elif event.type == "start":
+                            result["prefix_hash"] = event.data["prefix_hash"]
+                            if event.data["limits"]:
+                                self.limits = {**self.limits, **event.data["limits"]}
+                                self.emit("limits", self.limits)
+                        elif event.type == "limits":
+                            self.limits = {**self.limits, **event.data}
+                            self.emit("limits", self.limits)
+                        elif event.type in ("phase", "notice"):
+                            self.emit(event.type, {"conversation": cid, "message": mid, "text": event.text})
+                        elif event.type == "final":
+                            d = event.data
+                            result.update(status="done", blocks=d["blocks"], stop_reason=d["stop_reason"], model=d["model"], usage=d["usage"])
+                            if d["stop_reason"] == "refusal":
+                                result["error"] = {"kind": "refusal", "retryable": False, "message": "Model odmówił odpowiedzi na to zapytanie."}
+                if watcher:
+                    add("text", watcher.rest())
+                if not watcher or not watcher.found:
+                    break
+                if attempt or self.store.message(parent)["kind"] != "normal":
+                    raise ProviderError("request", "Claude nie odczytał zrzutu ekranu. Spróbuj ponownie.", retryable=True)
+                flush()
+                self.emit("phase", {"conversation": cid, "message": mid, "text": "look"})
+                try:
+                    shot = await asyncio.to_thread(self.grab)
+                except Exception as exc:
+                    log.warning("Zrzut dla modelu nieudany: %s", type(exc).__name__)
+                    raise ProviderError("screen", "Claude chciał zobaczyć ekran, ale nie udało się zrobić zrzutu.", retryable=True) from None
+                self.store.attach(parent, shot["id"])
+                self.emit("thread", {"conversation": cid})
+                self.emit("phase", {"conversation": cid, "message": mid, "text": "wait"})
+                for part, key in ((text, "text"), (thinking, "thinking")):
+                    if part:
+                        add(key, "\n\n")
+        except asyncio.CancelledError:
+            result = {"status": "stopped"}
+        except ProviderError as exc:
+            log.warning("Generowanie nieudane: %s (request-id %s)", exc.info["kind"], exc.info["request_id"])
+            result = {"status": "error", "error": exc.info}
+        except Exception as exc:
+            log.exception("Błąd silnika") if not isinstance(exc, (KeyError, OSError)) else log.error("Błąd danych: %s", type(exc).__name__)
+            message = "Nie można odczytać załącznika z dysku." if isinstance(exc, OSError) else "Wewnętrzny błąd aplikacji. Szczegóły są w logu."
+            result = {"status": "error", "error": {"kind": "internal", "message": message, "retryable": True}}
+        finally:
+            tick.cancel()
+            flush()
+            try:
+                self.store.update_message(mid, text="".join(text), thinking="".join(thinking), **(result if "status" in result else {"status": "interrupted"}))
+            except Exception:
+                log.exception("Nie zapisano końcowego stanu odpowiedzi")
+
+    def fetch_models(self) -> list[dict]:
+        return [asdict(m) for m in self.submit(self.provider("anthropic").models()).result(60)]

@@ -1,0 +1,34 @@
+// Podgląd zrzutów: kilka z rzędu, a potem decyzja, dokąd trafią.
+import { act, dialog, h, iconButton } from "./dom.js";
+import { call } from "./rpc.js";
+import { fresh, state } from "./state.js";
+
+let shots = [], open = null;
+
+export function addShot(attachment, composer) {
+  shots.push(attachment);
+  if (open) return draw(composer);
+  const d = dialog("Screenshot", { wide: true, onclose: () => { open = null; if (!keep) shots = []; keep = false; } });
+  let keep = false;
+  open = { d, keep: () => { keep = true; } };
+  draw(composer);
+}
+
+function draw(composer) {
+  const { d, keep } = open;
+  const finish = (isNew) => act(async () => {
+    const list = shots;
+    shots = [];
+    d.close();
+    if (isNew) await fresh();
+    composer.add(list);
+    composer.focus();
+  });
+  const primary = h("button.button.primary", { type: "button", onclick: finish(false) }, state.messages.length ? "Dodaj do rozmowy" : "Dodaj do wiadomości");
+  d.body.replaceChildren(
+    h("div.shots", { class: shots.length === 1 ? "single" : "" }, shots.map((a, i) => h("figure", h("img", { src: `co://media/full/${a.id}`, alt: `Screenshot ${i + 1}` }), h("figcaption", `${a.width}×${a.height}`),
+      iconButton("trash", "Usuń", () => { shots.splice(i, 1); shots.length ? draw(composer) : d.close(); }, "remove")))),
+    h("div.actions", h("button.button", { type: "button", onclick: act(() => { keep(); d.close(); return call("shot.take", { mode: "region" }); }) }, "Kolejny screenshot"), h("span.grow"),
+      state.messages.length ? h("button.button", { type: "button", onclick: finish(true) }, "Nowa rozmowa") : null, primary));
+  primary.focus();
+}

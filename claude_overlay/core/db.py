@@ -1,0 +1,104 @@
+"""Połączenie SQLite, schemat i migracje."""
+from __future__ import annotations
+
+import logging
+import sqlite3
+import unicodedata
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+# Każdy element to jedna migracja; PRAGMA user_version = liczba zastosowanych.
+MIGRATIONS = ["""
+CREATE TABLE projects(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE folders(id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL);
+CREATE TABLE attachments(
+  id TEXT PRIMARY KEY, sha TEXT NOT NULL, ext TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+  mime TEXT NOT NULL, size INTEGER NOT NULL, width INTEGER, height INTEGER, created_at REAL NOT NULL);
+CREATE TABLE project_files(
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  attachment_id TEXT NOT NULL REFERENCES attachments(id), position INTEGER NOT NULL,
+  PRIMARY KEY(project_id, attachment_id));
+CREATE TABLE conversations(
+  id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', title_auto INTEGER NOT NULL DEFAULT 1,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL,
+  model TEXT, params TEXT NOT NULL DEFAULT '{}', leaf_id TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL, updated_at REAL NOT NULL, opened_at REAL NOT NULL);
+CREATE INDEX conversations_updated ON conversations(updated_at DESC);
+-- Wiadomości tworzą drzewo: edycja lub ponowienie dodaje rodzeństwo zamiast kasować historię.
+CREATE TABLE messages(
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role IN ('user','assistant')), kind TEXT NOT NULL DEFAULT 'normal',
+  text TEXT NOT NULL DEFAULT '', thinking TEXT NOT NULL DEFAULT '', blocks TEXT,
+  status TEXT NOT NULL DEFAULT 'done', stop_reason TEXT, error TEXT, model TEXT, usage TEXT,
+  prefix_hash TEXT, created_at REAL NOT NULL);
+CREATE INDEX messages_conversation ON messages(conversation_id, created_at);
+CREATE INDEX messages_parent ON messages(parent_id);
+CREATE TABLE message_attachments(
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  attachment_id TEXT NOT NULL REFERENCES attachments(id), position INTEGER NOT NULL,
+  PRIMARY KEY(message_id, position));
+CREATE INDEX message_attachments_att ON message_attachments(attachment_id);
+CREATE TABLE drafts(key TEXT PRIMARY KEY, text TEXT NOT NULL, attachments TEXT NOT NULL, updated_at REAL NOT NULL);
+-- „ł” nie rozkłada się na literę i znak, więc remove_diacritics go nie obejmuje; zamieniamy je sami.
+CREATE VIRTUAL TABLE messages_fts USING fts5(text, content='messages', content_rowid='rowid',
+  tokenize="unicode61 remove_diacritics 2", prefix='2 3');
+CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, replace(replace(new.text,'ł','l'),'Ł','L')); END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, replace(replace(old.text,'ł','l'),'Ł','L')); END;
+CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, replace(replace(old.text,'ł','l'),'Ł','L'));
+  INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, replace(replace(new.text,'ł','l'),'Ł','L')); END;
+"""]
+
+
+def fold(text: str | None) -> str:
+    """Postać do porównań: bez wielkości liter i znaków diakrytycznych."""
+    plain = unicodedata.normalize("NFKD", (text or "").casefold().replace("ł", "l"))
+    return "".join(c for c in plain if not unicodedata.combining(c))
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    con = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.create_function("fold", 1, fold, deterministic=True)
+    con.execute("PRAGMA journal_mode=WAL")
+    # FULL: zatwierdzona wiadomość przetrwa także nagłe odcięcie zasilania.
+    con.execute("PRAGMA synchronous=FULL")
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA busy_timeout=5000")
+    migrate(con)
+    path.chmod(0o600)
+    return con
+
+
+def migrate(con: sqlite3.Connection) -> None:
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise RuntimeError("Baza pochodzi z nowszej wersji aplikacji. Zaktualizuj Claude Overlay.")
+    for number, script in enumerate(MIGRATIONS[version:], version + 1):
+        log.info("Migracja bazy do wersji %d", number)
+        con.executescript(f"BEGIN; {script} PRAGMA user_version={number}; COMMIT;")
+
+
+def check_file(path: Path) -> None:
+    """Rzuca ValueError, jeżeli plik nie jest zdrową bazą Claude Overlay."""
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("Baza w kopii jest uszkodzona")
+            con.execute("SELECT count(*) FROM conversations").fetchone()
+            if con.execute("PRAGMA user_version").fetchone()[0] > len(MIGRATIONS):
+                raise ValueError("Kopia pochodzi z nowszej wersji aplikacji")
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        raise ValueError(f"To nie jest baza Claude Overlay: {exc}") from exc

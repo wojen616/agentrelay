@@ -1,0 +1,59 @@
+# Architektura
+
+## Wybór technologii
+
+Python 3.13 + PySide6 + Qt WebEngine + oficjalny SDK `anthropic`. Interfejs to moduły ES bez etapu budowania.
+
+**Dlaczego nie Tauri.** Wymaga WebKitGTK, którego SteamOS nie ma, a partycja systemowa jest tylko do odczytu. Nie rozwiązuje też głównego problemu, czyli okien w Wayland. Qt ma koła binarne instalowane w katalogu domowym, natywną integrację z Plasmą i własny silnik strony. Ceną jest rozmiar (ok. 850 MB) i pamięć (ok. 300–400 MB).
+
+## Moduły
+
+| Katalog | Rola |
+|---|---|
+| `core/` | SQLite (`db`, `store`), załączniki (`media`), klucze (`secrets`), eksport, import i kopie (`transfer`) |
+| `providers/` | wspólny interfejs modeli (`base`), rejestr, implementacja Anthropic |
+| `services/` | `engine`: generowanie w osobnym wątku asyncio; `api`: metody dostępne dla interfejsu |
+| `desktop/` | okna, KWin, skróty, screenshoty, kontroler, D-Bus, schowek, autostart, Steam |
+| `web/` | interfejs; `vendor/` zawiera marked, highlight.js, KaTeX i DOMPurify wraz z licencjami |
+| `app.py` | łączy moduły, obsługuje polecenia i zasobnik |
+
+**Nowy dostawca modeli**: klasa z `providers/base.py` (`stream`, `models`, `close`) dopisana do `registry.py`. Identyfikator modelu ma wtedy postać `dostawca:model`.
+
+## Najważniejsze decyzje
+
+**Plan zamiast API** (`providers/claude_code.py`). Subskrypcji nie da się użyć przez Messages API, więc aplikacja uruchamia oficjalny `claude -p` w trybie `stream-json`. Zasady tej ścieżki:
+- Nie dotykamy tokenów. Ze środowiska usuwane są zmienne `ANTHROPIC_*` i `CLAUDE*`, a gdy program zgłosi użycie klucza API, zapytanie jest przerywane, żeby nie naliczyć opłat.
+- Program działa bez narzędzi, hooków, MCP, ustawień użytkownika i zapisu sesji, w pustym katalogu.
+- CLI przyjmuje tylko nową wiadomość, więc historia trafia do jej treści jako kolejne tury. Zapis tur jest stały, dzięki czemu działa pamięć podręczna, a edycja i warianty nie wymagają sesji CLI.
+- Zatrzymanie odpowiedzi kończy całą grupę procesów.
+- Kompromis: poprzedni tok rozumowania nie wraca do modelu, a protokół CLI może się zmienić w nowszej wersji Claude Code.
+
+**Okna w Wayland.** Klient nie może ustawić swojej pozycji, warstwy ani fokusu. Robi to skrypt KWin (`kwin.js`), który przez D-Bus pyta aplikację o stan i działa tylko na oknach jej procesu. Poza KDE na X11 używane są zwykłe funkcje okien, a na innych kompozytorach Wayland ograniczenie jest opisane w Diagnostyce.
+KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt uruchamia dlatego `Scripting.start`, a nie ścieżka z numerem.
+
+**Skróty.** KGlobalAccel w Plasmie, portal GlobalShortcuts gdzie indziej. Zajętego skrótu aplikacja nie przejmuje.
+
+**Rozmowa jest drzewem.** Edycja i ponowienie tworzą wariant obok, nic nie jest nadpisywane. `conversations.leaf_id` wskazuje widoczną gałąź.
+
+**Trwałość.** WAL i `synchronous=FULL`. Odpowiedź jest zapisywana co sekundę w trakcie strumienia; po awarii dostaje status „przerwana” i można ją kontynuować. Szkic wiadomości też jest w bazie.
+
+**Zrzut na prośbę modelu** (`services/look.py`). Claude Code działa bez narzędzi i tak ma zostać, więc model prosi o zrzut umówionym znacznikiem w tekście, tak samo w obu ścieżkach. Silnik wyłapuje znacznik ze strumienia, robi zrzut, dopina go do wiadomości użytkownika i pyta ponownie, najwyżej raz na odpowiedź. Koszt: dwa zapytania zamiast jednego.
+
+**Strumień a zrzut stanu.** Zdarzenia i odpowiedzi wywołań przychodzą niezależnie, więc każda porcja tekstu niesie swoją pozycję, a otwarcie rozmowy scala zrzut z tym, co już nadeszło (`web/js/state.js`).
+
+**Bloki myślenia.** API wiąże je z dokładną treścią rozmowy. Odsyłamy je, dopóki skrót poprzedzającej treści się zgadza; przy błędzie 400 zapytanie jest raz ponawiane bez nich.
+
+**„Kontynuuj”** to ukryta wiadomość użytkownika, bo obecne modele nie przyjmują zaczętej odpowiedzi asystenta. Z tego samego powodu nie ma „temperatury”; jej rolę pełni wysiłek (`effort`).
+
+## Bezpieczeństwo
+
+- Strona nie ma dostępu do sieci (CSP i filtr żądań); z API łączy się tylko Python.
+- Odpowiedzi modelu przechodzą przez DOMPurify; HTML i zdalne obrazy nie są renderowane.
+- Interfejs nie widzi ścieżek plików, dostaje jednorazowe żetony.
+- Załączniki są sprawdzane po zawartości, nie po rozszerzeniu, i mają limity rozmiaru.
+- Logi są filtrowane z kluczy; wyjątki dostawcy zapisywane są bez treści komunikatu.
+- Zależności są przypięte sumami SHA-256 (`packaging/requirements.txt`).
+
+## Testy
+
+`tests/nested.sh` uruchamia prawdziwy KWin bez monitora, z osobnym D-Bus i katalogami. `fakeinput.py` wstrzykuje klawisze, mysz i dotyk przez kompozytor, więc skróty i fokus przechodzą zwykłą drogą. `mock_api.py` udaje Messages API razem z jego regułami walidacji.

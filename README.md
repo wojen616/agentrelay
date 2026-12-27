@@ -1,0 +1,111 @@
+# Claude Overlay
+
+Desktopowy klient Claude z nakładką dostępną nad każdą aplikacją. Powstał dla SteamOS (Desktop Mode, Plasma/Wayland), działa też na innych dystrybucjach x86_64 z KDE Plasma 6.
+
+- **Pełne okno**: historia, projekty, foldery, czat, panel kontekstu.
+- **Nakładka**: `Ctrl+Space` nad dowolnym oknem; zapamiętuje pozycję i rozmiar.
+- **Tryb mini**: samo pole tekstowe i ostatnia odpowiedź.
+
+Co zostało sprawdzone, a co nie: [docs/STATUS.md](docs/STATUS.md). Jak to jest zbudowane: [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md).
+
+## Instalacja
+
+```bash
+packaging/install.sh               # opcje: --desktop (ikona na pulpicie)  --autostart  --steam  --no-start
+```
+
+Bez `sudo` i bez zmian w partycji systemowej. Skrypt pobiera własnego Pythona i biblioteki (ok. 250 MB, na dysku ok. 850 MB) i sprawdza ich sumy kontrolne. Aktualizacje SteamOS niczego nie usuwają, bo wszystko leży w katalogu domowym:
+
+| Co | Gdzie |
+|---|---|
+| Program | `~/.local/opt/claude-overlay` |
+| Polecenie | `~/.local/bin/claude-overlay` |
+| Rozmowy, załączniki, kopie | `~/.local/share/claude-overlay` (można przenieść w ustawieniach) |
+| Ustawienia | `~/.config/claude-overlay/settings.json` |
+| Log bez treści rozmów i kluczy | `~/.local/state/claude-overlay/claude-overlay.log` |
+
+## Połączenie z Claude
+
+### Plan Claude (domyślnie)
+
+Jeśli na komputerze jest [Claude Code](https://code.claude.com/docs) zalogowany Twoim kontem claude.ai, aplikacja sama go wykryje i niczego nie trzeba ustawiać. W przeciwnym razie uruchom w terminalu `claude`, wpisz `/login`, a potem w aplikacji wybierz **Ustawienia → Claude → Sprawdź ponownie**.
+
+- Rozmowy zużywają ten sam limit co claude.ai i Claude Code. Wykorzystanie widać w panelu kontekstu.
+- Domyślny model to Sonnet 5.6. Opus i Fable zużywają limit szybciej.
+- Aplikacja uruchamia niezmieniony program `claude` i nie ma dostępu do logowania. Działa on bez narzędzi, więc nie czyta plików i nie wykonuje poleceń.
+- To rozwiązanie do własnego użytku. Anthropic nie pozwala udostępniać innym aplikacji, która korzysta z ich logowania do planu; do tego służy klucz API.
+
+### Klucz API (opcjonalnie)
+
+1. Utwórz klucz w [Claude Console](https://platform.claude.com/settings/keys).
+2. Wklej go w **Ustawienia → Claude → Zapisz i sprawdź**.
+
+Klucz trafia do systemowego magazynu haseł (KWallet lub inny Secret Service). Gdy magazyn jest niedostępny, klucz żyje tylko do zamknięcia aplikacji; nigdy nie ląduje w pliku. Zamiast klucza można użyć zmiennej `ANTHROPIC_API_KEY` albo `ant auth login` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
+
+API jest rozliczane osobno, za zużyte tokeny, na koncie w Console. Zalogowanie do claude.ai nie daje dostępu tej aplikacji. Zużycie rozmowy widać w panelu kontekstu.
+
+Wśród modeli API Claude Opus 5.6 wymaga w organizacji 30-dniowej retencji danych. Przy zerowej retencji wybierz Claude Opus 5.5. Domyślnie włączony jest też **model zastępczy**: gdy filtr bezpieczeństwa odrzuci zapytanie, API ponawia je na innym modelu (Ustawienia → Claude).
+
+## Skróty
+
+| Skrót | Działanie | Zasięg |
+|---|---|---|
+| Ctrl+Space | pokaż/ukryj nakładkę | cały system |
+| Ctrl+Shift+Space | nowa rozmowa | cały system |
+| Ctrl+Shift+S | screenshot | cały system |
+| Ctrl+Alt+Space | pokaż Claude ekran: zrzut od razu w wiadomości | cały system |
+| Ctrl+Shift+V | dodaj zawartość schowka | okno aplikacji |
+| Ctrl+Shift+F | szukaj w historii | okno aplikacji |
+| Enter, Ctrl+Enter | wyślij | okno aplikacji |
+| Escape | ukryj nakładkę | okno aplikacji |
+
+`Ctrl+Shift+V` i `Ctrl+Shift+F` domyślnie nie są globalne, bo zabrałyby wklejanie terminalom i szukanie edytorom. Przełącznik „globalny” jest przy każdym z nich w **Ustawienia → Skróty**; tam też zmienisz kombinacje. Konflikt z innym programem jest zgłaszany, a cudzy skrót nie jest przejmowany.
+
+Z terminala lub własnego skrótu: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --full | --quit`.
+
+### Claude widzi ekran
+
+- **Poproś zdaniem**, np. „zobacz na ekran, co tu robić?”. Claude poprosi aplikację o zrzut i dopiero wtedy odpowie. Wyłącznik: Ustawienia → Claude.
+- **Ikona oka** przy polu wiadomości dołącza świeży zrzut do każdej wiadomości, aż ją wyłączysz lub zamkniesz aplikację.
+- **Ctrl+Alt+Space** robi zrzut i otwiera nakładkę z gotowym załącznikiem.
+
+To pojedyncze zdjęcia. Nakładka chowa się na czas zrzutu, ale trafia na niego wszystko inne, co widać, także czat i powiadomienia. Zrzut trafia do Anthropic i zostaje w historii rozmowy. Przy kilku monitorach aplikacja bierze ten z nakładką, a gdy nakładka jest ukryta, wszystkie.
+
+## Steam i kontroler
+
+- **Dodanie do biblioteki**: Ustawienia → Nakładka → „Dodaj do Steam”, `install.sh --steam` albo w Steam: Gry → Dodaj grę spoza Steam → Claude Overlay.
+- **Kontroler**: uruchom aplikację ze Steam z układem „Gamepad”. A zatwierdza, B cofa, X przechodzi do pola tekstowego, Y otwiera klawiaturę ekranową, Start wysyła, LB/RB zmieniają rozmowę, LT/RT i prawa gałka przewijają. Mapowanie zmienisz w ustawieniach.
+- **Bez Steam w Desktop Mode** działa układ pulpitowy: D-pad jako strzałki, A jako Enter, B jako Esc.
+- **Dotyk**: Ustawienia → Wygląd → Gęstość „Dotykowa”.
+- **Tryb gry (gamescope)**: aplikacja działa jako osobne okno pełnoekranowe. Nakładki nad grą tam nie ma, bo gamescope nie udostępnia programom skrótów globalnych ani warstw.
+
+## Autostart
+
+Ustawienia → Nakładka → „Uruchamiaj z sesją Desktop Mode” albo `install.sh --autostart`.
+
+## Aktualizacja i odinstalowanie
+
+```bash
+packaging/install.sh               # z nowszych źródeł: podmienia program, dane zostają
+packaging/uninstall.sh             # usuwa program, zostawia rozmowy i ustawienia
+packaging/uninstall.sh --purge     # usuwa także rozmowy, ustawienia i klucz API
+```
+
+`uninstall.sh` znajdziesz też w `~/.local/opt/claude-overlay/app/packaging/`.
+
+## Gdy coś nie działa
+
+- **Skrót nie reaguje**: Ustawienia → Skróty pokazuje, czy jest aktywny i kto go zajął.
+- **Nakładka chowa się pod grą**: aktywne okno pełnoekranowe zasłania okna bez fokusu; `Ctrl+Space` przywołuje nakładkę z powrotem.
+- **„Claude Code nie jest zalogowany”**: uruchom `claude` w terminalu i wpisz `/login`.
+- **Klucz znika po restarcie**: magazyn haseł był zablokowany; odblokuj KWallet i zapisz klucz ponownie.
+- **Inne problemy**: Ustawienia → Diagnostyka oraz log.
+
+## Praca nad kodem
+
+```bash
+uv venv --python 3.13 .dev/venv
+uv pip install --python .dev/venv/bin/python -r packaging/requirements.txt pytest
+.dev/venv/bin/python -m claude_overlay --verbose
+tests/run_all.sh                   # izolowane sesje KWin, nie dotykają pulpitu ani danych
+```
