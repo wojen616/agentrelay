@@ -76,9 +76,15 @@ API usage is billed separately, per token. The key is stored in the system keyri
 
 A thread is a side chat next to the main one. Open it with the threads button in the header or **Reply in thread** in a message menu.
 
-- Claude knows the main chat up to the point where the thread was opened. Nothing from the thread goes back.
+- Claude knows the main chat up to the point where the thread was opened. Nothing from a thread you opened yourself goes back.
 - Main chat and thread can generate at the same time. Both can change files, so avoid giving them the same ones.
 - When a thread you are not looking at finishes, fails or needs permission, you get a notification and a dot on the threads button.
+
+## Tasks in projects
+
+In a project the main chat is for talking and handing out work. Claude sends each task to its own thread (up to 5 per reply, running in parallel) while you keep typing. When a thread finishes, a short result with an **Open thread** button is added to the main chat. Permission requests appear in the thread and the notification takes you there. A stopped or failed thread sends no result.
+
+Each thread is a separate session, so project tasks use up your plan limit faster.
 
 ## Queue and interjections
 

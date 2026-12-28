@@ -64,6 +64,10 @@ CREATE INDEX conversations_thread ON conversations(thread_of);
 """, """
 -- Folder z plikami projektu: katalog roboczy Claude w jego rozmowach (przy włączonym dostępie do plików).
 ALTER TABLE projects ADD COLUMN folder TEXT NOT NULL DEFAULT '';
+""", """
+-- Wątek z zadaniem zleconym przez Claude (task) i wiadomość z jego wynikiem w głównym czacie (ref = id wątku).
+ALTER TABLE conversations ADD COLUMN task INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN ref TEXT;
 """]
 
 

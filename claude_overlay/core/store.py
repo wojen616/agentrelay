@@ -68,7 +68,7 @@ class Store:
 
     # ---- rozmowy -------------------------------------------------------------
     def create_conversation(self, project_id: str | None = None, model: str | None = None, folder_id: str | None = None,
-                            params: dict | None = None, thread_of: str | None = None, anchor_id: str | None = None) -> dict:
+                            params: dict | None = None, thread_of: str | None = None, anchor_id: str | None = None, task: bool = False) -> dict:
         cid, now = new_id(), time.time()
         with self.tx() as con:
             if thread_of:
@@ -76,8 +76,8 @@ class Store:
                     raise ValueError("Wątek nie może mieć własnych wątków")
                 if self.message(anchor_id)["conversation_id"] != thread_of:
                     raise ValueError("Niepoprawna wiadomość")
-            con.execute("INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id))
+            con.execute("INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id,task) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id, int(task)))
         return self.conversation(cid)
 
     def conversation(self, cid: str) -> dict:
@@ -122,6 +122,9 @@ class Store:
         return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,count(m.id) AS count FROM conversations c
             JOIN messages m ON m.conversation_id=c.id AND m.kind!='continue' WHERE c.thread_of=? GROUP BY c.id ORDER BY c.created_at""", cid)
 
+    def reported(self, thread: str) -> bool:
+        return self._one("SELECT 1 AS found FROM messages WHERE ref=?", thread) is not None
+
     def mark_opened(self, cid: str) -> None:
         with self.tx() as con:
             con.execute("UPDATE conversations SET opened_at=? WHERE id=?", (time.time(), cid))
@@ -150,7 +153,7 @@ class Store:
             parent = None
             for m in path:
                 parent = self.add_message(conv["id"], m["role"], m["text"], parent, [a["id"] for a in m["attachments"]], touch=False, **{
-                    k: m[k] for k in ("kind", "thinking", "blocks", "stop_reason", "error", "model", "usage", "prefix_hash")},
+                    k: m[k] for k in ("kind", "thinking", "blocks", "stop_reason", "error", "model", "usage", "prefix_hash", "ref")},
                     status="interrupted" if m["status"] == "streaming" else m["status"])["id"]
             title = f"{src['title'] or 'Rozmowa'} (kopia)"[:MAX_TITLE]
             self.con.execute("UPDATE conversations SET title=?, title_auto=0 WHERE id=?", (title, conv["id"]))
@@ -160,12 +163,12 @@ class Store:
     def add_message(self, cid: str, role: str, text: str = "", parent_id: str | None = None, attachments: list[str] | None = None,
                     *, kind: str = "normal", status: str = "done", thinking: str = "", blocks: list | None = None, stop_reason: str | None = None,
                     error: dict | None = None, model: str | None = None, usage: dict | None = None, prefix_hash: str | None = None,
-                    created_at: float | None = None, touch: bool = True) -> dict:
+                    created_at: float | None = None, touch: bool = True, ref: str | None = None) -> dict:
         mid, now = new_id(), created_at or time.time()
         with self.tx() as con:
-            con.execute("""INSERT INTO messages(id,conversation_id,parent_id,role,kind,text,thinking,blocks,status,stop_reason,error,model,usage,prefix_hash,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (mid, cid, parent_id, role, kind, text, thinking, _dump(blocks), status, stop_reason,
-                                                           _dump(error), model, _dump(usage), prefix_hash, now))
+            con.execute("""INSERT INTO messages(id,conversation_id,parent_id,role,kind,text,thinking,blocks,status,stop_reason,error,model,usage,prefix_hash,created_at,ref)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (mid, cid, parent_id, role, kind, text, thinking, _dump(blocks), status, stop_reason,
+                                                           _dump(error), model, _dump(usage), prefix_hash, now, ref))
             con.executemany("INSERT INTO message_attachments VALUES(?,?,?)", [(mid, a, i) for i, a in enumerate(attachments or [])])
             con.execute("UPDATE conversations SET leaf_id=? WHERE id=?", (mid, cid))
             if touch:

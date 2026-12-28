@@ -17,7 +17,7 @@ from ..core.store import Store
 from ..providers.base import Provider, ProviderError, Request, Turn
 from ..providers.claude_code import describe
 from ..providers.registry import PROVIDERS, provider_for
-from . import look
+from . import dispatch, look
 
 log = logging.getLogger(__name__)
 CONTINUE_PROMPT = "Kontynuuj swoją poprzednią odpowiedź dokładnie od miejsca, w którym się urwała. Nie powtarzaj wcześniejszej treści i nie dodawaj wstępu."
@@ -47,6 +47,9 @@ class Engine:
         self.queue: dict[str, list[dict]] = {}  # wiadomości czekające na koniec odpowiedzi; żyją do zamknięcia aplikacji
         self.inboxes: dict[str, asyncio.Queue] = {}  # rozmowy, do których można się teraz wtrącić
         self.undelivered: dict[str, dict[str, str]] = {}  # wtrącenia jeszcze nieprzyjęte przez model
+        self.delegations: dict[str, list[tuple[str, str]]] = {}  # zadania z odpowiedzi, jeszcze bez wątków
+        self.reports: dict[str, list[tuple[str, str]]] = {}  # wyniki wątków czekające, aż główny czat skończy
+        self._posting = threading.RLock()  # wynik wątku nie może wejść w środek rozpoczynanej tury
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, name="engine", daemon=True)
         self.thread.start()
@@ -82,10 +85,11 @@ class Engine:
         """Rezerwuje rozmowę, zapisuje dane wejściowe i dopiero potem rusza z siecią."""
         self._reserve(cid)
         try:
-            parent = prepare()
-            conv = self.store.conversation(cid)
-            model = conv["model"] or self.config["claude.model"]
-            reply = self.store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
+            with self._posting:
+                parent = prepare()
+                conv = self.store.conversation(cid)
+                model = conv["model"] or self.config["claude.model"]
+                reply = self.store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
         except BaseException:
             with self._lock:
                 self._reserved.discard(cid)
@@ -110,6 +114,8 @@ class Engine:
 
     def retry(self, cid: str, mid: str) -> dict:
         original = self._own(cid, mid, "assistant")
+        if original["kind"] == "report":
+            raise ValueError("Wyniku wątku nie da się ponowić; ponów odpowiedź w wątku")
         return self._start(cid, lambda: original["parent_id"])
 
     def resume(self, cid: str) -> dict:
@@ -260,8 +266,48 @@ class Engine:
         self.emit("generation", {"conversation": cid, "message": mid, "state": "finished"})
         if left:
             self._queue_changed(cid)
+        tasks = self.delegations.pop(mid, [])
         if reply["status"] == "done" and not reply["error"]:  # po zatrzymaniu lub błędzie kolejka czeka na użytkownika
+            self._delegate(cid, mid, tasks)
+            self._report(cid, reply)
+        self._post_reports(cid)
+        if reply["status"] == "done" and not reply["error"]:
             self.dispatch(cid)
+
+    # ---- zadania w wątkach -----------------------------------------------------
+    def _delegate(self, cid: str, mid: str, tasks: list[tuple[str, str]]) -> None:
+        if not tasks:
+            return
+        conv = self.store.conversation(cid)
+        for title, body in tasks[:dispatch.LIMIT]:
+            try:
+                thread = self.store.create_conversation(conv["project_id"], conv["model"], params=conv["params"], thread_of=cid, anchor_id=mid, task=True)
+                self.store.update_conversation(thread["id"], {"title": title or "Zadanie"})
+                self.send(thread["id"], body, [])
+            except Exception:
+                log.exception("Nie otwarto wątku z zadaniem")
+        self.emit("thread", {"conversation": cid})
+
+    def _report(self, cid: str, reply: dict) -> None:
+        """Pierwsza udana odpowiedź w zleconym wątku trafia skrótem do głównego czatu."""
+        conv = self.store.conversation(cid)
+        if not conv["task"] or self.store.reported(cid):
+            return
+        parent = conv["thread_of"]
+        text = f"**Wątek „{conv['title']}” skończył.**\n\n{dispatch.summary(reply['text'])}".strip()
+        with self._posting:
+            if all(t != cid for t, _ in self.reports.get(parent, [])):
+                self.reports.setdefault(parent, []).append((cid, text))
+        self._post_reports(parent)
+
+    def _post_reports(self, cid: str) -> None:
+        with self._posting:
+            if cid in self._reserved or not self.reports.get(cid):
+                return
+            for thread, text in self.reports.pop(cid):
+                self.store.add_message(cid, "assistant", text, self.store.conversation(cid)["leaf_id"], kind="report", ref=thread)
+        self.emit("thread", {"conversation": cid})
+        self.emit("lists", {})
 
     # ---- generowanie ---------------------------------------------------------
     def build_request(self, cid: str, leaf: str, model: str) -> Request:
@@ -273,6 +319,8 @@ class Engine:
             system += [project["instructions"], project["context"] and f"Kontekst projektu „{project['name']}”:\n{project['context']}"]
             files, folder = project["files"], project["folder"]
         system.append(params.get("system", ""))
+        if conv["project_id"]:  # także w wątkach: ten sam początek zapytania trafia w pamięć podręczną
+            system.append(dispatch.PROMPT)
         if self.grab and self.config["claude.can_look"]:
             system.append(look.PROMPT)
         turn = lambda m: Turn(m["role"], m["text"], m["attachments"], m["blocks"], m["prefix_hash"], m["model"])
@@ -284,7 +332,7 @@ class Engine:
                     m = {**m, "blocks": None, "text": self.live.get(m["id"], m)["text"] or "(odpowiedź w toku)"}
                 base.append(turn(m))
             # Dopisek w treści, nie w instrukcji systemowej: początek zapytania zostaje ten sam co w głównym czacie i trafia w pamięć podręczną.
-            turns[0].text = f"{THREAD_NOTE}\n\n{turns[0].text}"
+            turns[0].text = f"{dispatch.TASK_NOTE if conv['task'] else THREAD_NOTE}\n\n{turns[0].text}"
             turns = base + turns
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
                        context_files=files, folder=folder, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
@@ -334,10 +382,15 @@ class Engine:
                         self.inboxes[cid] = request.inbox
                 # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
                 watcher = look.Watcher() if look.PROMPT in request.system else None
+                delegator = dispatch.Watcher() if dispatch.PROMPT in request.system and not self.store.conversation(cid)["thread_of"] else None
+                shown = delegator.feed if delegator else lambda part: part
                 async with aclosing(self.provider(pid).stream(request)) as events:
                     async for event in events:
                         if event.type in ("text", "thinking"):
-                            add(event.type, watcher.feed(event.text) if watcher and event.type == "text" else event.text)
+                            if event.type == "text":
+                                add("text", shown(watcher.feed(event.text) if watcher else event.text))
+                            else:
+                                add("thinking", event.text)
                             if watcher and watcher.found:
                                 break
                             now = time.monotonic()
@@ -372,8 +425,14 @@ class Engine:
                             if d["stop_reason"] == "refusal":
                                 result["error"] = {"kind": "refusal", "retryable": False, "message": "Model odmówił odpowiedzi na to zapytanie."}
                 if watcher:
-                    add("text", watcher.rest())
+                    add("text", shown(watcher.rest()))
+                if delegator:
+                    add("text", delegator.rest())
                 if not watcher or not watcher.found:
+                    if delegator and delegator.tasks:
+                        self.delegations[mid] = delegator.tasks
+                        if not "".join(text).strip():
+                            add("text", "Zlecam to w wątku.")
                     break
                 if attempt or self.store.message(parent)["kind"] != "normal":
                     raise ProviderError("request", "Claude nie odczytał zrzutu ekranu. Spróbuj ponownie.", retryable=True)

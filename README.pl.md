@@ -55,9 +55,15 @@ Wśród modeli API Claude Opus 5.6 wymaga w organizacji 30-dniowej retencji dany
 
 Wątek to rozmowa poboczna obok głównego czatu. Otworzysz go przyciskiem wątków w nagłówku albo przez **Odpowiedz w wątku** w menu wiadomości.
 
-- Claude zna główny czat do miejsca, w którym otwarto wątek. Z wątku nic do niego nie wraca.
+- Claude zna główny czat do miejsca, w którym otwarto wątek. Z ręcznie otwartego wątku nic do niego nie wraca.
 - Główny czat i wątek mogą pracować jednocześnie. Oba mogą zmieniać pliki, więc nie dawaj im tych samych.
 - Gdy wątek, na który nie patrzysz, skończy, padnie albo potrzebuje zgody, dostajesz powiadomienie i kropkę na przycisku wątków.
+
+## Zadania w projektach
+
+W projekcie główny czat służy do rozmowy i rozdzielania pracy. Claude zleca każde zadanie do osobnego wątku (najwyżej 5 z jednej odpowiedzi, pracują jednocześnie), a ty możesz w tym czasie pisać dalej. Po skończeniu wątek dopisuje do głównego czatu krótki wynik z przyciskiem **Otwórz wątek**. Prośby o zgodę pojawiają się w wątku, a powiadomienie prowadzi do niego. Po zatrzymaniu lub błędzie wynik nie wraca.
+
+Każdy wątek to osobna sesja, więc zadania w projekcie szybciej zużywają limit planu.
 
 ## Folder projektu
 

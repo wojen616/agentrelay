@@ -79,6 +79,24 @@ def notification_from_hidden_thread():
     assert not h.app.unread
 
 
+def project_chat_delegates_to_threads():
+    js("document.querySelector('.side header .icon-button').click()")
+    wait("!document.documentElement.classList.contains('with-side')", "zamknięty")
+    cid = h.app.current
+    project = h.app.store.save_project({"name": "Projekt"})
+    h.app.store.update_conversation(cid, {"project_id": project["id"]})
+    write("main", "DELEGUJ to")
+    wait("document.querySelectorAll('main .message.report').length === 2", "wyniki w głównym", 40)
+    h.until(lambda: not h.app.engine.active(), "koniec")
+    assert "<watek" not in js("document.querySelector('main .messages').textContent")
+    wait("document.querySelectorAll('main .thread-link').length >= 3", "odnośniki do zadań")
+    js("document.querySelector('main .scroller').scrollTop = 1e9")
+    h.picture("zadania")
+    js("document.querySelector('main .message.report .tools .button').click()")
+    wait("document.querySelector('.side .message.user')?.textContent.includes('zrob')", "wątek z wyniku")
+    h.picture("zadanie-watek")
+
+
 def no_notification_when_watched_and_overlay():
     js("document.querySelectorAll('.toast').forEach(t => t.remove())")
     write(".side", "trzecie")

@@ -135,7 +135,7 @@ def import_file(store: Store, media: Media, path: Path) -> list[str]:
                         log.warning("Import: pominięto załącznik (%s)", type(exc).__name__)
                 status = m.get("status") if m.get("status") in ("done", "stopped", "interrupted", "error") else "done"
                 parent = store.add_message(cid, m["role"], str(m.get("text") or ""), parent, atts, status=status, thinking=str(m.get("thinking") or ""),
-                                           kind="continue" if m.get("kind") == "continue" else "normal", model=m.get("model"),
+                                           kind=m["kind"] if m.get("kind") in ("continue", "report") else "normal", model=m.get("model"),
                                            stop_reason=m.get("stop_reason"), usage=m.get("usage") if isinstance(m.get("usage"), dict) else None,
                                            created_at=float(m.get("created_at") or now))["id"]
                 added.append(parent)

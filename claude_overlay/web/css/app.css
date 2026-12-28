@@ -250,3 +250,4 @@ button.toast.link { pointer-events: auto; cursor: pointer; text-align: left; }
 @container (max-width: 450px) { .composer-bar .usage-ring small { display: none; } }
 @container (max-width: 400px) { .composer-bar [title="Wklej ze schowka"] { display: none; } }
 .folder-path { overflow-wrap: anywhere; }
+.message.report { padding-left: .8rem; border-left: 3px solid rgb(var(--line)); }

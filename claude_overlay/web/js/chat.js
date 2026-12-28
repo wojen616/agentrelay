@@ -84,7 +84,7 @@ export class Chat {
     if (!this.pane.main) return h("div.empty", h("h1", "Wątek"), h("p", "Claude zna główny czat do tego miejsca. Odpowiedzi stąd do niego nie trafiają."));
     const project = state.lists.projects.find((p) => p.id === this.pane.pending.project_id);
     return h("div.empty", h("img", { src: "co://app/icon.svg", alt: "" }), h("h1", project ? project.name : "W czym pomóc?"),
-      ready() ? h("p", project?.description || "Napisz wiadomość, wklej obrazy, upuść pliki albo zrób screenshot.")
+      ready() ? h("p", project?.description || (project ? "Napisz, co zrobić. Claude zleci zadania do wątków, a wyniki wrócą tutaj." : "Napisz wiadomość, wklej obrazy, upuść pliki albo zrób screenshot."))
         : h("p", "Aby rozmawiać, zaloguj się planem Claude w Claude Code albo dodaj klucz API."),
       !ready() && h("button.button.primary", { type: "button", onclick: () => emit("open-settings", "claude") }, "Połącz z Claude"));
   }
@@ -99,7 +99,8 @@ export class Chat {
     node.status = h("div.status");
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
-    node.el = h("article.message", { class: m.role, tabindex: 0, "aria-label": m.role === "user" ? "Twoja wiadomość" : "Odpowiedź Claude", "data-id": m.id },
+    node.el = h("article.message", { class: [m.role, m.kind === "report" && "report"].filter(Boolean).join(" "), tabindex: 0,
+      "aria-label": m.role === "user" ? "Twoja wiadomość" : m.kind === "report" ? "Wynik wątku" : "Odpowiedź Claude", "data-id": m.id },
       node.think, node.files, node.body, node.status, node.threads, node.tools);
     return node;
   }
@@ -168,7 +169,9 @@ export class Chat {
       items.push(iconButton("copy", "Kopiuj", act(async () => { await call("clipboard.write", { text: m.text }); toast("Skopiowano"); })));
       if (m.role === "user") items.push(iconButton("edit", "Edytuj", () => this.pane.emit("edit", m)));
       else {
-        items.push(iconButton("retry", "Ponów odpowiedź", act(() => call("chat.retry", { id: cid, message: m.id }))));
+        if (m.kind === "report") {
+          if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), "Otwórz wątek"));
+        } else items.push(iconButton("retry", "Ponów odpowiedź", act(() => call("chat.retry", { id: cid, message: m.id }))));
         const unfinished = ["stopped", "interrupted", "error"].includes(m.status) || m.stop_reason === "max_tokens";
         if (last && unfinished && m.text) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), "Kontynuuj"));
       }

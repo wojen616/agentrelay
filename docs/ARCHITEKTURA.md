@@ -38,6 +38,8 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **Wątki** to zwykłe rozmowy z polami `thread_of` i `anchor_id`. Silnik przy każdym zapytaniu dokleja przed nimi główny czat do tej wiadomości, a dopisek o wątku trafia do pierwszej tury wątku, nie do instrukcji systemowej, żeby początek zapytania trafiał w pamięć podręczną. Interfejs ma dwa panele (`Pane` w `web/js/state.js`) z osobnym czatem i edytorem.
 
+**Zadania w projektach** (`services/dispatch.py`). Tak jak przy zrzucie, model zleca zadanie znacznikiem w tekście, więc działa to przez plan i API. Silnik wyjmuje znaczniki ze strumienia, a po udanej odpowiedzi otwiera wątki z `task=1`. Pierwsza udana odpowiedź takiego wątku trafia skrótem do głównego czatu jako wiadomość `kind='report'` (`ref` = wątek); gdy czat jest zajęty, wynik czeka w pamięci na koniec tury.
+
 **Trwałość.** WAL i `synchronous=FULL`. Odpowiedź jest zapisywana co sekundę w trakcie strumienia; po awarii dostaje status „przerwana” i można ją kontynuować. Szkic wiadomości też jest w bazie.
 
 **Zrzut na prośbę modelu** (`services/look.py`). Zrzut ma działać także bez dostępu do plików i przez API, więc model prosi o zrzut umówionym znacznikiem w tekście, tak samo w obu ścieżkach. Silnik wyłapuje znacznik ze strumienia, robi zrzut, dopina go do wiadomości użytkownika i pyta ponownie, najwyżej raz na odpowiedź. Koszt: dwa zapytania zamiast jednego.

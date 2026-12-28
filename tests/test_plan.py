@@ -232,3 +232,56 @@ def test_usage_failure_is_reported(plan):
     plan.program.write_text("#!/bin/sh\necho smieci\n")
     with pytest.raises(ValueError, match="limitów planu"):
         claude_code.usage()
+
+
+# ---- zadania w wątkach ------------------------------------------------------------
+def project_chat(e):
+    project = e.store.save_project({"name": "P"})
+    return e.store.create_conversation(project["id"], "plan:claude-sonnet-5-6")["id"]
+
+
+def test_project_chat_delegates_tasks_and_collects_results(plan):
+    cid = project_chat(plan)
+    plan.engine.send(cid, "DELEGUJ to", [])
+    until(lambda: sum(m["kind"] == "report" for m in plan.store.thread(cid)) == 2 and not plan.engine.active())
+    threads = plan.store.threads(cid)
+    reply = plan.store.thread(cid)[1]
+    assert [t["title"] for t in threads] == ["Pierwsze", "Drugie"] and all(t["anchor_id"] == reply["id"] for t in threads)
+    assert "watek" not in reply["text"] and reply["text"].startswith("Zlecam dwa zadania. ")
+    assert [plan.store.thread(t["id"])[0]["text"] for t in threads] == ["zrob A", "zrob B"]
+    reports = [m for m in plan.store.thread(cid) if m["kind"] == "report"]
+    assert {m["ref"] for m in reports} == {t["id"] for t in threads} and "plan0 plan1 plan2" in reports[0]["text"]
+    with pytest.raises(ValueError, match="ponowić"):
+        plan.engine.retry(cid, reports[-1]["id"])
+    plan.engine.send(threads[0]["id"], "dopytam", [])  # dalsza rozmowa w wątku nie wysyła kolejnego wyniku
+    until(lambda: not plan.engine.active())
+    assert sum(m["kind"] == "report" for m in plan.store.thread(cid)) == 2
+
+
+def test_result_waits_for_busy_main_chat(plan):
+    cid = project_chat(plan)
+    anchor = ask(plan, cid, "start")["id"]
+    thread = plan.store.create_conversation(thread_of=cid, anchor_id=anchor, model="plan:claude-sonnet-5-6", task=True)["id"]
+    plan.engine.send(cid, "WOLNO", [])
+    plan.engine.send(thread, "zadanie", [])
+    until(lambda: plan.engine.reports.get(cid))
+    assert not any(m["kind"] == "report" for m in plan.store.thread(cid))
+    plan.engine.stop(cid)
+    until(lambda: not plan.engine.active() and plan.store.thread(cid)[-1]["kind"] == "report")
+
+
+def test_no_delegation_outside_projects(plan):
+    cid = plan.chat()
+    reply = ask(plan, cid, "DELEGUJ to")
+    assert "<watek" in reply["text"] and not plan.store.threads(cid)
+
+
+def test_marker_split_anywhere_and_summary():
+    from claude_overlay.services import dispatch
+    source = 'a <b> <watekX> c <watek tytul="T">zrób\nto</watek> d <watek>sam tytuł</watek><wat'
+    for size in (1, 3, 7, len(source)):
+        w = dispatch.Watcher()
+        out = "".join(w.feed(source[i:i + size]) for i in range(0, len(source), size)) + w.rest()
+        assert out == "a <b> <watekX> c  d <wat" and w.tasks == [("T", "zrób\nto"), ("sam tytuł", "sam tytuł")], size
+    assert dispatch.summary("Praca.\n\n**Wynik:** gotowe.") == "gotowe."
+    assert dispatch.summary("Praca.\n\nOstatni akapit.") == "Ostatni akapit."

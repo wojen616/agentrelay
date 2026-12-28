@@ -54,6 +54,9 @@ elif "PADNIJ" not in last:
         if "POZNO" in last:
             out(type="result", is_error=False, stop_reason="end_turn", usage={"output_tokens": 1})
         out(type="user", isReplay=True, uuid=extra["uuid"], message=extra["message"])
+    if "DELEGUJ" in last and "zleconym" not in last:  # znaczniki pocięte na kawałki, jak w prawdziwym strumieniu
+        for part in ("Zlecam dwa zadania. <wa", 'tek tytul="Pierwsze">zrob A</wat', 'ek><watek tytul="Drugie">zrob B', "</watek>"):
+            ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": part})
     for i in range(200 if "WOLNO" in last else 3):
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": f"plan{i} "})
         time.sleep(.05)
