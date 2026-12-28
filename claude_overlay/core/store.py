@@ -278,7 +278,7 @@ class Store:
         return row
 
     def save_project(self, values: dict, pid: str | None = None) -> dict:
-        clean = {k: str(values[k]) for k in ("name", "description", "instructions", "context") if k in values}
+        clean = {k: str(values[k]) for k in ("name", "description", "instructions", "context", "folder") if k in values}
         if "name" in clean or not pid:
             clean["name"] = clean.get("name", "").strip()[:MAX_TITLE]
             if not clean["name"]:

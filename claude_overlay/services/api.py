@@ -241,8 +241,17 @@ def project_get(app: App, id: str) -> dict:
     return app.store.project(id)
 
 
+@rpc("project.pick_folder", gui=True)
+def project_pick_folder(app: App, start: str = "") -> dict | None:
+    return app.desktop.pick_directory("Wybierz folder z plikami projektu", start if Path(start).is_dir() else str(Path.home()))
+
+
 @rpc("project.save")
-def project_save(app: App, values: dict, id: str | None = None) -> dict:
+def project_save(app: App, values: dict, id: str | None = None, folder: str | None = None) -> dict:
+    """`folder`: token z natywnego dialogu, "" odpina folder, None nic nie zmienia. Samej ścieżki strona nie może podać."""
+    values = {k: v for k, v in values.items() if k != "folder"}
+    if folder is not None:
+        values["folder"] = app.desktop.take_paths(folder)[0] if folder else ""
     row = app.store.save_project(values, id)
     app.emit("lists", {})
     return row

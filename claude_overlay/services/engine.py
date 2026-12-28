@@ -267,11 +267,11 @@ class Engine:
     def build_request(self, cid: str, leaf: str, model: str) -> Request:
         conv = self.store.conversation(cid)
         params = conv["params"]
-        system, files = [self.config["claude.system"]], []
+        system, files, folder = [self.config["claude.system"]], [], ""
         if conv["project_id"]:
             project = self.store.project(conv["project_id"])
             system += [project["instructions"], project["context"] and f"Kontekst projektu „{project['name']}”:\n{project['context']}"]
-            files = project["files"]
+            files, folder = project["files"], project["folder"]
         system.append(params.get("system", ""))
         if self.grab and self.config["claude.can_look"]:
             system.append(look.PROMPT)
@@ -287,7 +287,7 @@ class Engine:
             turns[0].text = f"{THREAD_NOTE}\n\n{turns[0].text}"
             turns = base + turns
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
-                       context_files=files, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
+                       context_files=files, folder=folder, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
                        effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],
                        fallback=self.config["claude.fallback"])
 

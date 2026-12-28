@@ -37,7 +37,7 @@ export class Context {
         field("Limit odpowiedzi (tokeny)", tokens), field("Instrukcje rozmowy", system, "Zmiana działa od następnej wiadomości.")),
       h("section", h("h3", "Projekt"),
         select(projectId() ?? "", [["", "Bez projektu"], ...state.lists.projects.map((x) => [x.id, x.name])], act((v) => change({ project_id: v || null }))),
-        project && h("div.project-card", project.description && h("p", project.description), h("p.clamp", project.instructions || "Brak instrukcji"), h("small", `Pliki: ${project.files}`),
+        project && h("div.project-card", project.description && h("p", project.description), h("p.clamp", project.instructions || "Brak instrukcji"), h("small", `Pliki: ${project.files}`), project.folder && h("small.folder-path", `Folder: ${project.folder}`),
           h("button.button.small", { type: "button", onclick: act(() => editProject(project.id)) }, "Edytuj projekt"))),
       files.length ? h("section", h("h3", `Załączniki (${files.length})`), h("div.attachments.stack", files.map((a) => attachmentCard(a)))) : "",
       h("section", h("h3", "Zużycie"),

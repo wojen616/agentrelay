@@ -151,6 +151,21 @@ def test_full_access_and_missing_folder(plan):
     assert ask(plan, plan.chat(), "x")["error"]["kind"] == "folder"
 
 
+def test_project_folder_is_the_working_directory(plan, tmp_path):
+    plan.cfg.update({"tools.mode": "ask", "tools.folder": "/nie/ma"})  # folder projektu ma pierwszeństwo przed globalnym
+    files = tmp_path / "pliki projektu"
+    files.mkdir()
+    (files / "notatki.md").write_text("x")
+    project = plan.store.save_project({"name": "P", "folder": str(files)})
+    cid = plan.store.create_conversation(project["id"], plan.store.conversation(plan.chat())["model"])["id"]
+    assert ask(plan, cid, "x")["status"] == "done"
+    call = plan.calls()[-1]
+    assert call["cwd"] == ["notatki.md"] and str(files) in call["argv"][call["argv"].index("--append-system-prompt") + 1]
+    (files / "notatki.md").unlink()
+    files.rmdir()
+    assert "Folder projektu" in ask(plan, cid, "y")["error"]["message"]
+
+
 def test_consent_shows_everything():
     long = "x" * 5000 + "; rm -rf ~"
     assert claude_code.describe("Bash", {"command": long}) == long

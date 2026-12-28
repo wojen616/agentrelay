@@ -59,6 +59,10 @@ Wątek to rozmowa poboczna obok głównego czatu. Otworzysz go przyciskiem wątk
 - Główny czat i wątek mogą pracować jednocześnie. Oba mogą zmieniać pliki, więc nie dawaj im tych samych.
 - Gdy wątek, na który nie patrzysz, skończy, padnie albo potrzebuje zgody, dostajesz powiadomienie i kropkę na przycisku wątków.
 
+## Folder projektu
+
+W oknie projektu możesz wskazać **folder z plikami**. W rozmowach i wątkach tego projektu Claude pracuje w nim zamiast w folderze roboczym z ustawień. Działa z modelami „plan” po włączeniu dostępu do plików i poleceń. To folder startowy, a nie piaskownica: o dostępie poza nim decydują te same zgody co zwykle.
+
 ## Kolejka i wtrącenia
 
 Gdy Claude jeszcze odpowiada, możesz pisać dalej:

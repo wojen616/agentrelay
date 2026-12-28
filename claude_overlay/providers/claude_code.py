@@ -174,17 +174,20 @@ class ClaudeCodeProvider(Provider):
     def tools(self, req: Request) -> bool:
         return req.approve is not None and self.setting("tools.mode") != "off"
 
-    def folder(self, tools: bool) -> Path:
+    def folder(self, tools: bool, project: str = "") -> Path:
         if not tools:
             return paths.private_dir(paths.cache_dir() / "claude-code")  # pusty katalog: żadnych cudzych CLAUDE.md
-        folder = Path(self.setting("tools.folder") or Path.home())
+        folder = Path(project or self.setting("tools.folder") or Path.home())
         if not folder.is_dir():
+            if project:
+                raise ProviderError("folder", f"Folder projektu {folder} nie istnieje. Wybierz inny w ustawieniach projektu.")
             raise ProviderError("folder", f"Folder roboczy {folder} nie istnieje. Wybierz inny w Ustawieniach → Dostęp.")
         return folder
 
     def command(self, program: str, req: Request) -> list[str]:
         tools = self.tools(req)
-        system = "\n\n".join(s for s in (req.system.strip(), TOOLS_NOTE if tools else "", FORMAT_NOTE) if s)
+        where = f"Folder z plikami projektu to {req.folder} i jest to Twój katalog roboczy." if tools and req.folder else ""
+        system = "\n\n".join(s for s in (req.system.strip(), TOOLS_NOTE if tools else "", where, FORMAT_NOTE) if s)
         args = [program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                 "--replay-user-messages", "--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", TOOLS if tools else "", "--disable-slash-commands",
                 *(("--permission-mode", "manual", "--permission-prompts", "host", "--permission-prompt-tool", "stdio") if tools else ("--permission-prompts", "none")),
@@ -204,7 +207,7 @@ class ClaudeCodeProvider(Provider):
             raise ProviderError("no_plan", "Nie znaleziono Claude Code, przez który działa Twój plan. Zainstaluj go i zaloguj się albo wybierz model z API.")
         payload = self.user_line(await asyncio.to_thread(self.content, request))
         tools = self.tools(request)
-        folder = self.folder(tools)
+        folder = self.folder(tools, request.folder)
         process = await asyncio.create_subprocess_exec(
             *self.command(program, request), cwd=folder, env=environment(CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(request.max_tokens)),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=LINE_LIMIT, start_new_session=True)

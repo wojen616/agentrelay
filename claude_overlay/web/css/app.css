@@ -249,3 +249,4 @@ button.toast.link { pointer-events: auto; cursor: pointer; text-align: left; }
 .composer { container-type: inline-size; grid-template-columns: minmax(0, 1fr); }
 @container (max-width: 450px) { .composer-bar .usage-ring small { display: none; } }
 @container (max-width: 400px) { .composer-bar [title="Wklej ze schowka"] { display: none; } }
+.folder-path { overflow-wrap: anywhere; }

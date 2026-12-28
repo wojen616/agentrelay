@@ -46,8 +46,13 @@ def project():
     (OUT / "opis.md").write_text("# Opis")
     click("Dodaj pliki")
     h.wait_js("document.querySelector('.dialog .attachment')", "plik projektu")
+    h.app.desktop.pick_directory = lambda *a: {"token": h.app.desktop._token([str(OUT)]), "path": str(OUT)}
+    click("Wybierz folder…")
+    h.wait_js(f"document.querySelector('.dialog .folder-path').textContent === {str(OUT)!r}", "folder projektu")
+    h.picture("projekt-folder")
     click("Zapisz")
     h.until(lambda: store.projects(), "projekt w bazie")
+    h.until(lambda: store.projects()[0]["folder"] == str(OUT), "folder w bazie")
     click("Wiki", ".history button .grow")
     click("Nowa rozmowa", ".sidebar button")
     h.wait_js("document.querySelector('.empty h1').textContent === 'Wiki'", "nowa rozmowa w projekcie")

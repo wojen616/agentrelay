@@ -61,6 +61,9 @@ CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
 ALTER TABLE conversations ADD COLUMN thread_of TEXT REFERENCES conversations(id) ON DELETE CASCADE;
 ALTER TABLE conversations ADD COLUMN anchor_id TEXT;
 CREATE INDEX conversations_thread ON conversations(thread_of);
+""", """
+-- Folder z plikami projektu: katalog roboczy Claude w jego rozmowach (przy włączonym dostępie do plików).
+ALTER TABLE projects ADD COLUMN folder TEXT NOT NULL DEFAULT '';
 """]
 
 
