@@ -1,4 +1,5 @@
 // Budowanie DOM, ikony, powiadomienia, menu i okna dialogowe.
+import { locale, tr } from "./i18n.js";
 const PATHS = {
   plus: "M12 5v14M5 12h14", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4", close: "M6 6l12 12M18 6L6 18",
   send: "M12 19V5M5.5 11.5 12 5l6.5 6.5", stop: "M7 7h10v10H7z", clip: "M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7",
@@ -105,7 +106,7 @@ export function menu(anchor, items) {
 export function dialog(title, { wide = false, onclose } = {}) {
   const body = h("div.dialog-body");
   const el = h("div.dialog", { role: "dialog", "aria-modal": "true", "aria-label": title, class: wide ? "wide" : "" },
-    h("header", h("h2", title), iconButton("close", "Zamknij", () => close())), body);
+    h("header", h("h2", title), iconButton("close", tr("common.close"), () => close())), body);
   const shade = h("div.shade", { onpointerdown: (e) => { if (e.target === shade) close(); } }, el);
   const close = push(shade, onclose);
   layers.at(-1).close = close;
@@ -120,13 +121,13 @@ export function ask(title, { text = "", value, multiline = false, ok = "OK", dan
     const submit = () => { result = field ? field.value : true; d.close(); };
     d.body.append(h("form.ask", { onsubmit: (e) => { e.preventDefault(); submit(); } },
       text && h("p", text), field,
-      h("div.actions", h("button.button", { type: "button", onclick: d.close }, "Anuluj"), h("button.button", { type: "submit", class: danger ? "danger" : "primary" }, ok))));
+      h("div.actions", h("button.button", { type: "button", onclick: d.close }, tr("common.cancel")), h("button.button", { type: "submit", class: danger ? "danger" : "primary" }, ok))));
     if (field) { field.focus(); field.select(); } else d.body.querySelector("[type=submit]").focus();
   });
 }
 
-export const bytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-export const number = (n) => new Intl.NumberFormat("pl").format(n);
+export const bytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
+export const number = (n) => new Intl.NumberFormat(locale).format(n);
 export function debounce(fn, ms) {
   let timer;
   const run = (...args) => { clearTimeout(timer); timer = setTimeout(() => { timer = 0; fn(...args); }, ms); };

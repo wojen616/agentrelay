@@ -28,16 +28,13 @@ from .desktop.gamepad import Gamepads
 from .desktop.kwin import KWin
 from .desktop.shortcuts import Shortcuts
 from .desktop.windows import TITLES, Windows
+from .i18n import in_game_mode, tr
 from .providers import claude_code
 from .providers.registry import provider_for
 from .services import api
 from .services.engine import Engine
 
 log = logging.getLogger(__name__)
-
-
-def in_game_mode() -> bool:
-    return "gamescope" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower() or bool(os.environ.get("GAMESCOPE_WAYLAND_DISPLAY"))
 
 
 class App(QObject):
@@ -109,10 +106,10 @@ class App(QObject):
         if self.game_mode or not QSystemTrayIcon.isSystemTrayAvailable():
             return
         menu = QMenu()
-        for text, action in (("Pokaż nakładkę", "show"), ("Pełne okno", "full"), ("Nowa rozmowa", "new"), ("Pokaż Claude ekran", "look"), ("Screenshot do Claude", "screenshot")):
+        for text, action in ((tr("tray.show"), "show"), (tr("tray.full"), "full"), (tr("common.new_chat"), "new"), (tr("common.look"), "look"), (tr("common.shot_to_claude"), "screenshot")):
             menu.addAction(text, lambda a=action: self.trigger(a))
         menu.addSeparator()
-        menu.addAction("Zakończ", self.quit)
+        menu.addAction(tr("common.quit"), self.quit)
         self.tray = QSystemTrayIcon(self.icon, self)
         self.tray.setToolTip(APP_NAME)
         self.tray.setContextMenu(menu)
@@ -179,7 +176,7 @@ class App(QObject):
     def _looked(self, result) -> None:
         window = self.windows.ensure_visible()
         if isinstance(result, Exception):
-            self._send(window, "toast", {"text": str(result) or "Nie udało się zrobić zrzutu ekranu", "kind": "error"})
+            self._send(window, "toast", {"text": str(result) or tr("common.screen_capture_failed"), "kind": "error"})
         else:
             self._send(window, "look", result)
 
@@ -202,10 +199,10 @@ class App(QObject):
     def _deliver(self, name: str, payload: Any, role: str) -> None:
         noticed = False
         if name == "ask" and payload["id"]:
-            noticed = self._notify_thread(payload["conversation"], f"czeka na zgodę: {payload['tool']}")
+            noticed = self._notify_thread(payload["conversation"], tr("note.ask", tool=payload["tool"]))
             if not noticed and self.tray and not self.windows.any_active():
                 self._notified = None
-                self.tray.showMessage(APP_NAME, f"Claude czeka na zgodę: {payload['tool']}", self.icon)
+                self.tray.showMessage(APP_NAME, tr("note.ask_tray", tool=payload["tool"]), self.icon)
         elif name == "generation" and payload["state"] == "finished":
             self._thread_finished(payload["conversation"], payload["message"])
         for w in self.windows.items.values():
@@ -222,7 +219,7 @@ class App(QObject):
             status = self.store.message(mid)["status"]
         except KeyError:  # wątek usunięty w międzyczasie
             return
-        what = {"done": "odpowiedź gotowa", "error": "odpowiedź przerwana błędem"}.get(status)  # zatrzymanie to decyzja użytkownika
+        what = {"done": tr("note.done"), "error": tr("note.error")}.get(status)  # zatrzymanie to decyzja użytkownika
         if what and self._notify_thread(cid, what):
             self.unread.add(cid)
 
@@ -234,7 +231,7 @@ class App(QObject):
             return False
         if not conv["thread_of"] or self.watched(cid):
             return False
-        text = f"Wątek „{conv['title'] or 'Wątek'}”: {what}"
+        text = tr("note.thread", title=conv["title"] or tr("common.thread"), what=what)
         self.emit("thread_note", {"thread": cid, "parent": conv["thread_of"], "text": text})
         if self.tray and not self.windows.any_active():
             self._notified = cid
@@ -317,7 +314,7 @@ class App(QObject):
 
     def _require_idle(self) -> None:
         if self.engine.active():
-            raise ValueError("Najpierw zatrzymaj trwające odpowiedzi")
+            raise ValueError(tr("app.stop_first"))
 
     def restore_backup(self, source: Path) -> None:
         self._require_idle()
@@ -325,7 +322,7 @@ class App(QObject):
         with tempfile.TemporaryDirectory(dir=current) as tmp:
             staged = Path(tmp)
             transfer.unpack_backup(source, staged)
-            transfer.backup(self.store, self.media, current / "backups" / "przed-przywroceniem.zip")
+            transfer.backup(self.store, self.media, current / "backups" / tr("backup.before_restore"))
             self.store.close()
             try:
                 for name in ("history.sqlite3", "history.sqlite3-wal", "history.sqlite3-shm"):
@@ -341,9 +338,9 @@ class App(QObject):
         target = parent / APP_ID
         source = self.store.directory
         if target.exists():
-            raise ValueError(f"Folder {target} już istnieje")
+            raise ValueError(tr("app.folder_exists", path=target))
         if target.is_relative_to(source):
-            raise ValueError("Nie można przenieść danych do ich własnego podfolderu")
+            raise ValueError(tr("app.move_into_self"))
         self.store.close()
         try:
             migrate_directory(source, target)
@@ -361,15 +358,16 @@ class App(QObject):
     def diagnostics(self) -> dict:
         platform = QGuiApplication.platformName()
         return {
-            "Wersja": __version__, "Qt": qVersion(), "Sesja": f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / {platform}",
-            "Tryb gry": "tak" if self.game_mode else "nie",
-            "Sterowanie oknami": "KWin (pełne)" if self.kwin.loaded else "X11 (natywne)" if platform == "xcb" else "ograniczone: kompozytor nie pozwala ustawić pozycji ani warstwy",
-            "Skróty globalne": {"kglobalaccel": "KGlobalAccel", "portal": "portal GlobalShortcuts", "none": "niedostępne — przypisz w systemie polecenie claude-overlay --toggle"}[self.shortcuts.backend],
-            "Zrzuty ekranu": self.desktop.shooter.capture.backend, "Zasobnik": "tak" if self.tray_available else "nie",
-            "Claude Code": f"zalogowany (plan {self.plan['type'] or '?'})" if self.plan["ready"] else "bez logowania claude.ai" if self.plan["installed"] else "nie znaleziono",
-            "Magazyn haseł": "dostępny" if self.vault.persistent else "niedostępny (klucz tylko w pamięci)",
-            "Kontrolery": ", ".join(self.gamepads.names()) or "brak", "Klawiatura Steam": "tak" if integration.steam_running() else "Steam nie działa",
-            "Monitory": ", ".join(f"{s.name()} {s.geometry().width()}×{s.geometry().height()} @{s.devicePixelRatio():g}x" for s in QGuiApplication.screens()),
+            tr("diag.version"): __version__, "Qt": qVersion(), tr("diag.session"): f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / {platform}",
+            tr("diag.language"): tr("diag.language_value"),
+            tr("diag.game_mode"): tr("diag.yes" if self.game_mode else "diag.no"),
+            tr("diag.windows"): tr("diag.windows_kwin" if self.kwin.loaded else "diag.windows_x11" if platform == "xcb" else "diag.windows_limited"),
+            tr("diag.shortcuts"): {"kglobalaccel": "KGlobalAccel", "portal": tr("diag.portal"), "none": tr("diag.shortcuts_none")}[self.shortcuts.backend],
+            tr("diag.shots"): self.desktop.shooter.capture.backend, tr("diag.tray"): tr("diag.yes" if self.tray_available else "diag.no"),
+            "Claude Code": tr("diag.claude_ready", plan=self.plan["type"] or "?") if self.plan["ready"] else tr("diag.claude_logged_out" if self.plan["installed"] else "diag.not_found"),
+            tr("diag.vault"): tr("diag.vault_ok" if self.vault.persistent else "diag.vault_missing"),
+            tr("diag.pads"): ", ".join(self.gamepads.names()) or tr("diag.none"), tr("diag.keyboard"): tr("diag.yes" if integration.steam_running() else "diag.steam_down"),
+            tr("diag.monitors"): ", ".join(f"{s.name()} {s.geometry().width()}×{s.geometry().height()} @{s.devicePixelRatio():g}x" for s in QGuiApplication.screens()),
         }
 
     def quit(self) -> None:

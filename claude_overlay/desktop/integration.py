@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from .. import APP_ID, paths
+from ..i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -30,12 +31,12 @@ def set_autostart(enabled: bool) -> None:
         target.unlink(missing_ok=True)
         return
     if not launcher().exists():
-        raise ValueError("Autostart wymaga zainstalowanej aplikacji (install.sh)")
+        raise ValueError(tr("system.autostart_needs_install"))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(f"""[Desktop Entry]
 Type=Application
 Name=Claude Overlay
-Comment=Nakładka Claude w tle
+Comment={tr("system.autostart_comment")}
 Exec="{launcher()}" --hidden
 Icon={APP_ID}
 X-KDE-autostart-after=panel
@@ -61,12 +62,12 @@ def _spawn(*args: str) -> None:
 
 def add_to_steam() -> None:
     if not desktop_file().exists():
-        raise ValueError("Najpierw zainstaluj aplikację (install.sh)")
+        raise ValueError(tr("system.install_first"))
     if not steam_running():
-        raise ValueError("Uruchom Steam i spróbuj ponownie")
+        raise ValueError(tr("system.start_steam"))
     tool = shutil.which("steamos-add-to-steam")
     if not tool:
-        raise ValueError("W Steam wybierz: Gry → Dodaj grę spoza Steam → Claude Overlay")
+        raise ValueError(tr("system.add_manually"))
     _spawn(tool, str(desktop_file()))
 
 

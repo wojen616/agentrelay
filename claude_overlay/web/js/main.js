@@ -1,3 +1,4 @@
+import { tr } from "./i18n.js";
 import { act, h, iconButton, menu, toast, topLayer } from "./dom.js";
 import { Chat } from "./chat.js";
 import { Composer } from "./composer.js";
@@ -27,13 +28,13 @@ const panel = new SidePanel((e) => view === "overlay" && drag(e));
 let lastUsed = composer; // skróty, pad, zrzuty i upuszczone pliki trafiają do edytora, w którym ostatnio pracowano
 const writer = () => panel.isOpen ? lastUsed : composer;
 addEventListener("focusin", (e) => { if (panel.el.contains(e.target)) lastUsed = panel.composer; else if (e.target.closest?.("main")) lastUsed = composer; });
-const threads = iconButton("thread", "Wątki", (e) => {
+const threads = iconButton("thread", tr("header.threads"), (e) => {
   const anchor = state.messages.findLast((x) => x.kind !== "continue")?.id;
-  if (!anchor) return toast("Wątek otworzysz, gdy w czacie będzie pierwsza wiadomość");
-  menu(e.currentTarget, [{ icon: "plus", label: "Nowy wątek", run: () => emit("new-thread", anchor) }, state.threads.length ? "-" : null,
-    ...state.threads.map((t) => ({ icon: "thread", label: t.title || "Wątek", note: t.asking ? "czeka na zgodę" : t.active ? "pisze…" : t.unread ? "nowa odpowiedź" : String(t.count), checked: t.id === side.id, run: () => emit("open-thread", { id: t.id }) }))]);
+  if (!anchor) return toast(tr("header.no_thread_yet"));
+  menu(e.currentTarget, [{ icon: "plus", label: tr("common.new_thread"), run: () => emit("new-thread", anchor) }, state.threads.length ? "-" : null,
+    ...state.threads.map((t) => ({ icon: "thread", label: t.title || tr("common.thread"), note: t.asking ? tr("thread.asking") : t.active ? tr("thread.writing") : t.unread ? tr("thread.unread") : String(t.count), checked: t.id === side.id, run: () => emit("open-thread", { id: t.id }) }))]);
 }, "threads");
-const title = h("button.title", { type: "button", title: "Opcje rozmowy", onclick: (e) => state.conversation && chatMenu(e.currentTarget, state.conversation) });
+const title = h("button.title", { type: "button", title: tr("header.chat_options"), onclick: (e) => state.conversation && chatMenu(e.currentTarget, state.conversation) });
 
 // ---- układ ---------------------------------------------------------------------
 const togglePanel = (key) => act(() => {
@@ -56,26 +57,26 @@ function buildFull() {
     e.target.addEventListener("pointerup", (u) => { e.target.removeEventListener("pointermove", go); save({ [`appearance.${key}_width`]: size(u.clientX) }); }, { once: true });
   } });
   app.replaceChildren(sidebar.el, divider("sidebar", 1),
-    h("main", h("header.bar", iconButton("sidebar", "Historia", togglePanel("sidebar")), title, h("span.grow"), threads,
-      !boot.game_mode && iconButton("shrink", "Przełącz na nakładkę", act(() => windowAction("overlay"))),
-      iconButton("expand", "Pełny ekran", act(() => windowAction("fullscreen"))), iconButton("panel", "Kontekst rozmowy", togglePanel("context"))),
+    h("main", h("header.bar", iconButton("sidebar", tr("header.history"), togglePanel("sidebar")), title, h("span.grow"), threads,
+      !boot.game_mode && iconButton("shrink", tr("header.to_overlay"), act(() => windowAction("overlay"))),
+      iconButton("expand", tr("header.fullscreen"), act(() => windowAction("fullscreen"))), iconButton("panel", tr("common.context"), togglePanel("context"))),
     chat.el, composer.el), divider("context", -1), context.el, panel.el);
 }
 
-const pin = iconButton("pin", "Zawsze na wierzchu", act(() => save({ "overlay.always_on_top": !setting("overlay.always_on_top") })));
+const pin = iconButton("pin", tr("header.on_top"), act(() => save({ "overlay.always_on_top": !setting("overlay.always_on_top") })));
 function buildOverlay() {
   const mini = setting("overlay.mode") === "mini";
   root.dataset.mode = mini ? "mini" : "overlay";
   const grips = ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => h("div.grip", { class: edge, onpointerdown: (e) => { e.preventDefault(); windowAction("resize", edge); } }));
   const header = h("header.bar", { onpointerdown: drag },
-    title, h("span.grow"), threads, iconButton("plus", "Nowa rozmowa", act(() => fresh())),
-    iconButton("search", "Szukaj w historii", () => emit("search", {})), pin,
-    iconButton(mini ? "down" : "mini", mini ? "Rozwiń nakładkę" : "Tryb mini", act(() => windowAction("mode", mini ? "overlay" : "mini"))),
-    iconButton("expand", "Pełny interfejs", act(() => windowAction("full"))),
-    iconButton("more", "Więcej", (e) => menu(e.currentTarget, [
+    title, h("span.grow"), threads, iconButton("plus", tr("common.new_chat"), act(() => fresh())),
+    iconButton("search", tr("common.search_history"), () => emit("search", {})), pin,
+    iconButton(mini ? "down" : "mini", mini ? tr("header.expand") : tr("header.mini"), act(() => windowAction("mode", mini ? "overlay" : "mini"))),
+    iconButton("expand", tr("header.full"), act(() => windowAction("full"))),
+    iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
       ...state.lists.conversations.slice(0, 6).map((c) => ({ label: c.title, checked: c.id === state.id, run: () => open(c.id) })), "-",
-      { icon: "settings", label: "Ustawienia", run: () => openSettings() }])),
-    iconButton("close", "Ukryj", act(() => windowAction("hide"))));
+      { icon: "settings", label: tr("common.settings"), run: () => openSettings() }])),
+    iconButton("close", tr("header.hide"), act(() => windowAction("hide"))));
   if (mini) panel.close(); // w trybie mini nie ma miejsca na wątek
   app.replaceChildren(h("main", header, ...(mini ? [composer.el, chat.el] : [chat.el, composer.el])), panel.el, ...grips);
   fitMini();
@@ -132,7 +133,7 @@ on("thread_note", (n) => toast(n.text, "info", () => goToThread(n)));
 on("goto_thread", goToThread);
 
 // ---- zdarzenia ---------------------------------------------------------------------
-const drawTitle = () => { title.textContent = state.conversation?.title || "Nowa rozmowa"; };
+const drawTitle = () => { title.textContent = state.conversation?.title || tr("common.new_chat"); };
 on("settings-ready", applySettings);
 on("chat", drawTitle);
 on("options", drawTitle);

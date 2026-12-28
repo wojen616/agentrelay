@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator
 
 import anthropic
 
+from ..i18n import tr
 from .base import Event, ModelInfo, Provider, ProviderError, Request
 
 log = logging.getLogger(__name__)
@@ -193,7 +194,7 @@ class AnthropicProvider(Provider):
         params, prefix = self.build(request)
         size = sum(len(b.get("source", {}).get("data", "")) for m in params["messages"] for b in m["content"])
         if size > MAX_REQUEST_B64:
-            raise ProviderError("too_large", "Załączniki w tej rozmowie przekraczają limit 128 MB na żądanie. Usuń część plików lub rozpocznij nową rozmowę.")
+            raise ProviderError("too_large", tr("api_err.too_large_files"))
         has_thinking = any(b.get("type") in THINKING for m in params["messages"] for b in m["content"])
         try:
             try:
@@ -223,7 +224,7 @@ class AnthropicProvider(Provider):
                 if event.type == "content_block_start":
                     kind = event.content_block.type
                     if kind == "fallback":
-                        yield Event("notice", "Model odmówił odpowiedzi ze względów bezpieczeństwa; kontynuuje model zastępczy.")
+                        yield Event("notice", tr("api_err.fallback"))
                     elif kind in ("text", *THINKING):
                         yield Event("phase", "thinking" if kind in THINKING else "text")
                 elif event.type == "content_block_delta":
@@ -233,7 +234,7 @@ class AnthropicProvider(Provider):
                         yield Event("thinking", event.delta.thinking)
             final = await stream.get_final_message()
         if final.stop_reason is None:  # serwer zamknął połączenie przed końcem odpowiedzi
-            raise ProviderError("network", "Połączenie z API zostało przerwane w trakcie odpowiedzi.", retryable=True, request_id=headers.get("request-id"))
+            raise ProviderError("network", tr("api_err.cut_off"), retryable=True, request_id=headers.get("request-id"))
         blocks = [b.model_dump(mode="json", by_alias=True, exclude_unset=True, exclude={"parsed_output"}, warnings=False) for b in final.content]
         details = final.stop_details.model_dump(mode="json") if final.stop_details else None
         yield Event("final", data={"blocks": blocks, "stop_reason": final.stop_reason, "stop_details": details, "model": final.model,
@@ -251,35 +252,35 @@ class AnthropicProvider(Provider):
             detail = str(body["error"].get("message") or "")
         E = ProviderError
         if isinstance(exc, anthropic.APITimeoutError):
-            return E("timeout", "Przekroczono czas oczekiwania na odpowiedź API.", retryable=True)
+            return E("timeout", tr("api_err.timeout"), retryable=True)
         if isinstance(exc, anthropic.APIConnectionError):
-            return E("network", "Brak połączenia z API Anthropic. Sprawdź internet i spróbuj ponownie.", retryable=True)
+            return E("network", tr("api_err.network"), retryable=True)
         if isinstance(exc, anthropic.AuthenticationError):
-            return E("auth", "Klucz API jest niepoprawny lub został cofnięty. Sprawdź go w Ustawieniach → Claude.", request_id=rid)
+            return E("auth", tr("api_err.auth"), request_id=rid)
         if isinstance(exc, anthropic.PermissionDeniedError):
-            return E("permission", f"Klucz nie ma uprawnień do tej operacji. {detail}".strip(), request_id=rid)
+            return E("permission", tr("api_err.permission", detail=detail).strip(), request_id=rid)
         if isinstance(exc, anthropic.NotFoundError):
-            return E("model", "Ten model nie istnieje lub nie jest dostępny dla Twojej organizacji. Wybierz inny.", request_id=rid)
+            return E("model", tr("api_err.model"), request_id=rid)
         if isinstance(exc, anthropic.RateLimitError):
             try:
                 after = float(exc.response.headers.get("retry-after", ""))
             except ValueError:
                 after = None
-            wait = f" Spróbuj ponownie za {int(after)} s." if after else " Odczekaj chwilę i spróbuj ponownie."
-            return E("rate_limit", f"Osiągnięto limit API.{wait} {detail}".strip(), retryable=True, request_id=rid, retry_after=after)
+            wait = tr("api_err.retry_in", seconds=int(after)) if after else tr("api_err.retry_later")
+            return E("rate_limit", tr("api_err.rate_limit", wait=wait, detail=detail).strip(), retryable=True, request_id=rid, retry_after=after)
         if isinstance(exc, anthropic.APIStatusError):
             status = exc.status_code
             if status == 402:
-                return E("billing", "Problem z płatnością lub brak środków na koncie API. Sprawdź Billing w Claude Console.", request_id=rid)
+                return E("billing", tr("api_err.billing"), request_id=rid)
             if status == 413:
-                return E("too_large", "Żądanie jest zbyt duże. Usuń część załączników lub zacznij nową rozmowę.", request_id=rid)
+                return E("too_large", tr("api_err.too_large"), request_id=rid)
             if status == 529:
-                return E("overloaded", "API jest chwilowo przeciążone. Spróbuj ponownie za chwilę.", retryable=True, request_id=rid)
+                return E("overloaded", tr("api_err.overloaded"), retryable=True, request_id=rid)
             if status >= 500:
-                return E("server", f"Błąd po stronie API ({status}). Spróbuj ponownie.", retryable=True, request_id=rid)
-            return E("request", f"API odrzuciło żądanie ({status}). {detail}".strip(), request_id=rid)
+                return E("server", tr("api_err.server", status=status), retryable=True, request_id=rid)
+            return E("request", tr("api_err.rejected", status=status, detail=detail).strip(), request_id=rid)
         if type(exc).__name__ == "CredentialsError" or isinstance(exc, (anthropic.AnthropicError, TypeError)) and "authentication" in str(exc).lower():
-            return E("no_key", "Brak klucza API. Dodaj go w Ustawieniach → Claude.")
+            return E("no_key", tr("api_err.no_key"))
         # Bez treści wyjątku: komunikaty walidacji potrafią cytować rozmowę.
         log.error("Nieoczekiwany błąd dostawcy: %s\n%s", type(exc).__name__, "".join(traceback.format_tb(exc.__traceback__)))
-        return E("unknown", f"Nieoczekiwany błąd ({type(exc).__name__}).", retryable=True)
+        return E("unknown", tr("api_err.unknown", type=type(exc).__name__), retryable=True)

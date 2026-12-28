@@ -14,6 +14,7 @@ from ..config import Config
 from ..core.media import Media
 from ..core.secrets import Vault
 from ..core.store import Store
+from ..i18n import tr
 from ..providers.base import Provider, ProviderError, Request, Turn
 from ..providers.claude_code import describe
 from ..providers.registry import PROVIDERS, provider_for
@@ -78,7 +79,7 @@ class Engine:
     def _reserve(self, cid: str) -> None:
         with self._lock:
             if cid in self._reserved:
-                raise Busy("W tej rozmowie trwa już generowanie odpowiedzi")
+                raise Busy(tr("engine.busy"))
             self._reserved.add(cid)
 
     def _start(self, cid: str, prepare: Callable[[], str]) -> dict:
@@ -103,25 +104,25 @@ class Engine:
 
     def send(self, cid: str, text: str, attachments: list[str]) -> dict:
         if not text.strip() and not attachments:
-            raise ValueError("Wiadomość jest pusta")
+            raise ValueError(tr("common.empty_message"))
         return self._start(cid, lambda: self.store.add_message(cid, "user", text, self.store.conversation(cid)["leaf_id"], attachments)["id"])
 
     def edit(self, cid: str, mid: str, text: str, attachments: list[str]) -> dict:
         original = self._own(cid, mid, "user")
         if not text.strip() and not attachments:
-            raise ValueError("Wiadomość jest pusta")
+            raise ValueError(tr("common.empty_message"))
         return self._start(cid, lambda: self.store.add_message(cid, "user", text, original["parent_id"], attachments)["id"])
 
     def retry(self, cid: str, mid: str) -> dict:
         original = self._own(cid, mid, "assistant")
         if original["kind"] == "report":
-            raise ValueError("Wyniku wątku nie da się ponowić; ponów odpowiedź w wątku")
+            raise ValueError(tr("engine.no_retry_report"))
         return self._start(cid, lambda: original["parent_id"])
 
     def resume(self, cid: str) -> dict:
         leaf = self.store.message(self.store.conversation(cid)["leaf_id"])
         if leaf["role"] != "assistant" or not leaf["text"].strip():
-            raise ValueError("Nie ma odpowiedzi do kontynuowania")
+            raise ValueError(tr("engine.nothing_to_continue"))
         return self._start(cid, lambda: self.store.add_message(cid, "user", CONTINUE_PROMPT, leaf["id"], kind="continue")["id"])
 
     # ---- kolejka i wtrącenia ---------------------------------------------------
@@ -134,7 +135,7 @@ class Engine:
 
     def enqueue(self, cid: str, text: str, attachments: list[str]) -> None:
         if not text.strip() and not attachments:
-            raise ValueError("Wiadomość jest pusta")
+            raise ValueError(tr("common.empty_message"))
         with self._lock:
             self.queue.setdefault(cid, []).append({"id": uuid.uuid4().hex, "text": text, "attachments": attachments})
             idle = cid not in self._reserved
@@ -185,7 +186,7 @@ class Engine:
     def _own(self, cid: str, mid: str, role: str) -> dict:
         m = self.store.message(mid)
         if m["conversation_id"] != cid or m["role"] != role or role == "assistant" and not m["parent_id"]:
-            raise ValueError("Niepoprawna wiadomość")
+            raise ValueError(tr("common.bad_message"))
         return m
 
     def stop(self, cid: str) -> None:
@@ -214,7 +215,7 @@ class Engine:
     def answer(self, cid: str, ask: str, decision: str) -> None:
         """Odpowiedź dotyczy konkretnego pytania, więc spóźnione kliknięcie nie zatwierdzi następnego."""
         if decision not in ("allow", "always", "deny"):
-            raise ValueError("Nieznana decyzja")
+            raise ValueError(tr("engine.unknown_decision"))
 
         def resolve() -> None:
             entry = self.asks.get(cid)
@@ -282,7 +283,7 @@ class Engine:
         for title, body in tasks[:dispatch.LIMIT]:
             try:
                 thread = self.store.create_conversation(conv["project_id"], conv["model"], params=conv["params"], thread_of=cid, anchor_id=mid, task=True)
-                self.store.update_conversation(thread["id"], {"title": title or "Zadanie"})
+                self.store.update_conversation(thread["id"], {"title": title or tr("engine.task_title")})
                 self.send(thread["id"], body, [])
             except Exception:
                 log.exception("Nie otwarto wątku z zadaniem")
@@ -294,7 +295,7 @@ class Engine:
         if not conv["task"] or self.store.reported(cid):
             return
         parent = conv["thread_of"]
-        text = f"**Wątek „{conv['title']}” skończył.**\n\n{dispatch.summary(reply['text'])}".strip()
+        text = f"{tr('engine.report', title=conv['title'])}\n\n{dispatch.summary(reply['text'])}".strip()
         with self._posting:
             if all(t != cid for t, _ in self.reports.get(parent, [])):
                 self.reports.setdefault(parent, []).append((cid, text))
@@ -320,7 +321,7 @@ class Engine:
             files, folder = project["files"], project["folder"]
         system.append(params.get("system", ""))
         if conv["project_id"]:  # także w wątkach: ten sam początek zapytania trafia w pamięć podręczną
-            system.append(dispatch.PROMPT)
+            system.append(dispatch.prompt())
         if self.grab and self.config["claude.can_look"]:
             system.append(look.PROMPT)
         turn = lambda m: Turn(m["role"], m["text"], m["attachments"], m["blocks"], m["prefix_hash"], m["model"])
@@ -332,7 +333,7 @@ class Engine:
                     m = {**m, "blocks": None, "text": self.live.get(m["id"], m)["text"] or "(odpowiedź w toku)"}
                 base.append(turn(m))
             # Dopisek w treści, nie w instrukcji systemowej: początek zapytania zostaje ten sam co w głównym czacie i trafia w pamięć podręczną.
-            turns[0].text = f"{dispatch.TASK_NOTE if conv['task'] else THREAD_NOTE}\n\n{turns[0].text}"
+            turns[0].text = f"{dispatch.task_note() if conv['task'] else THREAD_NOTE}\n\n{turns[0].text}"
             turns = base + turns
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
                        context_files=files, folder=folder, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
@@ -382,7 +383,7 @@ class Engine:
                         self.inboxes[cid] = request.inbox
                 # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
                 watcher = look.Watcher() if look.PROMPT in request.system else None
-                delegator = dispatch.Watcher() if dispatch.PROMPT in request.system and not self.store.conversation(cid)["thread_of"] else None
+                delegator = dispatch.Watcher() if dispatch.prompt() in request.system and not self.store.conversation(cid)["thread_of"] else None
                 shown = delegator.feed if delegator else lambda part: part
                 async with aclosing(self.provider(pid).stream(request)) as events:
                     async for event in events:
@@ -403,7 +404,7 @@ class Engine:
                         elif event.type == "injected":
                             if said := self.undelivered.get(cid, {}).pop(event.text, None):
                                 quoted = said.strip().replace("\n", "\n> ")
-                                add("text", f"\n\n> ✎ **Wtrącenie:** {quoted}\n\n")
+                                add("text", f"\n\n> {tr('engine.interjection')} {quoted}\n\n")
                                 flush()
                         elif event.type == "start":
                             result["prefix_hash"] = event.data["prefix_hash"]
@@ -423,7 +424,7 @@ class Engine:
                             d = event.data
                             result.update(status="done", blocks=d["blocks"], stop_reason=d["stop_reason"], model=d["model"], usage=d["usage"])
                             if d["stop_reason"] == "refusal":
-                                result["error"] = {"kind": "refusal", "retryable": False, "message": "Model odmówił odpowiedzi na to zapytanie."}
+                                result["error"] = {"kind": "refusal", "retryable": False, "message": tr("engine.refusal")}
                 if watcher:
                     add("text", shown(watcher.rest()))
                 if delegator:
@@ -432,17 +433,17 @@ class Engine:
                     if delegator and delegator.tasks:
                         self.delegations[mid] = delegator.tasks
                         if not "".join(text).strip():
-                            add("text", "Zlecam to w wątku.")
+                            add("text", tr("engine.delegating"))
                     break
                 if attempt or self.store.message(parent)["kind"] != "normal":
-                    raise ProviderError("request", "Claude nie odczytał zrzutu ekranu. Spróbuj ponownie.", retryable=True)
+                    raise ProviderError("request", tr("engine.shot_unread"), retryable=True)
                 flush()
                 self.emit("phase", {"conversation": cid, "message": mid, "text": "look"})
                 try:
                     shot = await asyncio.to_thread(self.grab)
                 except Exception as exc:
                     log.warning("Zrzut dla modelu nieudany: %s", type(exc).__name__)
-                    raise ProviderError("screen", "Claude chciał zobaczyć ekran, ale nie udało się zrobić zrzutu.", retryable=True) from None
+                    raise ProviderError("screen", tr("engine.shot_failed"), retryable=True) from None
                 self.store.attach(parent, shot["id"])
                 self.emit("thread", {"conversation": cid})
                 self.emit("phase", {"conversation": cid, "message": mid, "text": "wait"})
@@ -456,7 +457,7 @@ class Engine:
             result = {"status": "error", "error": exc.info}
         except Exception as exc:
             log.exception("Błąd silnika") if not isinstance(exc, (KeyError, OSError)) else log.error("Błąd danych: %s", type(exc).__name__)
-            message = "Nie można odczytać załącznika z dysku." if isinstance(exc, OSError) else "Wewnętrzny błąd aplikacji. Szczegóły są w logu."
+            message = tr("engine.attachment_unreadable") if isinstance(exc, OSError) else tr("common.internal_error")
             result = {"status": "error", "error": {"kind": "internal", "message": message, "retryable": True}}
         finally:
             tick.cancel()

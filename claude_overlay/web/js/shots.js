@@ -1,4 +1,5 @@
 // Podgląd zrzutów: kilka z rzędu, a potem decyzja, dokąd trafią.
+import { tr } from "./i18n.js";
 import { act, dialog, h, iconButton } from "./dom.js";
 import { call } from "./rpc.js";
 import { fresh, state } from "./state.js";
@@ -11,7 +12,7 @@ export function addShot(attachment, composer, main = composer) {
   fallback = main;
   shots.push(attachment);
   if (open) return draw(composer);
-  const d = dialog("Screenshot", { wide: true, onclose: () => { open = null; if (!keep) shots = []; keep = false; } });
+  const d = dialog(tr("pad.screenshot"), { wide: true, onclose: () => { open = null; if (!keep) shots = []; keep = false; } });
   let keep = false;
   open = { d, keep: () => { keep = true; } };
   draw(composer);
@@ -28,11 +29,11 @@ function draw(composer) {
     target.add(list);
     target.focus();
   });
-  const primary = h("button.button.primary", { type: "button", onclick: finish(false) }, state.messages.length ? "Dodaj do rozmowy" : "Dodaj do wiadomości");
+  const primary = h("button.button.primary", { type: "button", onclick: finish(false) }, state.messages.length ? tr("shots.add_chat") : tr("shots.add_message"));
   d.body.replaceChildren(
     h("div.shots", { class: shots.length === 1 ? "single" : "" }, shots.map((a, i) => h("figure", h("img", { src: `co://media/full/${a.id}`, alt: `Screenshot ${i + 1}` }), h("figcaption", `${a.width}×${a.height}`),
-      iconButton("trash", "Usuń", () => { shots.splice(i, 1); shots.length ? draw(composer) : d.close(); }, "remove")))),
-    h("div.actions", h("button.button", { type: "button", onclick: act(() => { keep(); d.close(); return call("shot.take", { mode: "region" }); }) }, "Kolejny screenshot"), h("span.grow"),
-      state.messages.length ? h("button.button", { type: "button", onclick: finish(true) }, "Nowa rozmowa") : null, primary));
+      iconButton("trash", tr("common.delete"), () => { shots.splice(i, 1); shots.length ? draw(composer) : d.close(); }, "remove")))),
+    h("div.actions", h("button.button", { type: "button", onclick: act(() => { keep(); d.close(); return call("shot.take", { mode: "region" }); }) }, tr("shots.another")), h("span.grow"),
+      state.messages.length ? h("button.button", { type: "button", onclick: finish(true) }, tr("common.new_chat")) : null, primary));
   primary.focus();
 }

@@ -14,6 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt
 from PySide6.QtGui import QImage, QImageReader
 
 from .. import paths
+from ..i18n import tr
 from .store import Store
 
 IMAGE_MIMES = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
@@ -40,14 +41,14 @@ def decode_text(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16")
     if b"\0" in data:
-        raise BadFile("Nieobsługiwany format pliku (dane binarne)")
+        raise BadFile(tr("media.binary"))
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("cp1250", "replace")
         control = sum(1 for c in text if ord(c) < 32 and c not in "\t\n\r\f")
         if "\ufffd" in text or control > len(text) / 100:
-            raise BadFile("Nieobsługiwany format pliku (to nie jest tekst)") from None
+            raise BadFile(tr("media.not_text")) from None
         return text
 
 
@@ -56,7 +57,7 @@ def encode(image: QImage, fmt: str, quality: int = -1) -> bytes:
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     if not image.save(buffer, fmt, quality):
-        raise BadFile("Nie udało się zapisać obrazu")
+        raise BadFile(tr("media.save_failed"))
     return bytes(data.data())
 
 
@@ -68,10 +69,10 @@ def _fit_image(data: bytes, edge: int) -> tuple[bytes, str, int, int]:
     reader.setAutoTransform(True)
     size, fmt = reader.size(), bytes(reader.format().data()).decode()
     if size.isValid() and size.width() * size.height() > 120_000_000:
-        raise BadFile("Obraz ma zbyt dużą rozdzielczość")
+        raise BadFile(tr("media.huge"))
     image = reader.read()
     if image.isNull():
-        raise BadFile(f"Uszkodzony lub nieobsługiwany obraz ({reader.errorString()})")
+        raise BadFile(tr("media.broken", detail=reader.errorString()))
     width, height = image.width(), image.height()
     mime = IMAGE_MIMES.get("jpeg" if fmt == "jpg" else fmt)
     rotated = reader.transformation() != reader.transformation().TransformationNone
@@ -89,7 +90,7 @@ def fit_qimage(image: QImage, edge: int, lossy: bool = False) -> tuple[bytes, st
         out, mime = encode(image.convertToFormat(QImage.Format.Format_RGB32), "JPEG", quality), "image/jpeg"
         quality -= 15
     if len(out) > MAX_IMAGE_BYTES:
-        raise BadFile("Obraz jest zbyt duży nawet po kompresji")
+        raise BadFile(tr("media.still_large"))
     return out, mime, image.width(), image.height()
 
 
@@ -107,22 +108,22 @@ class Media:
         path = Path(path)
         try:
             if not path.is_file():
-                raise BadFile(f"{path.name}: to nie jest zwykły plik")
+                raise BadFile(tr("media.not_file", name=path.name))
             limit = int(self.setting("limits.file_mb")) * 1024 * 1024
             if path.stat().st_size > limit:
-                raise BadFile(f"{path.name}: plik przekracza limit {self.setting('limits.file_mb')} MB")
+                raise BadFile(tr("media.over_mb", name=path.name, limit=self.setting("limits.file_mb")))
             with path.open("rb") as f:
                 data = f.read(limit + 1)
         except OSError as exc:
-            raise BadFile(f"{path.name}: nie można odczytać pliku ({exc.strerror})") from exc
+            raise BadFile(tr("media.unreadable", name=path.name, detail=exc.strerror)) from exc
         return self.add_bytes(data, path.name)
 
     def add_bytes(self, data: bytes, name: str) -> dict:
-        name = re.sub(r"[\x00-\x1f/\\]", "_", name).strip()[:180] or "plik"
+        name = re.sub(r"[\x00-\x1f/\\]", "_", name).strip()[:180] or tr("media.file")
         if not data:
-            raise BadFile(f"{name}: plik jest pusty")
+            raise BadFile(tr("media.empty", name=name))
         if len(data) > int(self.setting("limits.file_mb")) * 1024 * 1024:
-            raise BadFile(f"{name}: plik przekracza limit {self.setting('limits.file_mb')} MB")
+            raise BadFile(tr("media.over_mb", name=name, limit=self.setting("limits.file_mb")))
         width = height = None
         kind = sniff(data)
         try:
@@ -132,10 +133,10 @@ class Media:
             elif kind == "pdf":
                 mime, ext = "application/pdf", "pdf"
                 if b"%%EOF" not in data[-4096:]:
-                    raise BadFile("PDF jest niekompletny lub uszkodzony")
+                    raise BadFile(tr("media.bad_pdf"))
             else:
                 if len(data) > int(self.setting("limits.text_kb")) * 1024:
-                    raise BadFile(f"plik tekstowy przekracza limit {self.setting('limits.text_kb')} KB")
+                    raise BadFile(tr("media.text_over", limit=self.setting("limits.text_kb")))
                 data, mime, ext = decode_text(data).encode("utf-8"), "text/plain", "txt"
         except BadFile as exc:
             raise BadFile(f"{name}: {exc}") from exc
@@ -143,7 +144,7 @@ class Media:
 
     def add_image(self, image: QImage, name: str) -> dict:
         if image.isNull():
-            raise BadFile("Schowek nie zawiera poprawnego obrazu")
+            raise BadFile(tr("media.clipboard_empty_image"))
         data, mime, width, height = fit_qimage(image, int(self.setting("limits.image_edge")))
         return self._store(data, f"{name}.{EXT[mime]}", "image", mime, EXT[mime], width, height)
 
@@ -175,7 +176,7 @@ class Media:
             return cached.read_bytes()
         image = QImage(str(self.path(row)))
         if image.isNull():
-            raise BadFile("Brak podglądu")
+            raise BadFile(tr("media.no_preview"))
         if max(image.width(), image.height()) > edge:
             image = image.scaled(QSize(edge, edge), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         data = encode(image, "PNG")

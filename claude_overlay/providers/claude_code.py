@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .. import paths
+from ..i18n import tr
 from .base import Event, ModelInfo, Provider, ProviderError, Request
 
 log = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ def describe(tool: str, args: dict) -> str:
         return str(args.get("command", ""))
     if tool == "Edit":
         mark = lambda sign, text: "\n".join(sign + line for line in str(text).split("\n"))
-        every = "\n(wszystkie wystąpienia)" if args.get("replace_all") else ""
+        every = "\n" + tr("plan.all_occurrences") if args.get("replace_all") else ""
         return f"{args.get('file_path', '')}{every}\n{mark('- ', args.get('old_string', ''))}\n{mark('+ ', args.get('new_string', ''))}"
     if tool == "Write":
         return f"{args.get('file_path', '')}\n{args.get('content', '')}"
@@ -99,7 +100,7 @@ def usage() -> dict[str, Any]:
     """Limity planu, te same co w „/usage”. Nie wysyła zapytania do modelu, więc nie zużywa limitu."""
     program = executable()
     if not program:
-        raise ValueError("Nie znaleziono Claude Code")
+        raise ValueError(tr("plan.no_program"))
     requests = (("init", {"subtype": "initialize"}), ("usage", {"subtype": "get_usage", "skip_behaviors": True}))
     lines = "".join(json.dumps({"type": "control_request", "request_id": i, "request": r}) + "\n" for i, r in requests)
     args = [program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
@@ -113,7 +114,7 @@ def usage() -> dict[str, Any]:
                 return parse_usage(data["response"]["response"])
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         log.warning("Nie odczytano limitów planu: %s", type(exc).__name__)
-    raise ValueError("Nie udało się pobrać limitów planu. Sprawdź internet i wersję Claude Code.")
+    raise ValueError(tr("plan.usage_failed"))
 
 
 def parse_usage(data: dict) -> dict[str, Any]:
@@ -123,7 +124,7 @@ def parse_usage(data: dict) -> dict[str, Any]:
     limits = []
     for item in rates.get("limits") or []:
         scope = ((item.get("scope") or {}).get("model") or {}).get("display_name")
-        label = {"session": "Bieżąca sesja", "weekly_all": "Wszystkie modele"}.get(item["kind"]) or scope or item["kind"]
+        label = {"session": tr("plan.current_session"), "weekly_all": tr("plan.all_models")}.get(item["kind"]) or scope or item["kind"]
         resets = item.get("resets_at")
         limits.append({"group": item.get("group") or "weekly", "label": label, "percent": item.get("percent") or 0,
                        "resets": datetime.fromisoformat(resets).timestamp() if resets else 0})
@@ -137,7 +138,7 @@ def parse_usage(data: dict) -> dict[str, Any]:
 
 class ClaudeCodeProvider(Provider):
     id = "plan"
-    name = "Plan Claude (Claude Code)"
+    name = tr("plan.name")
 
     def default_models(self) -> list[ModelInfo]:
         return [ModelInfo(**{**m.__dict__, "id": f"{self.id}:{m.id}"}) for m in MODELS]
@@ -180,8 +181,8 @@ class ClaudeCodeProvider(Provider):
         folder = Path(project or self.setting("tools.folder") or Path.home())
         if not folder.is_dir():
             if project:
-                raise ProviderError("folder", f"Folder projektu {folder} nie istnieje. Wybierz inny w ustawieniach projektu.")
-            raise ProviderError("folder", f"Folder roboczy {folder} nie istnieje. Wybierz inny w Ustawieniach → Dostęp.")
+                raise ProviderError("folder", tr("plan.no_project_folder", folder=folder))
+            raise ProviderError("folder", tr("plan.no_work_folder", folder=folder))
         return folder
 
     def command(self, program: str, req: Request) -> list[str]:
@@ -204,7 +205,7 @@ class ClaudeCodeProvider(Provider):
     async def stream(self, request: Request) -> AsyncIterator[Event]:
         program = executable()
         if not program:
-            raise ProviderError("no_plan", "Nie znaleziono Claude Code, przez który działa Twój plan. Zainstaluj go i zaloguj się albo wybierz model z API.")
+            raise ProviderError("no_plan", tr("plan.not_installed"))
         payload = self.user_line(await asyncio.to_thread(self.content, request))
         tools = self.tools(request)
         folder = self.folder(tools, request.folder)
@@ -243,9 +244,9 @@ class ClaudeCodeProvider(Provider):
             try:
                 line = await asyncio.wait_for(process.stdout.readline(), timeout)
             except asyncio.TimeoutError:
-                raise ProviderError("timeout", "Claude Code zbyt długo nie odpowiada.", retryable=True) from None
+                raise ProviderError("timeout", tr("plan.timeout"), retryable=True) from None
             if not line:
-                raise ProviderError("network", "Claude Code zakończył się bez odpowiedzi. Sprawdź internet i logowanie.", retryable=True)
+                raise ProviderError("network", tr("plan.no_answer"), retryable=True)
             try:
                 data = json.loads(line)
             except ValueError:
@@ -253,7 +254,7 @@ class ClaudeCodeProvider(Provider):
             kind = data.get("type")
             if kind == "system" and data.get("subtype") == "init":
                 if data.get("apiKeySource", "none") != "none":
-                    raise ProviderError("no_plan", "Claude Code używa klucza API zamiast logowania claude.ai. Przerywam, żeby nie naliczyć opłat.")
+                    raise ProviderError("no_plan", tr("plan.api_key_in_use"))
                 yield Event("start", data={"limits": {}, "request_id": None, "prefix_hash": None})
             elif kind == "stream_event" and not data.get("parent_tool_use_id"):
                 event = data["event"]
@@ -287,7 +288,7 @@ class ClaudeCodeProvider(Provider):
                 limit = data.get("rate_limit_info") or {}
                 yield Event("limits", data={"plan": self.windows(limit)})
                 if limit.get("isUsingOverage"):
-                    yield Event("notice", "Limit planu się skończył. Ta odpowiedź korzysta z płatnego dodatkowego użycia, które masz włączone na koncie Claude.")
+                    yield Event("notice", tr("plan.overage"))
             elif kind == "result":
                 if data.get("is_error"):
                     raise self.failure(data, limit)
@@ -308,7 +309,7 @@ class ClaudeCodeProvider(Provider):
             allowed = request.approve is not None and await request.approve(ask["tool_name"], ask["input"])
             reply |= {"subtype": "success", "response": {"behavior": "allow", "updatedInput": ask["input"]} if allowed else {"behavior": "deny", "message": DENIED}}
         else:
-            reply |= {"subtype": "error", "error": "Nieobsługiwane żądanie"}
+            reply |= {"subtype": "error", "error": "Unsupported request"}
         try:
             process.stdin.write(json.dumps({"type": "control_response", "response": reply}, ensure_ascii=False).encode() + b"\n")
             await process.stdin.drain()
@@ -325,15 +326,15 @@ class ClaudeCodeProvider(Provider):
         status, detail = data.get("api_error_status"), str(data.get("result") or "")[:300]
         if status == 429 or limit and limit.get("status") == "rejected":
             resets = (limit or {}).get("resetsAt")
-            when = f" Odnowi się {time.strftime('%d.%m o %H:%M', time.localtime(resets))}." if resets else ""
-            return ProviderError("rate_limit", f"Wykorzystano limit planu Claude.{when}", retryable=True)
+            when = tr("plan.resets", when=time.strftime(tr("plan.resets_format"), time.localtime(resets))) if resets else ""
+            return ProviderError("rate_limit", tr("plan.limit_reached") + when, retryable=True)
         if status in (401, 403) or "/login" in detail:
-            return ProviderError("no_plan", "Claude Code nie jest zalogowany. Uruchom w terminalu polecenie „claude”, wpisz /login i spróbuj ponownie.")
+            return ProviderError("no_plan", tr("plan.not_logged_in"))
         if status == 404:
-            return ProviderError("model", "Ten model nie jest dostępny w Twoim planie. Wybierz inny.")
+            return ProviderError("model", tr("plan.no_model"))
         if status == 529 or status and status >= 500:
-            return ProviderError("overloaded", "Serwery Claude są chwilowo przeciążone. Spróbuj ponownie za chwilę.", retryable=True)
-        return ProviderError("request", f"Claude Code zgłosił błąd. {detail}".strip(), retryable=True)
+            return ProviderError("overloaded", tr("plan.overloaded"), retryable=True)
+        return ProviderError("request", tr("plan.error", detail=detail).strip(), retryable=True)
 
     @staticmethod
     async def _end(process: asyncio.subprocess.Process) -> None:

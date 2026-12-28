@@ -12,7 +12,7 @@ An unofficial desktop client for Claude with an overlay you can open on top of a
 - **Local history** in SQLite, with export, import and automatic backups.
 - **Gamepad and touch** support.
 
-> **The interface is in Polish only for now.** Menu names below are given in Polish with a translation.
+The interface is available in English and Polish and follows the system language: Polish when the system is set to Polish, English otherwise. In Desktop Mode the language of the KDE session is used, in Game Mode the language of Steam. It is read at startup, so restart the app after changing it. Set `CLAUDE_OVERLAY_LANG=pl` or `en` to override.
 
 This project is not affiliated with or endorsed by Anthropic.
 
@@ -59,16 +59,16 @@ The installer does not use `sudo` and does not touch the SteamOS system partitio
 
 1. Install [Claude Code](https://code.claude.com/docs).
 2. Run `claude` in a terminal, type `/login` and sign in.
-3. Start Claude Overlay. It detects Claude Code by itself. If it was already running, choose **Ustawienia → Claude → Sprawdź ponownie** (Settings → Claude → Check again).
+3. Start Claude Overlay. It detects Claude Code by itself. If it was already running, choose **Settings → Claude → Check again**.
 
-The app runs the unmodified `claude` program on your computer and never sees your password or tokens. By default Claude Code runs without tools here, so it cannot read your files or run commands. You can turn that on in Ustawienia → Dostęp (Settings → Access): either Claude asks in the chat before changing files and before most commands, or it has full access without asking. File contents it reads are sent to Anthropic. Chats count towards the same usage limits as claude.ai and Claude Code.
+The app runs the unmodified `claude` program on your computer and never sees your password or tokens. By default Claude Code runs without tools here, so it cannot read your files or run commands. You can turn that on in Settings → Access: either Claude asks in the chat before changing files and before most commands, or it has full access without asking. File contents it reads are sent to Anthropic. Chats count towards the same usage limits as claude.ai and Claude Code.
 
 **This option is meant for personal use with your own account.** Anthropic does not allow third-party apps to offer claude.ai login or to route requests through plan credentials on behalf of their users, and its rules do not say outright whether private use like this is fine. Read the [Claude Code legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) and decide for yourself. If in doubt, use an API key.
 
 ### Option 2: API key
 
 1. Create a key in the [Claude Console](https://platform.claude.com/settings/keys).
-2. Paste it in **Ustawienia → Claude → Zapisz i sprawdź** (Settings → Claude → Save and check).
+2. Paste it in **Settings → Claude → Save and check**.
 
 API usage is billed separately, per token. The key is stored in the system keyring (KWallet or another Secret Service), never in a plain file. If no keyring is available, the key is kept only until you close the app.
 
@@ -97,7 +97,7 @@ After a stop or an error the queue waits for you. It is not kept after the app q
 
 ## Plan usage
 
-For plan models, the ring next to the model button shows how much of the current 5-hour session is used. Click it, or open **Ustawienia → Użycie** (Settings → Usage), to see the session and weekly limits, their reset times and extra usage. It reads the same data as `/usage` in Claude Code and costs no tokens. Anthropic reports percentages, not token counts.
+For plan models, the ring next to the model button shows how much of the current 5-hour session is used. Click it, or open **Settings → Usage**, to see the session and weekly limits, their reset times and extra usage. It reads the same data as `/usage` in Claude Code and costs no tokens. Anthropic reports percentages, not token counts.
 
 ## Shortcuts
 
@@ -112,13 +112,13 @@ For plan models, the ring next to the model button shows how much of the current
 | `Enter` or `Ctrl+Enter` | send | in the app |
 | `Escape` | hide the overlay | in the app |
 
-Change them in **Ustawienia → Skróty** (Settings → Shortcuts), which also reports conflicts with other programs.
+Change them in **Settings → Shortcuts**, which also reports conflicts with other programs.
 
 From a terminal or your own key binding: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --full | --quit`.
 
 ## Letting Claude see the screen
 
-- **Ask in plain words.** Claude requests a screenshot, the app takes it, and Claude answers. You can turn this off in **Ustawienia → Claude** (Settings → Claude).
+- **Ask in plain words.** Claude requests a screenshot, the app takes it, and Claude answers. You can turn this off in **Settings → Claude**.
 - **Eye icon** next to the text box: attaches a fresh screenshot to every new message until you turn it off or quit the app.
 - **`Ctrl+Alt+Space`**: takes a screenshot and opens the overlay with it attached.
 
@@ -127,7 +127,7 @@ These are single pictures, not a live view, and Claude cannot click anything. Th
 ## Steam and gamepads
 
 - **Add to Steam**: use `install.sh --steam`, or in Steam choose Games → Add a Non-Steam Game → Claude Overlay.
-- **Gamepad**: start the app from Steam with a "Gamepad" layout. A confirms, B goes back, X jumps to the text box, Y opens the on-screen keyboard, Start sends, LB/RB switch chats, and LT/RT and the right stick scroll. You can remap the buttons in **Ustawienia → Kontroler** (Settings → Controller).
+- **Gamepad**: start the app from Steam with a "Gamepad" layout. A confirms, B goes back, X jumps to the text box, Y opens the on-screen keyboard, Start sends, LB/RB switch chats, and LT/RT and the right stick scroll. You can remap the buttons in **Settings → Controller**.
 - **Game Mode**: the app runs as a normal full-screen window. The overlay is not available there, because gamescope does not give apps global shortcuts or window layers.
 
 ## Updating and uninstalling
@@ -140,11 +140,11 @@ packaging/uninstall.sh --purge     # also delete chats, settings and the API key
 
 ## Troubleshooting
 
-- **The shortcut does nothing**: Ustawienia → Skróty (Settings → Shortcuts) shows whether it is active and what else uses it.
+- **The shortcut does nothing**: Settings → Shortcuts shows whether it is active and what else uses it.
 - **The overlay disappears behind a game**: this happens when you click the game. Press `Ctrl+Space` to bring it back.
-- **"Claude Code nie jest zalogowany"** (Claude Code is not signed in): run `claude` in a terminal and type `/login`.
+- **"Claude Code is not signed in"**: run `claude` in a terminal and type `/login`.
 - **The API key is gone after a restart**: the keyring was locked. Unlock KWallet and save the key again.
-- **Anything else**: see Ustawienia → Diagnostyka (Settings → Diagnostics) and the log file.
+- **Anything else**: see Settings → Diagnostics and the log file.
 
 ## Project status
 

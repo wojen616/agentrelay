@@ -10,6 +10,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import paths
+from .i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -52,14 +53,14 @@ def valid_base_url(v: Any) -> bool:
 
 SHORTCUTS = {
     # id: (domyślny skrót, etykieta, czy domyślnie globalny, czy może być globalny)
-    "toggle": ("Ctrl+Space", "Pokaż/ukryj nakładkę", True, True),
-    "new": ("Ctrl+Shift+Space", "Nowa rozmowa", True, True),
-    "screenshot": ("Ctrl+Shift+S", "Screenshot do Claude", True, True),
-    "look": ("Ctrl+Alt+Space", "Pokaż Claude ekran", True, True),
-    "clipboard": ("Ctrl+Shift+V", "Dodaj zawartość schowka", False, True),
-    "search": ("Ctrl+Shift+F", "Wyszukiwanie historii", False, True),
-    "send": ("Ctrl+Return", "Wyślij wiadomość", False, False),
-    "hide": ("Escape", "Ukryj nakładkę", False, False),
+    "toggle": ("Ctrl+Space", tr("shortcut.toggle"), True, True),
+    "new": ("Ctrl+Shift+Space", tr("shortcut.new"), True, True),
+    "screenshot": ("Ctrl+Shift+S", tr("shortcut.screenshot"), True, True),
+    "look": ("Ctrl+Alt+Space", tr("shortcut.look"), True, True),
+    "clipboard": ("Ctrl+Shift+V", tr("shortcut.clipboard"), False, True),
+    "search": ("Ctrl+Shift+F", tr("shortcut.search"), False, True),
+    "send": ("Ctrl+Return", tr("shortcut.send"), False, False),
+    "hide": ("Escape", tr("shortcut.hide"), False, False),
 }
 
 PAD_ACTIONS = ("confirm", "back", "send", "keyboard", "new", "screenshot", "sidebar", "context", "settings", "stop",
@@ -166,9 +167,9 @@ class Config:
     def update(self, values: dict[str, Any]) -> None:
         for key, value in values.items():
             if key not in SPEC:
-                raise ValueError(f"Nieznane ustawienie: {key}")
+                raise ValueError(tr("config.unknown_setting", key=key))
             if not SPEC[key][1](value):
-                raise ValueError(f"Niepoprawna wartość ustawienia: {key}")
+                raise ValueError(tr("config.bad_value", key=key))
         with self._lock:
             self._values.update(values)
             paths.private_dir(self.path.parent)

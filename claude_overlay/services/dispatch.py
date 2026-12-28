@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+from ..i18n import language
 LIMIT = 5  # wątków z jednej odpowiedzi: każdy to osobna sesja zużywająca limit
 OPEN, CLOSE = "<watek", "</watek>"
 PROMPT = (
@@ -21,6 +22,18 @@ PROMPT = (
 TASK_NOTE = ("[To wątek z zadaniem zleconym z głównego czatu. Wcześniejsze tury to główny czat (tylko kontekst). Wykonaj zadanie sam, bez "
              "otwierania kolejnych wątków. Zakończ odpowiedź akapitem zaczynającym się od „Wynik:” — najwyżej trzy zdania o tym, co zrobiono "
              "lub ustalono i czego brakuje. Ten akapit trafi do głównego czatu.]")
+
+
+# Instrukcje dla modelu są po polsku w obu językach interfejsu. Zmieniają się tylko słowa, które widzi użytkownik:
+# początek wiadomości z wynikiem wątku i nagłówek akapitu z wynikiem.
+def prompt() -> str:
+    return PROMPT if language() == "pl" else PROMPT.replace("„Wątek … skończył”", "„Thread … finished”")
+
+
+def task_note() -> str:
+    return TASK_NOTE if language() == "pl" else TASK_NOTE.replace("„Wynik:”", "„Result:”")
+
+
 _HEAD = re.compile(r"<watek(?:\s+tytul=\"([^\"]*)\")?\s*>")
 
 
@@ -68,8 +81,8 @@ class Watcher:
 
 
 def summary(text: str) -> str:
-    """Krótki wynik wątku: od ostatniego „Wynik:”, a gdy go brak, ostatni akapit."""
-    found = list(re.finditer(r"^[ \t>*#]*Wynik\s*\**\s*:\**", text, re.MULTILINE))
+    """Krótki wynik wątku: od ostatniego „Wynik:” lub „Result:”, a gdy go brak, ostatni akapit."""
+    found = list(re.finditer(r"^[ \t>*#]*(?:Wynik|Result)\s*\**\s*:\**", text, re.MULTILINE))
     part = text[found[-1].end():] if found else (text.strip().split("\n\n")[-1] if text.strip() else "")
     part = part.strip()
     return part if len(part) <= 700 else part[:699].rstrip() + "…"

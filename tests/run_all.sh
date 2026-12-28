@@ -26,6 +26,8 @@ jobs=(
   "one kolejka '-t 90' tests/e2e_queue.py"
   "one watki '-t 90' tests/e2e_threads.py"
   "one ekran '-t 50' tests/e2e_look.py"
+  "one jezyk-pl '-t 50' tests/e2e_lang.py pl"
+  "one jezyk-en '-t 50' tests/e2e_lang.py en"
   "one portfel '-t 40' tests/e2e_wallet.py"
   "one 800p '-s 1280x800 -t 40' tests/e2e_views.py"
   "one 1080p '-s 1920x1080 -t 40' tests/e2e_views.py"

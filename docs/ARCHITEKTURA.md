@@ -62,3 +62,7 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 ## Testy
 
 `tests/nested.sh` uruchamia prawdziwy KWin bez monitora, z osobnym D-Bus i katalogami. `fakeinput.py` wstrzykuje klawisze, mysz i dotyk przez kompozytor, więc skróty i fokus przechodzą zwykłą drogą. `mock_api.py` udaje Messages API razem z jego regułami walidacji.
+
+## Język interfejsu
+
+`claude_overlay/i18n.py` wybiera przy starcie `pl` albo `en`, a wszystkie teksty widoczne dla użytkownika leżą w `claude_overlay/strings.json` jako pary [polski, angielski]. Strona dostaje je przez `co://app/strings.js`, skrypty instalacyjne przez `python3 i18n.py klucz`. Na pulpicie liczą się kolejno: zmienne `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, potem `~/.config/plasma-localerc`, potem język Steam z `~/.steam/registry.vdf`. W trybie gry język Steam idzie na początek. Instrukcje dla modelu zostają po polsku; w wersji angielskiej zmieniają się w nich tylko znaczniki „Thread … finished” i „Result:”.

@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, QPoint, QProcess, QRect, QRectF, Qt, QTimer,
 from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen, QScreen
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
+from ..i18n import tr
 from .dbus import Bus
 
 log = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ class Capture(QObject):
         elif self.backend == "portal":
             self._portal()
         else:
-            self.failed.emit("W tej sesji nie ma mechanizmu przechwytywania ekranu")
+            self.failed.emit(tr("shot.unavailable"))
 
     def _spectacle(self) -> None:
         # XDG_RUNTIME_DIR to prywatny tmpfs: zrzut nie dotyka dysku i znika po wczytaniu.
@@ -76,7 +77,7 @@ class Capture(QObject):
             process.deleteLater()
             if image.isNull():
                 log.warning("Spectacle nie zwrócił obrazu, próbuję portalu")
-                self._portal() if self.bus else self.failed.emit("Nie udało się przechwycić ekranu")
+                self._portal() if self.bus else self.failed.emit(tr("shot.failed"))
             else:
                 self.done.emit(image)
 
@@ -93,7 +94,7 @@ class Capture(QObject):
         except Exception as exc:
             self._waiting = ""
             log.error("Portal Screenshot: %s", exc)
-            self.failed.emit("System nie udostępnia przechwytywania ekranu")
+            self.failed.emit(tr("shot.no_portal"))
 
     def _response(self, code: int, results: dict) -> None:
         if self._waiting and (code != 0 or "uri" in results):
@@ -104,12 +105,12 @@ class Capture(QObject):
             return
         self._waiting = ""
         if code != 0:
-            self.failed.emit("Przechwytywanie ekranu zostało odrzucone")
+            self.failed.emit(tr("shot.rejected"))
             return
         path = Path(unquote(urlparse(uri).path))
         image = QImage(str(path))
         if image.isNull():
-            self.failed.emit("Portal zwrócił niepoprawny obraz")
+            self.failed.emit(tr("shot.bad_portal_image"))
         else:
             path.unlink(missing_ok=True)  # portal zapisuje plik w Obrazach; nie zostawiamy śmieci
             self.done.emit(image)
@@ -130,7 +131,7 @@ class Selector(QWidget):
 
     def __init__(self, image: QImage, screen: QScreen):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
-        self.setWindowTitle("Claude Overlay — wybór fragmentu")
+        self.setWindowTitle(tr("shot.selector_title"))
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setMouseTracking(True)
@@ -147,7 +148,7 @@ class Selector(QWidget):
                           "padding:12px 18px;font-size:15px} QPushButton:hover{background:#3a3a42}")
         row = QHBoxLayout(bar)
         row.setContentsMargins(8, 8, 8, 8)
-        for text, signal in (("Cały ekran  ⏎", self.whole), ("Anuluj  Esc", self.cancelled)):
+        for text, signal in ((tr("shot.whole"), self.whole), (tr("shot.cancel"), self.cancelled)):
             button = QPushButton(text, bar)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.clicked.connect(signal)
@@ -172,7 +173,7 @@ class Selector(QWidget):
             source = self._source(r).toRect()
             self._label(p, f"{source.width()} × {source.height()}", QPoint(r.x(), r.bottom() + 8 if r.bottom() + 36 < self.height() else r.y() - 34))
         else:
-            self._label(p, "Przeciągnij, aby zaznaczyć fragment", QPoint(self.width() // 2 - 140, 28 + self.bar.height() + 12))
+            self._label(p, tr("shot.drag"), QPoint(self.width() // 2 - 140, 28 + self.bar.height() + 12))
         if self.show_cursor:
             p.setPen(QPen(QColor("#e0a458"), 2))
             c = self.cursor_at

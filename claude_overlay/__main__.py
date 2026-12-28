@@ -7,18 +7,17 @@ import signal
 import sys
 
 from . import APP_ID, APP_NAME, __version__
+from .i18n import tr
 
-COMMANDS = {"toggle": "pokaż lub ukryj nakładkę", "show": "pokaż nakładkę", "mini": "pokaż tryb mini", "full": "otwórz pełne okno",
-            "new": "nowa rozmowa", "screenshot": "zrób screenshot", "look": "pokaż Claude cały ekran", "clipboard": "dodaj zawartość schowka", "search": "szukaj w historii",
-            "hidden": "uruchom w tle", "quit": "zakończ działającą aplikację"}
+COMMANDS = ("toggle", "show", "mini", "full", "new", "screenshot", "look", "clipboard", "search", "hidden", "quit")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog=APP_ID, description=f"{APP_NAME} — klient Claude API z globalną nakładką")
+    parser = argparse.ArgumentParser(prog=APP_ID, description=tr("app.cli_description", app=APP_NAME))
     group = parser.add_mutually_exclusive_group()
-    for name, text in COMMANDS.items():
-        group.add_argument(f"--{name}", action="store_const", const=name, dest="command", help=text)
-    parser.add_argument("--verbose", action="store_true", help="dokładniejsze logi")
+    for name in COMMANDS:
+        group.add_argument(f"--{name}", action="store_const", const=name, dest="command", help=tr(f"cli.{name}"))
+    parser.add_argument("--verbose", action="store_true", help=tr("cli.verbose"))
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args()
     command = args.command or "full"

@@ -1,4 +1,5 @@
 // Edytor wiadomości: tekst, wiele załączników, schowek, przeciąganie, szkice, edycja.
+import { tr } from "./i18n.js";
 import { act, debounce, h, icon, iconButton, menu, toast } from "./dom.js";
 import { attachmentCard } from "./chat.js";
 import { call, emit, on } from "./rpc.js";
@@ -13,25 +14,25 @@ export class Composer {
     this.loading = 0;
     this.editing = null;
     this.key = "new";
-    this.input = h("textarea", { rows: 1, placeholder: pane.main ? "Napisz do Claude…" : "Odpowiedz w wątku…", "aria-label": "Wiadomość", spellcheck: "false" });
+    this.input = h("textarea", { rows: 1, placeholder: pane.main ? tr("composer.placeholder") : tr("composer.thread_placeholder"), "aria-label": tr("composer.message"), spellcheck: "false" });
     this.tray = h("div.attachments");
-    this.banner = h("div.banner", { hidden: true }, icon("edit"), h("span.grow", "Edytujesz wiadomość. Poprzednia wersja zostanie w historii."), h("button.button.small", { type: "button", onclick: () => this.cancelEdit() }, "Anuluj"));
+    this.banner = h("div.banner", { hidden: true }, icon("edit"), h("span.grow", tr("composer.editing")), h("button.button.small", { type: "button", onclick: () => this.cancelEdit() }, tr("common.cancel")));
     this.sendButton = h("button.send", { type: "button", onclick: act(() => this.pane.busy() ? this.stop() : this.submit()) });
-    this.modelButton = h("button.model", { type: "button", title: "Model i wysiłek", onclick: (e) => this.modelMenu(e.currentTarget) });
+    this.modelButton = h("button.model", { type: "button", title: tr("composer.model_effort"), onclick: (e) => this.modelMenu(e.currentTarget) });
     this.eye = iconButton("eye", "", act(async () => { await call("screen.eye", { on: !state.eye }); this.focus(); }), "eye");
-    this.queueButton = h("button.button.small", { type: "button", title: "Wyślij, gdy Claude skończy (Enter)", onclick: act(() => this.submit()) }, "Do kolejki");
-    this.nowButton = h("button.button.small", { type: "button", title: "Przekaż Claude od razu, w trakcie pracy (Ctrl+Enter)", onclick: act(() => this.submit(true)) }, "Wtrąć");
-    this.waiting = h("div.queue", { hidden: true, "aria-label": "Kolejka wiadomości" });
+    this.queueButton = h("button.button.small", { type: "button", title: tr("composer.queue_hint"), onclick: act(() => this.submit()) }, tr("composer.queue"));
+    this.nowButton = h("button.button.small", { type: "button", title: tr("composer.now_hint"), onclick: act(() => this.submit(true)) }, tr("composer.now"));
+    this.waiting = h("div.queue", { hidden: true, "aria-label": tr("composer.queue_label") });
     this.el = h("form.composer", { onsubmit: (e) => e.preventDefault() }, this.waiting, this.banner, this.tray, this.input,
       h("div.composer-bar",
-        iconButton("clip", "Dodaj pliki", act(() => this.pick())),
-        iconButton("camera", "Screenshot", (e) => menu(e.currentTarget, [
-          { icon: "camera", label: "Fragment ekranu", note: setting("shortcuts.keys").screenshot, run: () => this.shot("region") },
-          { icon: "expand", label: "Bieżący monitor", run: () => this.shot("screen") },
-          { icon: "panel", label: "Wszystkie monitory", run: () => this.shot("all") }])),
+        iconButton("clip", tr("common.add_files"), act(() => this.pick())),
+        iconButton("camera", tr("pad.screenshot"), (e) => menu(e.currentTarget, [
+          { icon: "camera", label: tr("composer.region"), note: setting("shortcuts.keys").screenshot, run: () => this.shot("region") },
+          { icon: "expand", label: tr("composer.screen"), run: () => this.shot("screen") },
+          { icon: "panel", label: tr("composer.all_screens"), run: () => this.shot("all") }])),
         this.eye,
-        iconButton("paste", "Wklej ze schowka", act(async () => this.harvest(await call("clipboard.read")))),
-        iconButton("keyboard", "Klawiatura ekranowa", () => this.keyboard(true), "osk"),
+        iconButton("paste", tr("composer.paste"), act(async () => this.harvest(await call("clipboard.read")))),
+        iconButton("keyboard", tr("composer.keyboard"), () => this.keyboard(true), "osk"),
         h("span.grow"), usageRing(), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
     this.saveDraft = debounce(() => {
       if (!this.editing) call("draft.save", { key: this.key, text: this.input.value, attachments: this.attachments.map((a) => a.id) }).catch(() => {});
@@ -93,7 +94,7 @@ export class Composer {
   async harvest({ text, token, count }) {
     if (text) this.insert(text);
     if (token) await this.receive(count, call("clipboard.add", { token }));
-    if (!text && !token) toast("Schowek jest pusty");
+    if (!text && !token) toast(tr("composer.clipboard_empty"));
     this.focus();
   }
 
@@ -113,7 +114,7 @@ export class Composer {
 
   add(attachments) {
     this.attachments.push(...attachments);
-    if (attachments.some((a) => a.kind === "image") && !this.pane.modelInfo().images) toast("Wybrany model nie obsługuje obrazów", "error");
+    if (attachments.some((a) => a.kind === "image") && !this.pane.modelInfo().images) toast(tr("composer.no_images"), "error");
     this.drawTray();
     this.drawButtons();
     this.saveDraft();
@@ -140,10 +141,10 @@ export class Composer {
     const button = (label, run) => h("button.button.small", { type: "button", onclick: act(run) }, label);
     this.waiting.replaceChildren(...this.pane.queue.map((item, i) => h("div.queued",
       h("span.grow", { title: item.text }, `${item.attachments.length ? `📎${item.attachments.length} ` : ""}${item.text}`),
-      running && this.canInterject() && !item.attachments.length && button("Wtrąć", () => call("chat.interject_queued", { id, item: item.id })),
-      !running && !i && button("Wyślij", () => call("chat.resume_queue", { id })),
-      button("Edytuj", () => this.takeBack(id, item.id)),
-      iconButton("close", "Usuń z kolejki", act(() => call("chat.unqueue", { id, item: item.id }))))));
+      running && this.canInterject() && !item.attachments.length && button(tr("composer.now"), () => call("chat.interject_queued", { id, item: item.id })),
+      !running && !i && button(tr("composer.send"), () => call("chat.resume_queue", { id })),
+      button(tr("common.edit"), () => this.takeBack(id, item.id)),
+      iconButton("close", tr("composer.unqueue"), act(() => call("chat.unqueue", { id, item: item.id }))))));
     this.waiting.hidden = !this.pane.queue.length;
     emit("resized");
   }
@@ -174,7 +175,7 @@ export class Composer {
         this.saveDraft.flush();
         const place = this.pane.id;
         if (state.eye) ids.push((await call("screen.grab")).id);
-        if (this.pane.id !== place) throw new Error("Rozmowa zmieniła się w trakcie zrzutu, więc wiadomość nie została wysłana"); // szkic czeka w poprzedniej
+        if (this.pane.id !== place) throw new Error(tr("composer.moved")); // szkic czeka w poprzedniej
         this.fill("", []);
         try { this.pane.draft = null; await this.pane.send(text, ids); } catch (error) { this.fill(text, attachments); throw error; } // nic nie może przepaść
       }
@@ -185,15 +186,15 @@ export class Composer {
   async whileBusy(now) {
     const id = this.pane.id, text = this.input.value, attachments = this.attachments;
     if (!text.trim() && !attachments.length) return;
-    if (this.editing) return toast("Edycja poczeka do końca odpowiedzi");
+    if (this.editing) return toast(tr("composer.edit_waits"));
     const direct = now && this.canInterject() && !attachments.length;
-    if (now && !direct) toast(attachments.length ? "Z załącznikami nie można się wtrącić, dodaję do kolejki" : "Ten model nie przyjmuje wtrąceń, dodaję do kolejki");
+    if (now && !direct) toast(attachments.length ? tr("composer.attachments_queued") : tr("composer.model_queued"));
     this.sending = true;
     this.saveDraft.flush();
     const ids = attachments.map((a) => a.id);
     try {
       if (!direct && state.eye) ids.push((await call("screen.grab")).id);
-      if (this.pane.id !== id) throw new Error("Rozmowa zmieniła się w trakcie zrzutu, więc wiadomość nie została wysłana");
+      if (this.pane.id !== id) throw new Error(tr("composer.moved"));
       this.fill("", []);
       try { await (direct ? call("chat.interject", { id, text }) : call("chat.queue", { id, text, attachments: ids })); }
       catch (error) { this.fill(text, attachments); throw error; }
@@ -223,10 +224,10 @@ export class Composer {
   drawButtons() {
     const running = this.pane.busy();
     this.sendButton.replaceChildren(icon(running ? "stop" : "send"));
-    this.sendButton.title = running ? "Zatrzymaj generowanie" : `Wyślij (${setting("shortcuts.keys")?.send.replace("Return", "Enter")})`;
-    this.sendButton.setAttribute("aria-label", running ? "Zatrzymaj" : "Wyślij");
-    this.eye.title = state.eye ? "Claude widzi ekran: do każdej wiadomości dołączam świeży zrzut. Kliknij, żeby wyłączyć" : "Dołączaj zrzut ekranu do każdej wiadomości";
-    this.eye.setAttribute("aria-label", "Zrzut ekranu do każdej wiadomości");
+    this.sendButton.title = running ? tr("composer.stop_title") : tr("composer.send_title", { keys: setting("shortcuts.keys")?.send.replace("Return", "Enter") });
+    this.sendButton.setAttribute("aria-label", running ? tr("composer.stop") : tr("composer.send"));
+    this.eye.title = state.eye ? tr("composer.eye_on") : tr("composer.eye_off");
+    this.eye.setAttribute("aria-label", tr("composer.eye_label"));
     this.eye.setAttribute("aria-pressed", String(!!state.eye));
     this.eye.classList.toggle("on", !!state.eye);
     const written = !!(this.input.value.trim() || this.attachments.length);
@@ -240,10 +241,9 @@ export class Composer {
 
   modelMenu(anchor) {
     const effort = this.pane.params().effort ?? setting("claude.effort");
-    const names = { low: "niski", medium: "średni", high: "wysoki", xhigh: "bardzo wysoki", max: "maksymalny" };
     menu(anchor, [
       ...state.models.map((m) => ({ label: m.name, checked: m.id === this.pane.model(), run: () => this.pane.change({ model: m.id }) })), "-",
-      ...this.pane.modelInfo().efforts.map((e) => ({ label: `Wysiłek: ${names[e]}`, checked: e === effort, run: () => this.pane.change({ params: { ...this.pane.params(), effort: e } }) })),
+      ...this.pane.modelInfo().efforts.map((e) => ({ label: tr("composer.effort", { name: tr(`effort.${e}`) }), checked: e === effort, run: () => this.pane.change({ params: { ...this.pane.params(), effort: e } }) })),
     ]);
   }
 
@@ -252,6 +252,6 @@ export class Composer {
   async keyboard(explicit = false) {
     this.focus();
     const shown = await call("keyboard.show").catch(() => false);
-    if (!shown && explicit) toast("Klawiatura ekranowa wymaga uruchomionego Steam (możesz też użyć Steam + X)", "error");
+    if (!shown && explicit) toast(tr("composer.keyboard_needs_steam"), "error");
   }
 }

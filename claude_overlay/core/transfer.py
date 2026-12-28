@@ -14,33 +14,36 @@ from datetime import datetime
 from pathlib import Path
 
 from . import db
+from ..i18n import STRINGS, tr
 from .media import BadFile, Media
 from .store import Store
 
 log = logging.getLogger(__name__)
 FORMAT = "claude-overlay/1"
-WHO = {"user": "Ty", "assistant": "Claude"}
+WHO = {"user": tr("export.you"), "assistant": "Claude"}
+# Eksport z jednego języka musi dać się zaimportować w drugim.
+USER_NAMES = tuple(STRINGS["export.you"])
 MAX_IMPORT = 512 * 1024 * 1024
 
 
 def safe_name(title: str) -> str:
-    return re.sub(r"[^\w\- ]+", "", title).strip()[:80] or "rozmowa"
+    return re.sub(r"[^\w\- ]+", "", title).strip()[:80] or tr("export.file_name")
 
 
 def export_text(store: Store, cid: str, markdown: bool) -> str:
     conv = store.conversation(cid)
     stamp = lambda t: datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M")
     out = [f"# {conv['title']}" if markdown else conv["title"], "",
-           f"{'*' if markdown else ''}Utworzono {stamp(conv['created_at'])}, ostatnia aktywność {stamp(conv['updated_at'])}{'*' if markdown else ''}", ""]
+           f"{'*' if markdown else ''}{tr('export.dates', created=stamp(conv['created_at']), updated=stamp(conv['updated_at']))}{'*' if markdown else ''}", ""]
     for m in store.thread(cid):
         if m["kind"] == "continue":
             continue
         head = f"{WHO[m['role']]} · {stamp(m['created_at'])}" + (f" · {m['model']}" if m["model"] and m["role"] == "assistant" else "")
         out += [f"## {head}" if markdown else f"--- {head} ---", ""]
-        out += [f"{'- 📎 ' if markdown else '[załącznik] '}{a['name']} ({a['size']} B)" for a in m["attachments"]]
+        out += [f"{'- 📎 ' if markdown else tr('export.attachment') + ' '}{a['name']} ({a['size']} B)" for a in m["attachments"]]
         out += ([""] if m["attachments"] else []) + [m["text"], ""]
         if m["status"] in ("interrupted", "stopped", "error"):
-            out += ["*(odpowiedź niepełna)*" if markdown else "(odpowiedź niepełna)", ""]
+            out += [f"*{tr('export.incomplete')}*" if markdown else tr("export.incomplete"), ""]
     return "\n".join(out)
 
 
@@ -85,36 +88,36 @@ def _parse(raw: str, name: str) -> list[dict]:
             messages = []
             for m in c["chat_messages"]:
                 text = m.get("text") or "\n\n".join(b.get("text", "") for b in m.get("content") or [] if b.get("type") == "text")
-                files = [{"name": a.get("file_name") or "załącznik.txt", "data": base64.b64encode(a["extracted_content"].encode()).decode()}
+                files = [{"name": a.get("file_name") or tr("import.attachment_name"), "data": base64.b64encode(a["extracted_content"].encode()).decode()}
                          for a in m.get("attachments") or [] if a.get("extracted_content")]
                 if text or files:
                     messages.append({"role": "user" if m.get("sender") == "human" else "assistant", "text": text,
                                      "attachments": files, "created_at": _iso(m.get("created_at"))})
             if messages:
-                result.append({"title": c.get("name") or "Import z claude.ai", "messages": messages,
+                result.append({"title": c.get("name") or tr("import.claude_ai"), "messages": messages,
                                "created_at": _iso(c.get("created_at")), "updated_at": _iso(c.get("updated_at"))})
         return result
-    raise ValueError("Nierozpoznany format JSON. Obsługiwane: eksport Claude Overlay i eksport danych z claude.ai.")
+    raise ValueError(tr("import.bad_json"))
 
 
 def _parse_markdown(raw: str, name: str) -> dict:
     title = re.match(r"#\s+(.+)", raw)
-    parts = re.split(r"^## (Ty|Claude) · (\d{4}-\d\d-\d\d \d\d:\d\d)[^\n]*\n", raw, flags=re.M)
+    parts = re.split(rf"^## ({'|'.join(USER_NAMES)}|Claude) · (\d{{4}}-\d\d-\d\d \d\d:\d\d)[^\n]*\n", raw, flags=re.M)
     if len(parts) < 4:
-        raise ValueError("Plik nie wygląda na rozmowę wyeksportowaną z Claude Overlay")
-    messages = [{"role": "user" if who == "Ty" else "assistant", "text": text.strip(), "created_at": _iso(when)}
+        raise ValueError(tr("import.bad_markdown"))
+    messages = [{"role": "user" if who in USER_NAMES else "assistant", "text": text.strip(), "created_at": _iso(when)}
                 for who, when, text in zip(parts[1::3], parts[2::3], parts[3::3])]
     return {"title": title[1].strip() if title else name, "messages": messages}
 
 
 def import_file(store: Store, media: Media, path: Path) -> list[str]:
     if path.stat().st_size > MAX_IMPORT:
-        raise ValueError("Plik importu jest zbyt duży")
+        raise ValueError(tr("import.too_large"))
     if zipfile.is_zipfile(path):  # paczka eksportu z claude.ai
         with zipfile.ZipFile(path) as z:
             info = next((i for i in z.infolist() if i.filename.rsplit("/", 1)[-1] == "conversations.json"), None)
             if not info or info.file_size > MAX_IMPORT:
-                raise ValueError("W archiwum nie ma pliku conversations.json")
+                raise ValueError(tr("import.no_conversations"))
             raw = z.read(info).decode("utf-8")
     else:
         raw = path.read_text("utf-8")
@@ -126,7 +129,7 @@ def import_file(store: Store, media: Media, path: Path) -> list[str]:
             parent, added = None, []
             for m in conv["messages"]:
                 if m["role"] not in WHO:
-                    raise ValueError("Nieznana rola wiadomości")
+                    raise ValueError(tr("import.bad_role"))
                 atts = []
                 for a in m.get("attachments") or []:
                     try:
@@ -194,10 +197,10 @@ def unpack_backup(source: Path, target: Path) -> None:
     """Rozpakowuje i sprawdza kopię w pustym katalogu `target`; nie rusza bieżących danych."""
     allowed = re.compile(r"history\.sqlite3|attachments/[0-9a-f]{2}/[0-9a-f]{64}\.[a-z]{3,4}")
     if not zipfile.is_zipfile(source):
-        raise ValueError("To nie jest plik kopii zapasowej")
+        raise ValueError(tr("backup.not_backup"))
     with zipfile.ZipFile(source) as z:
         names = z.namelist()
         if "history.sqlite3" not in names or not all(allowed.fullmatch(n) for n in names):
-            raise ValueError("Kopia ma nieoczekiwaną zawartość")
+            raise ValueError(tr("backup.unexpected"))
         z.extractall(target)
     db.check_file(target / "history.sqlite3")

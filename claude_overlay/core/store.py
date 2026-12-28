@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from ..i18n import tr
 from . import db
 
 MAX_TITLE = 200
@@ -73,9 +74,9 @@ class Store:
         with self.tx() as con:
             if thread_of:
                 if self.conversation(thread_of)["thread_of"]:
-                    raise ValueError("Wątek nie może mieć własnych wątków")
+                    raise ValueError(tr("store.no_nested_threads"))
                 if self.message(anchor_id)["conversation_id"] != thread_of:
-                    raise ValueError("Niepoprawna wiadomość")
+                    raise ValueError(tr("common.bad_message"))
             con.execute("INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id,task) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id, int(task)))
         return self.conversation(cid)
@@ -83,7 +84,7 @@ class Store:
     def conversation(self, cid: str) -> dict:
         row = self._one("SELECT * FROM conversations WHERE id=?", cid)
         if not row:
-            raise KeyError("Rozmowa nie istnieje")
+            raise KeyError(tr("store.no_chat"))
         row["params"] = json.loads(row["params"])
         return row
 
@@ -105,11 +106,11 @@ class Store:
         fields = []
         for key, value in changes.items():
             if key not in self._EDITABLE or not isinstance(value, self._EDITABLE[key]):
-                raise ValueError(f"Nie można zmienić pola {key}")
+                raise ValueError(tr("store.field", key=key))
             if key == "title":
                 value = value.strip()[:MAX_TITLE]
                 if not value:
-                    raise ValueError("Nazwa nie może być pusta")
+                    raise ValueError(tr("store.empty_name"))
                 fields.append(("title_auto", 0))
             fields.append((key, json.dumps(value) if key == "params" else int(value) if isinstance(value, bool) else value))
         if fields:
@@ -146,7 +147,7 @@ class Store:
         if upto:
             ids = [m["id"] for m in path]
             if upto not in ids:
-                raise KeyError("Wiadomość nie należy do tej gałęzi")
+                raise KeyError(tr("store.wrong_branch"))
             path = path[:ids.index(upto) + 1]
         with self.tx():
             conv = self.create_conversation(src["project_id"], src["model"], src["folder_id"], src["params"])
@@ -155,7 +156,7 @@ class Store:
                 parent = self.add_message(conv["id"], m["role"], m["text"], parent, [a["id"] for a in m["attachments"]], touch=False, **{
                     k: m[k] for k in ("kind", "thinking", "blocks", "stop_reason", "error", "model", "usage", "prefix_hash", "ref")},
                     status="interrupted" if m["status"] == "streaming" else m["status"])["id"]
-            title = f"{src['title'] or 'Rozmowa'} (kopia)"[:MAX_TITLE]
+            title = tr("store.copy_title", title=src["title"] or tr("store.chat"))[:MAX_TITLE]
             self.con.execute("UPDATE conversations SET title=?, title_auto=0 WHERE id=?", (title, conv["id"]))
         return self.conversation(conv["id"])
 
@@ -178,7 +179,7 @@ class Store:
                 if not title and attachments:
                     row = con.execute("SELECT name FROM attachments WHERE id=?", (attachments[0],)).fetchone()
                     title = row["name"] if row else ""
-                con.execute("UPDATE conversations SET title=? WHERE id=? AND title_auto=1 AND title=''", (title or "Nowa rozmowa", cid))
+                con.execute("UPDATE conversations SET title=? WHERE id=? AND title_auto=1 AND title=''", (title or tr("common.new_chat"), cid))
         return self.message(mid)
 
     def update_message(self, mid: str, **changes: Any) -> None:
@@ -195,7 +196,7 @@ class Store:
     def message(self, mid: str) -> dict:
         row = self._one("SELECT * FROM messages WHERE id=?", mid)
         if not row:
-            raise KeyError("Wiadomość nie istnieje")
+            raise KeyError(tr("store.no_message"))
         return self._hydrate([row])[0]
 
     def _hydrate(self, rows: list[dict]) -> list[dict]:
@@ -222,7 +223,7 @@ class Store:
     def select_variant(self, cid: str, mid: str) -> None:
         """Przełącza na wskazany wariant i schodzi do najnowszego potomka."""
         if self.message(mid)["conversation_id"] != cid:
-            raise KeyError("Wiadomość nie należy do tej rozmowy")
+            raise KeyError(tr("store.wrong_chat"))
         leaf = mid
         while child := self._one("SELECT id FROM messages WHERE parent_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", leaf):
             leaf = child["id"]
@@ -256,7 +257,7 @@ class Store:
     def save_folder(self, name: str, fid: str | None = None) -> dict:
         name = name.strip()[:MAX_TITLE]
         if not name:
-            raise ValueError("Nazwa folderu nie może być pusta")
+            raise ValueError(tr("store.empty_folder"))
         with self.tx() as con:
             if fid:
                 con.execute("UPDATE folders SET name=? WHERE id=?", (name, fid))
@@ -276,7 +277,7 @@ class Store:
     def project(self, pid: str) -> dict:
         row = self._one("SELECT * FROM projects WHERE id=?", pid)
         if not row:
-            raise KeyError("Projekt nie istnieje")
+            raise KeyError(tr("store.no_project"))
         row["files"] = self._all("SELECT a.* FROM project_files f JOIN attachments a ON a.id=f.attachment_id WHERE f.project_id=? ORDER BY f.position", pid)
         return row
 
@@ -285,7 +286,7 @@ class Store:
         if "name" in clean or not pid:
             clean["name"] = clean.get("name", "").strip()[:MAX_TITLE]
             if not clean["name"]:
-                raise ValueError("Projekt musi mieć nazwę")
+                raise ValueError(tr("store.project_name"))
         now = time.time()
         with self.tx() as con:
             if not pid:
@@ -317,7 +318,7 @@ class Store:
     def attachment(self, aid: str) -> dict:
         row = self._one("SELECT * FROM attachments WHERE id=?", aid)
         if not row:
-            raise KeyError("Załącznik nie istnieje")
+            raise KeyError(tr("store.no_attachment"))
         return row
 
     def orphan_attachments(self, older_than: float) -> list[dict]:

@@ -20,7 +20,7 @@ class DBusError(RuntimeError):
 
 def _body(reply) -> tuple:
     if reply.header.message_type is MessageType.error:
-        raise DBusError(str(reply.body[0]) if reply.body else reply.header.fields.get(HeaderFields.error_name, "błąd"))
+        raise DBusError(str(reply.body[0]) if reply.body else reply.header.fields.get(HeaderFields.error_name, "D-Bus error"))
     return reply.body
 
 

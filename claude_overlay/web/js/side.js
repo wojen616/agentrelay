@@ -1,4 +1,5 @@
 // Wątek obok głównego czatu: osobny edytor i osobna odpowiedź, która może biec równolegle.
+import { tr } from "./i18n.js";
 import { act, ask, h, iconButton, menu } from "./dom.js";
 import { Chat } from "./chat.js";
 import { Composer } from "./composer.js";
@@ -10,9 +11,9 @@ export class SidePanel {
     this.chat = new Chat(side);
     this.composer = new Composer(side);
     this.title = h("span.title");
-    this.more = iconButton("more", "Opcje wątku", (e) => menu(e.currentTarget, [{ icon: "trash", label: "Usuń wątek", danger: true, run: () => this.remove() }]));
-    this.el = h("aside.side", { "aria-label": "Wątek" },
-      h("header.bar", { onpointerdown: onheader }, iconButton("left", "Zamknij wątek (Esc)", () => this.close()), this.title, h("span.grow"), this.more),
+    this.more = iconButton("more", tr("thread.options"), (e) => menu(e.currentTarget, [{ icon: "trash", label: tr("thread.delete"), danger: true, run: () => this.remove() }]));
+    this.el = h("aside.side", { "aria-label": tr("common.thread") },
+      h("header.bar", { onpointerdown: onheader }, iconButton("left", tr("thread.close"), () => this.close()), this.title, h("span.grow"), this.more),
       this.chat.el, this.composer.el);
     side.on("chat", () => { this.draw(); this.report(); });
     addEventListener("focus", () => this.report());
@@ -28,7 +29,7 @@ export class SidePanel {
   }
 
   draw() {
-    this.title.textContent = side.conversation?.title || "Nowy wątek";
+    this.title.textContent = side.conversation?.title || tr("common.new_thread");
     this.more.hidden = !side.id;
   }
 
@@ -70,6 +71,6 @@ export class SidePanel {
   }
 
   async remove() {
-    if (await ask("Usunąć wątek?", { text: "Zniknie z tego czatu na stałe.", ok: "Usuń", danger: true })) await call("chat.delete", { id: side.id });
+    if (await ask(tr("thread.delete_title"), { text: tr("thread.delete_text"), ok: tr("common.delete"), danger: true })) await call("chat.delete", { id: side.id });
   }
 }

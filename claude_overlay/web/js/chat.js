@@ -1,29 +1,30 @@
 // Lista wiadomości: render, strumień, akcje na wiadomościach.
+import { locale, tr } from "./i18n.js";
 import { act, bytes, dialog, h, icon, iconButton, menu, number, toast } from "./dom.js";
 import { render } from "./markdown.js";
 import { call, emit, on } from "./rpc.js";
 import { open, setting, state, ready } from "./state.js";
 
-const time = (t) => new Date(t * 1000).toLocaleString("pl", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-const TOOLS = { Bash: "Claude chce uruchomić polecenie", Edit: "Claude chce zmienić plik", Write: "Claude chce zapisać plik", NotebookEdit: "Claude chce zmienić notatnik", Read: "Claude chce odczytać plik", WebFetch: "Claude chce pobrać stronę", WebSearch: "Claude chce szukać w internecie" };
+const TOOLS = Object.fromEntries(["Bash", "Edit", "Write", "NotebookEdit", "Read", "WebFetch", "WebSearch"].map((tool) => [tool, tr(`ask.${tool}`)]));
 // Dziennik działań (⚙) pokazujemy także wtedy, gdy tok rozumowania jest wyłączony.
 const hideThinking = (text) => !text || !(setting("claude.show_thinking") || text.includes("⚙"));
 
 export const attachmentCard = (a, onremove) => h("div.attachment", { class: a.kind },
-  h("button.attachment-open", { type: "button", title: `${a.name} — podgląd`, onclick: act(() => preview(a)) },
+  h("button.attachment-open", { type: "button", title: tr("chat.preview_of", { name: a.name }), onclick: act(() => preview(a)) },
     a.kind === "image" ? h("img", { src: `co://media/thumb/${a.id}`, alt: a.name, loading: "lazy" }) : h("span.file-icon", icon("file"), h("b", a.name.split(".").pop().slice(0, 5))),
     h("span.attachment-info", h("span.name", a.name), h("small", `${bytes(a.size)}${a.width ? ` · ${a.width}×${a.height}` : ""}`))),
-  onremove && iconButton("close", `Usuń ${a.name}`, onremove, "remove"));
+  onremove && iconButton("close", tr("chat.remove", { name: a.name }), onremove, "remove"));
 
 export async function preview(a) {
   const d = dialog(a.name, { wide: true });
   if (a.kind === "image") d.body.append(h("img.preview", { src: `co://media/full/${a.id}`, alt: a.name }));
   else if (a.kind === "text") {
     const { text, truncated } = await call("files.text", { id: a.id });
-    d.body.append(h("pre.preview", { tabindex: 0 }, text), truncated && h("p.muted", "Podgląd obcięty; do Claude trafi cały plik."));
-  } else d.body.append(h("p", "Podgląd PDF otworzy się w domyślnej przeglądarce dokumentów."));
-  d.body.append(h("div.actions", h("button.button", { type: "button", onclick: act(() => call("files.open", { id: a.id })) }, "Otwórz w systemie")));
+    d.body.append(h("pre.preview", { tabindex: 0 }, text), truncated && h("p.muted", tr("chat.truncated")));
+  } else d.body.append(h("p", tr("chat.pdf_preview")));
+  d.body.append(h("div.actions", h("button.button", { type: "button", onclick: act(() => call("files.open", { id: a.id })) }, tr("chat.open_system"))));
 }
 
 export class Chat {
@@ -31,8 +32,8 @@ export class Chat {
     this.pane = pane;
     this.list = h("div.messages");
     this.scroller = h("div.scroller", { tabindex: -1, onscroll: () => this.onScroll() }, this.list);
-    this.jump = iconButton("down", "Na dół", () => this.toBottom(true), "jump");
-    this.el = h("section.chat", { "aria-label": "Rozmowa" }, this.scroller, this.jump);
+    this.jump = iconButton("down", tr("chat.to_bottom"), () => this.toBottom(true), "jump");
+    this.el = h("section.chat", { "aria-label": tr("chat.label") }, this.scroller, this.jump);
     this.nodes = new Map();
     this.follow = true;
     this.phase = null;
@@ -81,12 +82,12 @@ export class Chat {
   }
 
   empty() {
-    if (!this.pane.main) return h("div.empty", h("h1", "Wątek"), h("p", "Claude zna główny czat do tego miejsca. Odpowiedzi stąd do niego nie trafiają."));
+    if (!this.pane.main) return h("div.empty", h("h1", tr("common.thread")), h("p", tr("chat.thread_intro")));
     const project = state.lists.projects.find((p) => p.id === this.pane.pending.project_id);
-    return h("div.empty", h("img", { src: "co://app/icon.svg", alt: "" }), h("h1", project ? project.name : "W czym pomóc?"),
-      ready() ? h("p", project?.description || (project ? "Napisz, co zrobić. Claude zleci zadania do wątków, a wyniki wrócą tutaj." : "Napisz wiadomość, wklej obrazy, upuść pliki albo zrób screenshot."))
-        : h("p", "Aby rozmawiać, zaloguj się planem Claude w Claude Code albo dodaj klucz API."),
-      !ready() && h("button.button.primary", { type: "button", onclick: () => emit("open-settings", "claude") }, "Połącz z Claude"));
+    return h("div.empty", h("img", { src: "co://app/icon.svg", alt: "" }), h("h1", project ? project.name : tr("chat.how_help")),
+      ready() ? h("p", project?.description || (project ? tr("chat.project_intro") : tr("chat.intro")))
+        : h("p", tr("chat.need_connection")),
+      !ready() && h("button.button.primary", { type: "button", onclick: () => emit("open-settings", "claude") }, tr("chat.connect")));
   }
 
   create(m) {
@@ -94,13 +95,13 @@ export class Chat {
     node.body = h("div.markdown");
     node.files = h("div.attachments");
     node.thought = h("div.markdown");
-    node.think = h("details.thinking", h("summary", icon("right"), "Tok rozumowania i działania"), node.thought);
+    node.think = h("details.thinking", h("summary", icon("right"), tr("chat.thinking_log")), node.thought);
     node.think.addEventListener("toggle", () => { if (node.think.open) render(node.thought, node.thinking); });
     node.status = h("div.status");
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
     node.el = h("article.message", { class: [m.role, m.kind === "report" && "report"].filter(Boolean).join(" "), tabindex: 0,
-      "aria-label": m.role === "user" ? "Twoja wiadomość" : m.kind === "report" ? "Wynik wątku" : "Odpowiedź Claude", "data-id": m.id },
+      "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "report" ? tr("chat.thread_result") : tr("chat.claude_reply"), "data-id": m.id },
       node.think, node.files, node.body, node.status, node.threads, node.tools);
     return node;
   }
@@ -116,7 +117,7 @@ export class Chat {
     node.message = m;
     node.files.replaceChildren(...m.attachments.map((a) => attachmentCard(a)));
     node.threads.replaceChildren(...threads.map((t) => h("button.thread-link", { type: "button", onclick: () => emit("open-thread", { id: t.id }) },
-      t.active ? h("span.pulse") : icon("thread"), h("span.grow", t.title || "Wątek"), h("small", t.asking ? "czeka na zgodę" : t.unread ? "nowa odpowiedź" : String(t.count)))));
+      t.active ? h("span.pulse") : icon("thread"), h("span.grow", t.title || tr("common.thread")), h("small", t.asking ? tr("thread.asking") : t.unread ? tr("thread.unread") : String(t.count)))));
     node.threads.hidden = !threads.length;
     node.el.classList.toggle("streaming", m.status === "streaming");
     this.drawStatus(m.id);
@@ -138,14 +139,14 @@ export class Chat {
     if (m.status === "streaming") {
       if (this.pane.ask?.message === id) parts.push(this.askCard(this.pane.ask));
       else if (this.phase?.startsWith("tool:")) parts.push(h("span.pulse"), h("span.activity", this.phase.slice(5)));
-      else if (!node.text) parts.push(h("span.pulse"), this.phase === "look" ? "Claude patrzy na ekran…" : this.phase === "thinking" ? "Claude się zastanawia…" : "Czekam na odpowiedź…");
+      else if (!node.text) parts.push(h("span.pulse"), this.phase === "look" ? tr("chat.looking") : this.phase === "thinking" ? tr("chat.thinking") : tr("chat.waiting"));
     } else if (m.error) {
-      parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message, m.error.request_id && h("small", `ID żądania: ${m.error.request_id}`))));
-      if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", "claude") }, "Ustawienia połączenia"));
-    } else if (m.status === "stopped") parts.push("Zatrzymano.");
-    else if (m.status === "interrupted") parts.push("Odpowiedź przerwana (aplikacja została zamknięta).");
-    else if (m.stop_reason === "max_tokens") parts.push("Osiągnięto limit długości odpowiedzi.");
-    else if (m.stop_reason === "model_context_window_exceeded") parts.push("Rozmowa wypełniła okno kontekstu modelu. Zacznij nową rozmowę.");
+      parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message, m.error.request_id && h("small", tr("chat.request_id", { id: m.error.request_id })))));
+      if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", "claude") }, tr("chat.connection_settings")));
+    } else if (m.status === "stopped") parts.push(tr("chat.stopped"));
+    else if (m.status === "interrupted") parts.push(tr("chat.interrupted"));
+    else if (m.stop_reason === "max_tokens") parts.push(tr("chat.max_tokens"));
+    else if (m.stop_reason === "model_context_window_exceeded") parts.push(tr("chat.context_full"));
     node.status.replaceChildren(...parts);
     node.status.hidden = !parts.length;
   }
@@ -153,8 +154,8 @@ export class Chat {
   /** Pytanie o zgodę. Żaden przycisk nie dostaje fokusu, żeby Enter z pisania niczego nie zatwierdził. */
   askCard(a) {
     const answer = (label, decision, cls = "") => h("button.button", { type: "button", class: cls, onclick: act(() => call("chat.answer", { id: a.conversation, ask: a.id, decision })) }, label);
-    return h("div.approval", { role: "alert" }, h("b", TOOLS[a.tool] ?? `Claude chce użyć: ${a.tool}`), h("pre", { tabindex: 0 }, a.detail),
-      h("div.actions", answer("Odmów", "deny"), answer("Zezwalaj na wszystko w tej rozmowie", "always"), answer("Zezwól", "allow", "primary")));
+    return h("div.approval", { role: "alert" }, h("b", TOOLS[a.tool] ?? tr("ask.other", { tool: a.tool })), h("pre", { tabindex: 0 }, a.detail),
+      h("div.actions", answer(tr("ask.deny"), "deny"), answer(tr("ask.always"), "always"), answer(tr("ask.allow"), "allow", "primary")));
   }
 
   drawTools(node, m, last) {
@@ -162,23 +163,23 @@ export class Chat {
     if (m.variants.length > 1) {
       const at = m.variants.indexOf(m.id);
       const go = (i) => act(() => call("chat.variant", { id: cid, message: m.variants[i] }));
-      items.push(h("span.variants", iconButton("left", "Poprzedni wariant", go(at - 1), at ? "" : "off"), `${at + 1}/${m.variants.length}`,
-        iconButton("right", "Następny wariant", go(at + 1), at < m.variants.length - 1 ? "" : "off")));
+      items.push(h("span.variants", iconButton("left", tr("chat.prev_variant"), go(at - 1), at ? "" : "off"), `${at + 1}/${m.variants.length}`,
+        iconButton("right", tr("chat.next_variant"), go(at + 1), at < m.variants.length - 1 ? "" : "off")));
     }
     if (m.status !== "streaming") {
-      items.push(iconButton("copy", "Kopiuj", act(async () => { await call("clipboard.write", { text: m.text }); toast("Skopiowano"); })));
-      if (m.role === "user") items.push(iconButton("edit", "Edytuj", () => this.pane.emit("edit", m)));
+      items.push(iconButton("copy", tr("common.copy"), act(async () => { await call("clipboard.write", { text: m.text }); toast(tr("common.copied")); })));
+      if (m.role === "user") items.push(iconButton("edit", tr("common.edit"), () => this.pane.emit("edit", m)));
       else {
         if (m.kind === "report") {
-          if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), "Otwórz wątek"));
-        } else items.push(iconButton("retry", "Ponów odpowiedź", act(() => call("chat.retry", { id: cid, message: m.id }))));
+          if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), tr("common.open_thread")));
+        } else items.push(iconButton("retry", tr("chat.retry"), act(() => call("chat.retry", { id: cid, message: m.id }))));
         const unfinished = ["stopped", "interrupted", "error"].includes(m.status) || m.stop_reason === "max_tokens";
-        if (last && unfinished && m.text) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), "Kontynuuj"));
+        if (last && unfinished && m.text) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), tr("chat.continue")));
       }
-      items.push(iconButton("more", "Więcej", (e) => menu(e.currentTarget, [
-        this.pane.main && { icon: "thread", label: "Odpowiedz w wątku", run: () => emit("new-thread", m.id) },
-        this.pane.main && { icon: "branch", label: "Duplikuj rozmowę do tego miejsca", run: async () => open((await call("chat.duplicate", { id: cid, upto: m.id })).id) },
-        m.usage && { icon: "info", label: `${m.model}`, note: `${number((m.usage.input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0) + (m.usage.cache_creation_input_tokens ?? 0))} → ${number(m.usage.output_tokens ?? 0)} tok.`, disabled: true },
+      items.push(iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
+        this.pane.main && { icon: "thread", label: tr("chat.reply_in_thread"), run: () => emit("new-thread", m.id) },
+        this.pane.main && { icon: "branch", label: tr("chat.duplicate_upto"), run: async () => open((await call("chat.duplicate", { id: cid, upto: m.id })).id) },
+        m.usage && { icon: "info", label: `${m.model}`, note: `${number((m.usage.input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0) + (m.usage.cache_creation_input_tokens ?? 0))} → ${number(m.usage.output_tokens ?? 0)} ${tr("chat.tokens")}`, disabled: true },
         { icon: "info", label: time(m.created_at), disabled: true },
       ])));
     }

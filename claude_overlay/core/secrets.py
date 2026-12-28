@@ -13,6 +13,7 @@ import secretstorage
 from jeepney import DBusAddress, new_method_call
 
 from .. import APP_ID
+from ..i18n import tr
 
 log = logging.getLogger(__name__)
 _ATTRS = {"application": APP_ID, "type": "api-key"}
@@ -32,7 +33,7 @@ class Vault:
     def _collection(self, bus):
         collection = secretstorage.get_default_collection(bus)
         if collection.is_locked() and collection.unlock():
-            raise VaultError("Magazyn haseł pozostał zablokowany")
+            raise VaultError(tr("vault.locked"))
         return collection
 
     def _run(self, work):
@@ -60,7 +61,7 @@ class Vault:
         items = list(secretstorage.search_items(bus, {**_ATTRS, "provider": provider}))
         for item in items:
             if item.is_locked() and item.unlock():
-                raise VaultError("Magazyn haseł pozostał zablokowany")
+                raise VaultError(tr("vault.locked"))
         return items
 
     def peek(self, provider: str) -> str | None:
@@ -106,7 +107,7 @@ class Vault:
                 self._run(drop)
             except Exception as exc:
                 self.persistent = False
-                raise VaultError("Klucz usunięto z pamięci, ale magazyn haseł nie potwierdził usunięcia") from exc
+                raise VaultError(tr("vault.delete_unconfirmed")) from exc
 
 
 def hint(key: str) -> str:

@@ -16,6 +16,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QMenu, QVBoxLayout, QWidget
 
 from .. import APP_NAME, paths
+from ..i18n import catalog, language, tr
 from ..services import api
 
 if TYPE_CHECKING:
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 SCHEME = b"co"
-TITLES = {"overlay": f"{APP_NAME} — nakładka", "full": f"{APP_NAME} — pulpit"}
+TITLES = {"overlay": f"{APP_NAME} — {tr('window.overlay')}", "full": f"{APP_NAME} — {tr('window.full')}"}
 SIZES = {"overlay": (460, 640), "mini": (560, 150), "full": (1180, 740)}
 
 
@@ -62,6 +63,9 @@ class SchemeHandler(QWebEngineUrlSchemeHandler):
                 f = QFile(":/qtwebchannel/qwebchannel.js")
                 f.open(QIODevice.OpenModeFlag.ReadOnly)
                 return bytes(f.readAll().data()), "text/javascript"
+            if path == "strings.js":  # zwykły skrypt: teksty są gotowe, zanim ruszą moduły
+                data = {"lang": language(), "strings": catalog()}
+                return f"window.I18N = {json.dumps(data, ensure_ascii=False)};".encode(), "text/javascript"
             file = (paths.WEB_DIR / path).resolve()
             if not file.is_relative_to(paths.WEB_DIR.resolve()):
                 raise PermissionError
@@ -118,7 +122,7 @@ class Bridge(QObject):
     def call(self, number: int, method: str, args: str) -> None:
         entry = api.METHODS.get(method)
         if entry is None:
-            self.reply.emit(number, json.dumps({"ok": False, "error": "Nieznana metoda"}))
+            self.reply.emit(number, json.dumps({"ok": False, "error": tr("api.unknown_method")}))
         elif entry[1]:
             self.reply.emit(number, api.dispatch(self.app, method, args))
         else:
@@ -165,15 +169,15 @@ class View(QWebEngineView):
             return
         A, menu = QWebEnginePage.WebAction, QMenu(self)
         flags = request.editFlags()
-        items = [("Wytnij", A.Cut, flags.CanCut), ("Kopiuj", A.Copy, flags.CanCopy), ("Wklej", A.Paste, flags.CanPaste)] if request.isContentEditable() \
-            else [("Kopiuj", A.Copy, flags.CanCopy)] if request.selectedText() else []
+        items = [(tr("menu.cut"), A.Cut, flags.CanCut), (tr("common.copy"), A.Copy, flags.CanCopy), (tr("menu.paste"), A.Paste, flags.CanPaste)] if request.isContentEditable() \
+            else [(tr("common.copy"), A.Copy, flags.CanCopy)] if request.selectedText() else []
         for text, action, flag in items:
             entry = QAction(text, menu, enabled=bool(request.editFlags() & flag) or action is A.Paste)
             entry.triggered.connect(lambda _=False, a=action: self.page().triggerAction(a))
             menu.addAction(entry)
         if request.linkUrl().isValid() and request.linkUrl().scheme() in ("http", "https"):
             url = request.linkUrl().toString()
-            menu.addAction("Kopiuj adres odnośnika", lambda: QGuiApplication.clipboard().setText(url))
+            menu.addAction(tr("menu.copy_link"), lambda: QGuiApplication.clipboard().setText(url))
         if menu.actions():
             menu.popup(event.globalPos())
 
@@ -384,7 +388,7 @@ class Windows(QObject):
 
     def set_mode(self, mode: str) -> None:
         if mode not in ("overlay", "mini"):
-            raise ValueError("Nieznany tryb")
+            raise ValueError(tr("common.unknown_mode"))
         if mode != self.mode():
             self.app.config.set("overlay.mode", mode)
             self.app.emit("settings", self.app.config.all())
@@ -426,7 +430,7 @@ class Windows(QObject):
             self.hide("full")
             self.show("overlay")
         else:
-            raise ValueError("Nieznana akcja")
+            raise ValueError(tr("window.unknown_action"))
         return None
 
 

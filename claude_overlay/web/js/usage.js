@@ -1,4 +1,5 @@
 // Limity planu: układ jak „Settings → Usage” w oficjalnej aplikacji.
+import { locale, tr } from "./i18n.js";
 import { act, dialog, h, iconButton } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { state } from "./state.js";
@@ -18,37 +19,37 @@ export async function refreshUsage(force = false) {
 const level = (percent) => percent >= 90 ? "critical" : percent >= 75 ? "warning" : "";
 
 function resetText({ group, resets }) {
-  if (!resets) return group === "session" ? "Zacznie się od następnej wiadomości" : "";
-  if (group !== "session") return `Reset: ${new Date(resets * 1000).toLocaleString("pl", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+  if (!resets) return group === "session" ? tr("usage.starts_next") : "";
+  if (group !== "session") return tr("usage.reset_on", { when: new Date(resets * 1000).toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) });
   const minutes = Math.ceil(resets - Date.now() / 1000) / 60;
-  if (minutes <= 0) return "Limit właśnie się odnawia";
+  if (minutes <= 0) return tr("usage.resetting");
   const all = Math.ceil(minutes), hours = Math.floor(all / 60);
-  return `Reset za ${hours ? `${hours} godz. ` : ""}${all % 60} min`;
+  return tr(hours ? "usage.reset_in_hours" : "usage.reset_in", { hours, minutes: all % 60 });
 }
 
 const ago = (time) => {
   const minutes = Math.floor((Date.now() / 1000 - time) / 60);
-  return minutes < 1 ? "przed chwilą" : `${minutes} min temu`;
+  return minutes < 1 ? tr("usage.just_now") : tr("usage.minutes_ago", { minutes });
 };
 
 const bar = (limit) => h("div.usage-row",
   h("div.usage-label", h("span", limit.label), h("small", resetText(limit))),
   h("div.meter", { role: "progressbar", "aria-label": limit.label, "aria-valuenow": String(limit.percent) }, h("i", { class: level(limit.percent), style: { width: `${Math.min(100, limit.percent)}%`, minWidth: limit.percent ? "" : "0" } })),
-  h("b", `${Math.round(limit.percent)}% wykorzystane`));
+  h("b", tr("usage.used", { percent: Math.round(limit.percent) })));
 
 function contents() {
   const d = store.data;
-  if (!state.key.plan?.ready) return [h("p.muted", "Limity pokazuję tylko dla planu Claude (przez zalogowany Claude Code).")];
-  if (!d) return [h("p.muted", store.error || "Wczytuję…"), store.error && h("button.button.small", { type: "button", onclick: act(() => refreshUsage(true)) }, "Spróbuj ponownie")];
+  if (!state.key.plan?.ready) return [h("p.muted", tr("usage.plan_only"))];
+  if (!d) return [h("p.muted", store.error || tr("usage.loading")), store.error && h("button.button.small", { type: "button", onclick: act(() => refreshUsage(true)) }, tr("usage.try_again"))];
   const session = d.limits.filter((l) => l.group === "session"), weekly = d.limits.filter((l) => l.group !== "session");
-  const money = (value) => new Intl.NumberFormat("pl", { style: "currency", currency: d.extra.currency }).format(value);
-  const extra = !d.extra.enabled ? "Wyłączone" : `Wykorzystane ${money(d.extra.used ?? 0)}${d.extra.limit === null ? " (bez limitu miesięcznego)" : ` z ${money(d.extra.limit)}`}`;
+  const money = (value) => new Intl.NumberFormat(locale, { style: "currency", currency: d.extra.currency }).format(value);
+  const extra = !d.extra.enabled ? tr("usage.disabled") : tr("usage.spent", { used: money(d.extra.used ?? 0) }) + (d.extra.limit === null ? tr("usage.no_cap") : tr("usage.of", { limit: money(d.extra.limit) }));
   return [
-    h("h4.usage-title", "Limity planu", d.plan && h("span.badge", d.plan[0].toUpperCase() + d.plan.slice(1))), session.map(bar),
-    weekly.length ? [h("h4.usage-title", "Limity tygodniowe"), weekly.map(bar)] : null,
-    h("h4.usage-title", "Dodatkowe użycie"), h("p.muted", extra),
-    h("div.usage-foot", h("small", store.error ? `${store.error} Dane sprzed: ${ago(d.fetched)}` : `Ostatnia aktualizacja: ${ago(d.fetched)}`),
-      iconButton("retry", "Odśwież", act(() => refreshUsage(true)), store.loading ? "off" : "")),
+    h("h4.usage-title", tr("usage.plan_limits"), d.plan && h("span.badge", d.plan[0].toUpperCase() + d.plan.slice(1))), session.map(bar),
+    weekly.length ? [h("h4.usage-title", tr("usage.weekly")), weekly.map(bar)] : null,
+    h("h4.usage-title", tr("usage.extra")), h("p.muted", extra),
+    h("div.usage-foot", h("small", store.error ? tr("usage.stale", { error: store.error, ago: ago(d.fetched) }) : tr("usage.updated", { ago: ago(d.fetched) })),
+      iconButton("retry", tr("usage.refresh"), act(() => refreshUsage(true)), store.loading ? "off" : "")),
   ];
 }
 
@@ -70,7 +71,7 @@ export function usagePanel() {
 }
 
 export function openUsage() {
-  const d = dialog("Użycie");
+  const d = dialog(tr("usage.title"));
   d.body.append(usagePanel());
   d.body.querySelector("button")?.focus();
 }
@@ -86,8 +87,8 @@ export function usageRing() {
     el.style.setProperty("--used", `${Math.min(100, session.percent)}%`);
     el.dataset.level = level(Math.max(...limits.map((l) => l.percent)));
     label.textContent = `${Math.round(session.percent)}%`;
-    el.title = limits.map((l) => `${l.group === "session" ? l.label : `Tydzień, ${l.label.toLowerCase()}`}: ${Math.round(l.percent)}%. ${resetText(l)}`).join("\n");
-    el.setAttribute("aria-label", `Użycie planu. ${el.title}`);
+    el.title = limits.map((l) => `${l.group === "session" ? l.label : tr("usage.week_of", { name: l.label.toLowerCase() })}: ${Math.round(l.percent)}%. ${resetText(l)}`).join("\n");
+    el.setAttribute("aria-label", tr("usage.ring", { detail: el.title }));
   };
   on("usage", draw);
   on("key-ready", () => { draw(); refreshUsage(); });

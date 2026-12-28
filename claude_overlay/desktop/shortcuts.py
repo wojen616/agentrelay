@@ -10,6 +10,7 @@ from PySide6.QtGui import QKeySequence
 
 from .. import APP_NAME
 from ..config import SHORTCUTS, Config
+from ..i18n import tr
 from .dbus import Bus
 
 log = logging.getLogger(__name__)
@@ -86,20 +87,20 @@ class Shortcuts(QObject):
     def check(self, action: str, keys: str) -> dict:
         """Sprawdza proponowany skrót przed zapisaniem."""
         if action not in SHORTCUTS:
-            raise ValueError("Nieznany skrót")
+            raise ValueError(tr("shortcut.unknown"))
         seq = QKeySequence(keys, QKeySequence.SequenceFormat.PortableText)
         text = seq.toString(QKeySequence.SequenceFormat.PortableText)
         if keys and (seq.isEmpty() or seq.count() != 1 or seq[0].key() == Qt.Key.Key_unknown):
-            return {"ok": False, "keys": "", "problem": "Niepoprawna kombinacja klawiszy"}
+            return {"ok": False, "keys": "", "problem": tr("shortcut.bad_keys")}
         for other, value in self.config["shortcuts.keys"].items():
             if text and other != action and QKeySequence(value) == seq:
-                return {"ok": False, "keys": text, "problem": f"Ten skrót ma już funkcja „{SHORTCUTS[other][1]}”"}
+                return {"ok": False, "keys": text, "problem": tr("shortcut.taken_here", name=SHORTCUTS[other][1])}
         if SHORTCUTS[action][3] and self.config["shortcuts.global"][action]:
             if not seq.isEmpty() and seq[0].keyboardModifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier) \
                     and not Qt.Key.Key_F1 <= seq[0].key() <= Qt.Key.Key_F35:
-                return {"ok": False, "keys": text, "problem": "Skrót globalny musi zawierać Ctrl, Alt lub Meta"}
+                return {"ok": False, "keys": text, "problem": tr("shortcut.needs_modifier")}
             if owners := self.owners(seq):
-                return {"ok": False, "keys": text, "problem": f"Zajęty przez: {', '.join(owners)}"}
+                return {"ok": False, "keys": text, "problem": tr("shortcut.taken_by", owners=", ".join(owners))}
         return {"ok": True, "keys": text, "problem": ""}
 
     def status(self) -> dict:

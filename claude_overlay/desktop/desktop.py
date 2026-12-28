@@ -14,6 +14,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 from PySide6.QtWidgets import QFileDialog
 
 from ..core.media import BadFile
+from ..i18n import tr
 from . import integration
 from .dbus import Bus
 from .screenshot import Screenshooter
@@ -43,7 +44,7 @@ class Desktop(QObject):
 
     def take_paths(self, token: str) -> list[str]:
         if token not in self._tokens:
-            raise ValueError("Wybór pliku wygasł")
+            raise ValueError(tr("files.expired"))
         return self._tokens.pop(token)
 
     # ---- pliki ---------------------------------------------------------------
@@ -51,22 +52,22 @@ class Desktop(QObject):
         return self.app.windows.focused()
 
     def pick_files(self) -> dict:
-        paths, _ = QFileDialog.getOpenFileNames(self._parent(), "Dodaj załączniki", self._home(),
-                                                "Obsługiwane pliki (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.pdf *.txt *.md *.csv *.json *.xml *.yaml *.yml *.toml *.ini *.log "
-                                                "*.py *.js *.ts *.tsx *.jsx *.html *.css *.scss *.lua *.c *.h *.cpp *.hpp *.cs *.java *.kt *.go *.rs *.rb *.php *.swift *.sh *.sql *.toc);;"
-                                                "Wszystkie pliki (*)")
+        paths, _ = QFileDialog.getOpenFileNames(self._parent(), tr("files.pick"), self._home(),
+                                                tr("files.supported") + " (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.pdf *.txt *.md *.csv *.json *.xml *.yaml *.yml *.toml *.ini *.log "
+                                                "*.py *.js *.ts *.tsx *.jsx *.html *.css *.scss *.lua *.c *.h *.cpp *.hpp *.cs *.java *.kt *.go *.rs *.rb *.php *.swift *.sh *.sql *.toc)"
+                                                f";;{tr('files.all')} (*)")
         return {"token": self._token(paths), "count": len(paths)}
 
     def pick_open(self, pattern: str, directory: Path | None = None) -> str | None:
-        path, _ = QFileDialog.getOpenFileName(self._parent(), "Wybierz plik", str(directory) if directory and directory.exists() else self._home(), pattern)
+        path, _ = QFileDialog.getOpenFileName(self._parent(), tr("files.open"), str(directory) if directory and directory.exists() else self._home(), pattern)
         return self._token([path]) if path else None
 
     def pick_save(self, name: str) -> str | None:
-        path, _ = QFileDialog.getSaveFileName(self._parent(), "Zapisz jako", str(Path(self._home()) / name))
+        path, _ = QFileDialog.getSaveFileName(self._parent(), tr("files.save_as"), str(Path(self._home()) / name))
         return self._token([path]) if path else None
 
-    def pick_directory(self, title: str = "Wybierz folder na dane", start: str = "") -> dict | None:
-        path = QFileDialog.getExistingDirectory(self._parent(), title, start or self._home())
+    def pick_directory(self, title: str = "", start: str = "") -> dict | None:
+        path = QFileDialog.getExistingDirectory(self._parent(), title or tr("files.data_folder"), start or self._home())
         return {"token": self._token([path]), "path": path} if path else None
 
     @staticmethod
@@ -100,7 +101,7 @@ class Desktop(QObject):
         added, errors = [], []
         for item in self.take_paths(token):
             try:
-                added.append(self.app.media.add_file(item) if isinstance(item, str) else self.app.media.add_image(item, "schowek"))
+                added.append(self.app.media.add_file(item) if isinstance(item, str) else self.app.media.add_image(item, tr("media.clipboard_name")))
             except BadFile as exc:
                 errors.append(str(exc))
         return {"attachments": added, "errors": errors}
@@ -119,7 +120,7 @@ class Desktop(QObject):
     def grab(self, result: Future) -> None:
         """Zrzut bez pytania o fragment: trafia do `result`, a nie do okna podglądu."""
         if self.shooter.busy or self._grab:
-            result.set_exception(RuntimeError("Trwa już robienie zrzutu ekranu"))
+            result.set_exception(RuntimeError(tr("shot.busy")))
             return
         self._grab = result
         overlay = self.app.windows.items.get("overlay")
@@ -146,7 +147,7 @@ class Desktop(QObject):
         self.app.windows.restore_after_capture(self._restore)
         grab, self._grab = self._grab, None
         if grab:
-            grab.set_exception(RuntimeError(error or "Nie udało się zrobić zrzutu ekranu"))
+            grab.set_exception(RuntimeError(error or tr("common.screen_capture_failed")))
         elif error:
             self.app.windows.ensure_visible()
             self.app.emit("toast", {"text": error, "kind": "error"})

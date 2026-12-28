@@ -1,33 +1,41 @@
 [Desktop Entry]
 Type=Application
 Name=Claude Overlay
-GenericName=Klient Claude AI
-Comment=Rozmowy z Claude i nakładka dostępna nad każdą aplikacją
+GenericName=Claude AI client
+GenericName[pl]=Klient Claude AI
+Comment=Chat with Claude, with an overlay on top of any application
+Comment[pl]=Rozmowy z Claude i nakładka dostępna nad każdą aplikacją
 Exec="@BIN@"
 Icon=claude-overlay
 Terminal=false
 Categories=Utility;
-Keywords=claude;ai;czat;nakładka;overlay;
+Keywords=claude;ai;chat;overlay;
+Keywords[pl]=claude;ai;czat;nakładka;overlay;
 StartupNotify=true
 StartupWMClass=claude-overlay
 Actions=toggle;new;look;screenshot;quit;
 
 [Desktop Action toggle]
-Name=Pokaż lub ukryj nakładkę
+Name=Show or hide overlay
+Name[pl]=Pokaż lub ukryj nakładkę
 Exec="@BIN@" --toggle
 
 [Desktop Action new]
-Name=Nowa rozmowa
+Name=New chat
+Name[pl]=Nowa rozmowa
 Exec="@BIN@" --new
 
 [Desktop Action look]
-Name=Pokaż Claude ekran
+Name=Show Claude the screen
+Name[pl]=Pokaż Claude ekran
 Exec="@BIN@" --look
 
 [Desktop Action screenshot]
-Name=Screenshot do Claude
+Name=Screenshot to Claude
+Name[pl]=Screenshot do Claude
 Exec="@BIN@" --screenshot
 
 [Desktop Action quit]
-Name=Zakończ
+Name=Quit
+Name[pl]=Zakończ
 Exec="@BIN@" --quit

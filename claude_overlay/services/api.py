@@ -13,6 +13,7 @@ from ..config import EFFORTS, PAD_ACTIONS, SHORTCUTS
 from ..core import transfer
 from ..core.media import BadFile
 from ..core.secrets import hint
+from ..i18n import tr
 from ..providers import claude_code
 
 if TYPE_CHECKING:
@@ -108,7 +109,7 @@ def chat_update(app: App, id: str, changes: dict) -> dict:
 def chat_delete(app: App, id: str) -> None:
     family = [id, *(t["id"] for t in app.store.threads(id))]
     if set(family) & set(app.engine.active()):
-        raise ValueError("Najpierw zatrzymaj generowanie w tej rozmowie i jej wątkach")
+        raise ValueError(tr("api.stop_chat_first"))
     app.store.delete_conversation(id)
     for cid in family:
         app.engine.queue.pop(cid, None)
@@ -135,7 +136,7 @@ def chat_search(app: App, query: str) -> list:
 def chat_send(app: App, id: str | None, text: str, attachments: list, options: dict | None = None) -> dict:
     options = options or {}
     if not text.strip() and not attachments:
-        raise ValueError("Wiadomość jest pusta")
+        raise ValueError(tr("common.empty_message"))
     parent = options.get("thread_of")
     cid = id or app.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
                                               thread_of=parent, anchor_id=options.get("anchor_id"))["id"]
@@ -207,7 +208,7 @@ def chat_answer(app: App, id: str, ask: str, decision: str) -> None:
 @rpc("chat.variant")
 def chat_variant(app: App, id: str, message: str) -> None:
     if id in app.engine.active():
-        raise ValueError("Poczekaj na koniec generowania")
+        raise ValueError(tr("api.wait_generation"))
     app.store.select_variant(id, message)
     app.emit("thread", {"conversation": id})
 
@@ -243,7 +244,7 @@ def project_get(app: App, id: str) -> dict:
 
 @rpc("project.pick_folder", gui=True)
 def project_pick_folder(app: App, start: str = "") -> dict | None:
-    return app.desktop.pick_directory("Wybierz folder z plikami projektu", start if Path(start).is_dir() else str(Path.home()))
+    return app.desktop.pick_directory(tr("files.project_folder"), start if Path(start).is_dir() else str(Path.home()))
 
 
 @rpc("project.save")
@@ -296,7 +297,7 @@ def files_add(app: App, token: str) -> dict:
 def files_text(app: App, id: str) -> dict:
     row = app.store.attachment(id)
     if row["kind"] != "text":
-        raise ValueError("Podgląd tekstu niedostępny")
+        raise ValueError(tr("api.no_text_preview"))
     text = app.media.read(row).decode("utf-8")
     return {"text": text[:200_000], "truncated": len(text) > 200_000}
 
@@ -325,7 +326,7 @@ def clipboard_write(app: App, text: str) -> None:
 @rpc("shot.take", gui=True)
 def shot_take(app: App, mode: str = "region") -> None:
     if mode not in ("region", "screen", "all"):
-        raise ValueError("Nieznany tryb")
+        raise ValueError(tr("common.unknown_mode"))
     app.desktop.take_screenshot(mode)
 
 
@@ -368,7 +369,7 @@ def settings_set(app: App, values: dict) -> dict:
 @rpc("tools.folder", gui=True)
 def tools_folder(app: App, reset: bool = False) -> None:
     """Folder roboczy Claude; zmienia go tylko natywny dialog albo powrót do katalogu domowego."""
-    choice = None if reset else app.desktop.pick_directory("Wybierz folder roboczy Claude", app.config["tools.folder"] or str(Path.home()))
+    choice = None if reset else app.desktop.pick_directory(tr("files.work_folder"), app.config["tools.folder"] or str(Path.home()))
     if reset or choice:
         app.config.set("tools.folder", "" if reset else app.desktop.take_paths(choice["token"])[0])
         app.settings_changed({"tools.folder"})
@@ -408,9 +409,9 @@ def key_get(app: App) -> dict:
 def key_set(app: App, key: str) -> dict:
     key = key.strip()
     if not key.startswith("sk-ant-") or len(key) < 20 or any(c.isspace() for c in key):
-        raise ValueError("To nie wygląda na klucz Anthropic API (powinien zaczynać się od „sk-ant-”)")
+        raise ValueError(tr("api.bad_key"))
     if key.startswith("sk-ant-admin"):
-        raise ValueError("To klucz administracyjny. Utwórz zwykły klucz API w Claude Console.")
+        raise ValueError(tr("api.admin_key"))
     app.vault.set("anthropic", key)
     app.emit("models", app.models)
     state = key_state(app)
@@ -456,7 +457,7 @@ def data_info(app: App) -> dict:
 @rpc("data.export_pick", gui=True)
 def export_pick(app: App, format: str, id: str | None = None) -> str | None:
     if format not in ("md", "txt", "json"):
-        raise ValueError("Nieznany format")
+        raise ValueError(tr("api.unknown_format"))
     title = app.store.conversation(id)["title"] if id else f"claude-overlay-{datetime.now():%Y-%m-%d}"
     return app.desktop.pick_save(f"{transfer.safe_name(title)}.{format}")
 
@@ -470,14 +471,14 @@ def export(app: App, token: str, format: str, id: str | None = None) -> str:
     elif id:
         content = transfer.export_text(app.store, id, format == "md")
     else:
-        raise ValueError("Eksport całości jest dostępny w formacie JSON")
+        raise ValueError(tr("api.export_all_json"))
     target.write_text(content, "utf-8")
     return str(target)
 
 
 @rpc("data.import_pick", gui=True)
 def import_pick(app: App) -> str | None:
-    return app.desktop.pick_open("Rozmowy (*.json *.md *.zip)")
+    return app.desktop.pick_open(tr("files.chats_filter"))
 
 
 @rpc("data.import")
@@ -489,13 +490,13 @@ def import_data(app: App, token: str) -> list:
 
 @rpc("data.backup")
 def backup(app: App) -> str:
-    target = app.store.directory / "backups" / f"reczna-{datetime.now():%Y-%m-%d-%H%M%S}.zip"
+    target = app.store.directory / "backups" / f"{tr('backup.manual_prefix')}-{datetime.now():%Y-%m-%d-%H%M%S}.zip"
     return str(transfer.backup(app.store, app.media, target))
 
 
 @rpc("data.restore_pick", gui=True)
 def restore_pick(app: App) -> str | None:
-    return app.desktop.pick_open("Kopia zapasowa (*.zip)", app.store.directory / "backups")
+    return app.desktop.pick_open(tr("files.backup_filter"), app.store.directory / "backups")
 
 
 @rpc("data.restore", gui=True)
@@ -543,7 +544,7 @@ def dispatch(app: App, method: str, raw: str) -> str:
     try:
         args = json.loads(raw)
         if not isinstance(args, dict):
-            raise ValueError("Niepoprawne argumenty")
+            raise ValueError(tr("api.bad_args"))
         value = METHODS[method][0](app, **args)
         return json.dumps({"ok": True, "value": value}, ensure_ascii=False)
     except Exception as exc:
@@ -555,8 +556,8 @@ def dispatch(app: App, method: str, raw: str) -> str:
         elif isinstance(exc, KeyError) and exc.args and " " in str(exc.args[0]):
             message = str(exc.args[0])
         elif isinstance(exc, OSError):
-            message = f"Błąd pliku: {exc.strerror or type(exc).__name__}"
+            message = tr("api.file_error", detail=exc.strerror or type(exc).__name__)
         else:
             log.exception("RPC %s nie powiodło się", method)
-            message = "Wewnętrzny błąd aplikacji. Szczegóły są w logu."
+            message = tr("common.internal_error")
         return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

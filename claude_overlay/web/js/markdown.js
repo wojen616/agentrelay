@@ -1,4 +1,5 @@
 // Markdown + kod + LaTeX. Wynik zawsze przechodzi przez DOMPurify, bo treść pochodzi z modelu.
+import { tr } from "./i18n.js";
 import { Marked } from "../vendor/marked.js";
 import DOMPurify from "../vendor/purify.js";
 import hljs from "../vendor/highlight.js";
@@ -36,7 +37,7 @@ const marked = new Marked({
     code({ text, lang }) {
       const name = (lang ?? "").trim().split(/\s+/)[0].toLowerCase();
       const html = name && hljs.getLanguage(name) ? hljs.highlight(text, { language: name, ignoreIllegals: true }).value : escape(text);
-      return `<div class="code"><div class="code-head"><span>${escape(name || "tekst")}</span><button type="button" class="code-copy" title="Kopiuj kod">Kopiuj</button></div><pre tabindex="0"><code class="hljs">${html}</code></pre></div>`;
+      return `<div class="code"><div class="code-head"><span>${escape(name || tr("code.text"))}</span><button type="button" class="code-copy" title="${escape(tr("code.copy"))}">${escape(tr("common.copy"))}</button></div><pre tabindex="0"><code class="hljs">${html}</code></pre></div>`;
     },
     // Zdalnych obrazów nie pobieramy: mogłyby wynosić dane z rozmowy w adresie.
     image: ({ href, text }) => `<a href="${escape(href)}">${escape(text || href)}</a>`,
@@ -81,6 +82,6 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest?.(".code-copy");
   if (!button) return;
   call("clipboard.write", { text: button.closest(".code").querySelector("code").textContent })
-    .then(() => { button.replaceChildren(icon("check"), "Skopiowano"); setTimeout(() => { button.textContent = "Kopiuj"; }, 1500); })
+    .then(() => { button.replaceChildren(icon("check"), tr("common.copied")); setTimeout(() => { button.textContent = tr("common.copy"); }, 1500); })
     .catch((e) => toast(e.message, "error"));
 });

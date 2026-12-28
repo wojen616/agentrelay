@@ -13,47 +13,49 @@ root=$HOME/.local/opt/claude-overlay
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 bin=$HOME/.local/bin
 desktop='' autostart='' steam='' start=1
+# Teksty w języku systemu z tego samego katalogu co w aplikacji; wystarcza do tego systemowy Python.
+t() { python3 "$src/claude_overlay/i18n.py" "$@"; }
 for a in "$@"; do case $a in
   --desktop) desktop=1;; --autostart) autostart=1;; --steam) steam=1;; --no-start) start='';;
-  *) sed -n '2,4p' "$0" | cut -c3-; exit 2;; esac; done
+  *) t sh.install_usage; exit 2;; esac; done
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
-die() { printf 'Błąd: %s\n' "$*" >&2; exit 1; }
-[ "$(id -u)" != 0 ] || die "uruchom bez sudo; aplikacja instaluje się w katalogu domowym"
-[ "$(uname -m)" = x86_64 ] || die "obsługiwana jest architektura x86_64"
-[ -f "$src/claude_overlay/__main__.py" ] || die "brak plików aplikacji w $src"
+die() { t sh.error "message=$*" >&2; exit 1; }
+[ "$(id -u)" != 0 ] || die "$(t sh.no_sudo)"
+[ "$(uname -m)" = x86_64 ] || die "$(t sh.arch)"
+[ -f "$src/claude_overlay/__main__.py" ] || die "$(t sh.no_files "path=$src")"
 mkdir -p "$root" "$bin"
-exec 9>"$root/.lock"; flock -n 9 || die "instalacja już trwa"
+exec 9>"$root/.lock"; flock -n 9 || die "$(t sh.locked)"
 
 # Środowisko zależy tylko od listy zależności, więc aktualizacja samego kodu nie pobiera niczego.
 id=$(cat "$src/packaging/requirements.txt" <(echo "$PYTHON") | sha256sum | cut -c1-12)
 runtime=$root/runtime-$id
 if [ ! -e "$runtime/.complete" ]; then
   free=$(df --output=avail -B1M "$root" | tail -1)
-  [ "$free" -ge 2000 ] || die "potrzeba około 2 GB wolnego miejsca (jest ${free} MB)"
+  [ "$free" -ge 2000 ] || die "$(t sh.space "free=$free")"
   tmp=$(mktemp -d "$root/.install.XXXX"); trap 'rm -rf "$tmp"' EXIT
   uv=${CLAUDE_OVERLAY_UV:-}
   if [ -z "$uv" ]; then
-    say "Pobieranie uv $UV_VERSION"
+    say "$(t sh.get_uv "version=$UV_VERSION")"
     curl -fsSL --retry 3 --proto '=https' -o "$tmp/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
-    echo "$UV_SHA256  $tmp/uv.tar.gz" | sha256sum -c --quiet || die "suma kontrolna uv się nie zgadza"
+    echo "$UV_SHA256  $tmp/uv.tar.gz" | sha256sum -c --quiet || die "$(t sh.bad_sum)"
     tar -xzf "$tmp/uv.tar.gz" -C "$tmp" --strip-components=1
     uv=$tmp/uv
   fi
-  say "Instalowanie Pythona $PYTHON i zależności (ok. 250 MB pobierania)"
+  say "$(t sh.get_python "version=$PYTHON")"
   rm -rf "$runtime"
   export UV_PYTHON_INSTALL_DIR=$runtime/python UV_PYTHON_INSTALL_BIN=0 UV_CACHE_DIR=${CLAUDE_OVERLAY_CACHE:-$tmp/cache}
   "$uv" venv --quiet --managed-python --python "$PYTHON" "$runtime/venv"
   "$uv" pip install --quiet --python "$runtime/venv/bin/python" --require-hashes -r "$src/packaging/requirements.txt"
-  "$runtime/venv/bin/python" -c "import PySide6.QtWebEngineWidgets, anthropic, secretstorage" || die "środowisko nie działa"
+  "$runtime/venv/bin/python" -c "import PySide6.QtWebEngineWidgets, anthropic, secretstorage" || die "$(t sh.broken_env)"
   touch "$runtime/.complete"
 fi
 
-say "Kopiowanie aplikacji"
+say "$(t sh.copy)"
 rm -rf "$root/app.new"; mkdir "$root/app.new"
 cp -r "$src/claude_overlay" "$src/packaging" "$root/app.new/"
 find "$root/app.new" -name __pycache__ -prune -exec rm -rf {} +
-PYTHONPATH=$root/app.new "$runtime/venv/bin/python" -m claude_overlay --version >/dev/null || die "nowa wersja się nie uruchamia; poprzednia pozostaje bez zmian"
+PYTHONPATH=$root/app.new "$runtime/venv/bin/python" -m claude_overlay --version >/dev/null || die "$(t sh.new_broken)"
 running=''
 # Pytamy D-Bus o nazwę aplikacji; szukanie po wierszu poleceń trafia też w obce procesy.
 alive() { busctl --user status org.claudeoverlay.App >/dev/null 2>&1; }
@@ -85,8 +87,8 @@ rm -rf "$root/app.old"
 for r in "$root"/runtime-*; do [ "$r" = "$runtime" ] || rm -rf "$r"; done
 
 py() { PYTHONPATH=$root/app "$root/runtime/venv/bin/python" -c "from claude_overlay.desktop import integration as i; $1"; }
-[ -z "$desktop" ] || { ln -sfn "$data/applications/claude-overlay.desktop" "$(xdg-user-dir DESKTOP)/claude-overlay.desktop"; say "Dodano ikonę na pulpicie"; }
-[ -z "$autostart" ] || { py "i.set_autostart(True)"; say "Włączono autostart w Desktop Mode"; }
-[ -z "$steam" ] || { py "i.add_to_steam()" 2>/dev/null && say "Dodano do biblioteki Steam" || say "Nie dodano do Steam: uruchom Steam i użyj Ustawienia → Nakładka → Dodaj do Steam"; }
+[ -z "$desktop" ] || { ln -sfn "$data/applications/claude-overlay.desktop" "$(xdg-user-dir DESKTOP)/claude-overlay.desktop"; say "$(t sh.desktop_added)"; }
+[ -z "$autostart" ] || { py "i.set_autostart(True)"; say "$(t sh.autostart_on)"; }
+[ -z "$steam" ] || { py "i.add_to_steam()" 2>/dev/null && say "$(t sh.steam_added)" || say "$(t sh.steam_failed)"; }
 [ -z "$running$start" ] || { setsid -f "$bin/claude-overlay" $([ -n "$start" ] || echo --hidden) >/dev/null 2>&1 9>&- </dev/null; }
-say "Gotowe: Claude Overlay $("$bin/claude-overlay" --version). Uruchom z menu programów albo poleceniem: $bin/claude-overlay"
+say "$(t sh.done "version=$("$bin/claude-overlay" --version)" "command=$bin/claude-overlay")"

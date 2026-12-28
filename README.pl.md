@@ -10,6 +10,8 @@ Desktopowy klient Claude z nakładką dostępną nad każdą aplikacją. Powsta�
 
 Co zostało sprawdzone, a co nie: [docs/STATUS.md](docs/STATUS.md). Jak to jest zbudowane: [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md).
 
+Interfejs jest po polsku, gdy system jest ustawiony po polsku, a w każdym innym przypadku po angielsku. W Desktop Mode liczy się język sesji KDE, w trybie gry język Steam. Jest czytany przy starcie, więc po zmianie uruchom aplikację ponownie. Zmienna `CLAUDE_OVERLAY_LANG=pl` lub `en` wymusza język.
+
 ## Instalacja
 
 ```bash

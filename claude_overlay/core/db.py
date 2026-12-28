@@ -6,6 +6,8 @@ import sqlite3
 import unicodedata
 from pathlib import Path
 
+from ..i18n import tr
+
 log = logging.getLogger(__name__)
 
 # Każdy element to jedna migracja; PRAGMA user_version = liczba zastosowanych.
@@ -94,7 +96,7 @@ def connect(path: Path) -> sqlite3.Connection:
 def migrate(con: sqlite3.Connection) -> None:
     version = con.execute("PRAGMA user_version").fetchone()[0]
     if version > len(MIGRATIONS):
-        raise RuntimeError("Baza pochodzi z nowszej wersji aplikacji. Zaktualizuj Claude Overlay.")
+        raise RuntimeError(tr("db.newer"))
     for number, script in enumerate(MIGRATIONS[version:], version + 1):
         log.info("Migracja bazy do wersji %d", number)
         con.executescript(f"BEGIN; {script} PRAGMA user_version={number}; COMMIT;")
@@ -106,11 +108,11 @@ def check_file(path: Path) -> None:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
             if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                raise ValueError("Baza w kopii jest uszkodzona")
+                raise ValueError(tr("db.corrupt"))
             con.execute("SELECT count(*) FROM conversations").fetchone()
             if con.execute("PRAGMA user_version").fetchone()[0] > len(MIGRATIONS):
-                raise ValueError("Kopia pochodzi z nowszej wersji aplikacji")
+                raise ValueError(tr("db.backup_newer"))
         finally:
             con.close()
     except sqlite3.Error as exc:
-        raise ValueError(f"To nie jest baza Claude Overlay: {exc}") from exc
+        raise ValueError(tr("db.not_ours", detail=exc)) from exc
