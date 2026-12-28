@@ -39,6 +39,7 @@ class Request:
     show_thinking: bool = True
     fallback: bool = True
     approve: Callable[[str, dict], Awaitable[bool]] | None = None  # zgoda użytkownika na użycie narzędzia
+    inbox: Any = None  # asyncio.Queue z wtrąceniami (uuid, tekst); obsługuje je tylko plan
 
 
 @dataclass

@@ -72,7 +72,7 @@ def chat_open(app: App, id: str) -> dict:
     live, active = dict(app.engine.live), id in app.engine.active()
     messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in s.thread(id)]
     return {"conversation": s.conversation(id), "messages": messages, "active": active, "draft": s.draft(id), "usage": s.usage_total(id),
-            "ask": app.engine.pending(id)}
+            "ask": app.engine.pending(id), "queue": app.engine.queued(id)}
 
 
 @rpc("chat.archived")
@@ -93,6 +93,7 @@ def chat_delete(app: App, id: str) -> None:
     if id in app.engine.active():
         raise ValueError("Najpierw zatrzymaj generowanie w tej rozmowie")
     app.store.delete_conversation(id)
+    app.engine.queue.pop(id, None)
     if app.current == id:
         app.current = None
     app.emit("deleted", {"id": id})
@@ -143,6 +144,37 @@ def chat_continue(app: App, id: str) -> None:
 @rpc("chat.stop")
 def chat_stop(app: App, id: str) -> None:
     app.engine.stop(id)
+
+
+@rpc("chat.queue")
+def chat_queue(app: App, id: str, text: str, attachments: list) -> None:
+    app.engine.enqueue(id, text, attachments)
+    app.store.save_draft(id, "", [])
+
+
+@rpc("chat.interject")
+def chat_interject(app: App, id: str, text: str) -> None:
+    if not app.engine.interject(id, text):
+        app.engine.enqueue(id, text, [])
+    app.store.save_draft(id, "", [])
+
+
+@rpc("chat.unqueue")
+def chat_unqueue(app: App, id: str, item: str) -> dict | None:
+    found = app.engine.unqueue(id, item)
+    return found and {"text": found["text"], "attachments": [app.store.attachment(a) for a in found["attachments"]]}
+
+
+@rpc("chat.interject_queued")
+def chat_interject_queued(app: App, id: str, item: str) -> None:
+    found = app.engine.unqueue(id, item)
+    if found and not app.engine.interject(id, found["text"]):
+        app.engine.enqueue(id, found["text"], found["attachments"])
+
+
+@rpc("chat.resume_queue")
+def chat_resume_queue(app: App, id: str) -> None:
+    app.engine.dispatch(id)
 
 
 @rpc("chat.answer")

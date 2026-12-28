@@ -51,6 +51,15 @@ API jest rozliczane osobno, za zużyte tokeny, na koncie w Console. Zalogowanie 
 
 Wśród modeli API Claude Opus 5.6 wymaga w organizacji 30-dniowej retencji danych. Przy zerowej retencji wybierz Claude Opus 5.5. Domyślnie włączony jest też **model zastępczy**: gdy filtr bezpieczeństwa odrzuci zapytanie, API ponawia je na innym modelu (Ustawienia → Claude).
 
+## Kolejka i wtrącenia
+
+Gdy Claude jeszcze odpowiada, możesz pisać dalej:
+
+- **Enter** („Do kolejki”): wiadomość pójdzie sama po zakończeniu odpowiedzi. Pozycje w kolejce można edytować i usuwać.
+- **Ctrl+Enter** („Wtrąć”): Claude dostaje tekst w trakcie pracy, zwykle zaraz po bieżącym działaniu. Tylko modele „plan” i tylko sam tekst.
+
+Po zatrzymaniu lub błędzie kolejka czeka na „Wyślij”. Kolejka znika po zamknięciu aplikacji.
+
 ## Skróty
 
 | Skrót | Działanie | Zasięg |

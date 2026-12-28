@@ -42,6 +42,9 @@ class Engine:
         self.asks: dict[str, tuple[dict, asyncio.Future]] = {}  # rozmowy czekające na zgodę użytkownika
         self.trusted: set[str] = set()  # „zezwalaj w tej rozmowie”; celowo nie przeżywa zamknięcia aplikacji
         self.limits: dict[str, str] = {}
+        self.queue: dict[str, list[dict]] = {}  # wiadomości czekające na koniec odpowiedzi; żyją do zamknięcia aplikacji
+        self.inboxes: dict[str, asyncio.Queue] = {}  # rozmowy, do których można się teraz wtrącić
+        self.undelivered: dict[str, dict[str, str]] = {}  # wtrącenia jeszcze nieprzyjęte przez model
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, name="engine", daemon=True)
         self.thread.start()
@@ -112,6 +115,64 @@ class Engine:
         if leaf["role"] != "assistant" or not leaf["text"].strip():
             raise ValueError("Nie ma odpowiedzi do kontynuowania")
         return self._start(cid, lambda: self.store.add_message(cid, "user", CONTINUE_PROMPT, leaf["id"], kind="continue")["id"])
+
+    # ---- kolejka i wtrącenia ---------------------------------------------------
+    def queued(self, cid: str) -> list[dict]:
+        with self._lock:
+            return [dict(i) for i in self.queue.get(cid, [])]
+
+    def _queue_changed(self, cid: str) -> None:
+        self.emit("queue", {"conversation": cid, "items": self.queued(cid)})
+
+    def enqueue(self, cid: str, text: str, attachments: list[str]) -> None:
+        if not text.strip() and not attachments:
+            raise ValueError("Wiadomość jest pusta")
+        with self._lock:
+            self.queue.setdefault(cid, []).append({"id": uuid.uuid4().hex, "text": text, "attachments": attachments})
+            idle = cid not in self._reserved
+        self._queue_changed(cid)
+        if idle:  # odpowiedź skończyła się, zanim wiadomość dotarła
+            self.dispatch(cid)
+
+    def dispatch(self, cid: str) -> None:
+        """Wysyła pierwszą wiadomość z kolejki, jeśli rozmowa jest wolna."""
+        with self._lock:
+            if cid in self._reserved or not self.queue.get(cid):
+                return
+            item = self.queue[cid].pop(0)
+        try:
+            self.send(cid, item["text"], item["attachments"])
+        except Exception:
+            with self._lock:
+                self.queue.setdefault(cid, []).insert(0, item)
+            log.warning("Nie wysłano wiadomości z kolejki")
+        self._queue_changed(cid)
+
+    def unqueue(self, cid: str, item: str) -> dict | None:
+        with self._lock:
+            items = self.queue.get(cid, [])
+            found = next((i for i in items if i["id"] == item), None)
+            if found:
+                items.remove(found)
+        self._queue_changed(cid)
+        return found
+
+    def interject(self, cid: str, text: str) -> bool:
+        """Podaje tekst modelowi w trakcie odpowiedzi. False: ta rozmowa teraz tego nie przyjmie."""
+        with self._lock:
+            inbox = self.inboxes.get(cid)
+        if inbox is None or not text.strip():
+            return False
+
+        def put() -> None:
+            if self.inboxes.get(cid) is inbox:
+                uid = str(uuid.uuid4())
+                self.undelivered.setdefault(cid, {})[uid] = text
+                inbox.put_nowait((uid, text))
+            else:  # odpowiedź skończyła się w międzyczasie
+                self.enqueue(cid, text, [])
+        self.loop.call_soon_threadsafe(put)
+        return True
 
     def _own(self, cid: str, mid: str, role: str) -> dict:
         m = self.store.message(mid)
@@ -184,11 +245,21 @@ class Engine:
         """Biegnie zawsze, także gdy zadanie anulowano, zanim zdążyło wystartować."""
         self.tasks.pop(cid, None)
         self.live.pop(mid, None)
+        left = self.undelivered.pop(cid, {})
         if self.store.message(mid)["status"] == "streaming":
             self.store.update_message(mid, status="stopped")
+        reply = self.store.message(mid)
         with self._lock:
+            self.inboxes.pop(cid, None)
+            # Nieprzyjęte wtrącenia wracają na początek kolejki, żeby nic nie przepadło.
+            if left:
+                self.queue[cid] = [{"id": uuid.uuid4().hex, "text": t, "attachments": []} for t in left.values()] + self.queue.get(cid, [])
             self._reserved.discard(cid)
         self.emit("generation", {"conversation": cid, "message": mid, "state": "finished"})
+        if left:
+            self._queue_changed(cid)
+        if reply["status"] == "done" and not reply["error"]:  # po zatrzymaniu lub błędzie kolejka czeka na użytkownika
+            self.dispatch(cid)
 
     # ---- generowanie ---------------------------------------------------------
     def build_request(self, cid: str, leaf: str, model: str) -> Request:
@@ -243,6 +314,12 @@ class Engine:
             for attempt in range(2):
                 request = await asyncio.to_thread(self.build_request, cid, parent, model)
                 request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
+                if pid == "plan":
+                    request.inbox = asyncio.Queue()
+                    for item in self.undelivered.get(cid, {}).items():  # po ponowieniu z powodu zrzutu ekranu
+                        request.inbox.put_nowait(item)
+                    with self._lock:
+                        self.inboxes[cid] = request.inbox
                 # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
                 watcher = look.Watcher() if look.PROMPT in request.system else None
                 async with aclosing(self.provider(pid).stream(request)) as events:
@@ -258,6 +335,11 @@ class Engine:
                             if now - last_save >= SAVE_INTERVAL:  # przywracanie po awarii
                                 self.store.update_message(mid, text="".join(text), thinking="".join(thinking))
                                 last_save = now
+                        elif event.type == "injected":
+                            if said := self.undelivered.get(cid, {}).pop(event.text, None):
+                                quoted = said.strip().replace("\n", "\n> ")
+                                add("text", f"\n\n> ✎ **Wtrącenie:** {quoted}\n\n")
+                                flush()
                         elif event.type == "start":
                             result["prefix_hash"] = event.data["prefix_hash"]
                             if event.data["limits"]:

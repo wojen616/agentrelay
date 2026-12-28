@@ -201,3 +201,9 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
   .settings-tabs { display: flex; overflow-x: auto; } .settings-tabs .tab { flex: none; }
   .setting { flex-wrap: wrap; } .shade { padding: 6px; }
 }
+
+.queue { display: flex; flex-direction: column; gap: .3rem; max-height: 9rem; overflow-y: auto; padding: .4rem .5rem 0; }
+.queue[hidden] { display: none; }
+.queued { display: flex; align-items: center; gap: .4rem; font-size: .9em; opacity: .85; }
+.queued .grow { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-bar .button[hidden] { display: none; }

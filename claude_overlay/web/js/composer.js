@@ -17,7 +17,10 @@ export class Composer {
     this.sendButton = h("button.send", { type: "button", onclick: act(() => busy() ? this.stop() : this.submit()) });
     this.modelButton = h("button.model", { type: "button", title: "Model i wysiłek", onclick: (e) => this.modelMenu(e.currentTarget) });
     this.eye = iconButton("eye", "", act(async () => { await call("screen.eye", { on: !state.eye }); this.focus(); }), "eye");
-    this.el = h("form.composer", { onsubmit: (e) => e.preventDefault() }, this.banner, this.tray, this.input,
+    this.queueButton = h("button.button.small", { type: "button", title: "Wyślij, gdy Claude skończy (Enter)", onclick: act(() => this.submit()) }, "Do kolejki");
+    this.nowButton = h("button.button.small", { type: "button", title: "Przekaż Claude od razu, w trakcie pracy (Ctrl+Enter)", onclick: act(() => this.submit(true)) }, "Wtrąć");
+    this.waiting = h("div.queue", { hidden: true, "aria-label": "Kolejka wiadomości" });
+    this.el = h("form.composer", { onsubmit: (e) => e.preventDefault() }, this.waiting, this.banner, this.tray, this.input,
       h("div.composer-bar",
         iconButton("clip", "Dodaj pliki", act(() => this.pick())),
         iconButton("camera", "Screenshot", (e) => menu(e.currentTarget, [
@@ -27,7 +30,7 @@ export class Composer {
         this.eye,
         iconButton("paste", "Wklej ze schowka", act(async () => this.harvest(await call("clipboard.read")))),
         iconButton("keyboard", "Klawiatura ekranowa", () => this.keyboard(true), "osk"),
-        h("span.grow"), this.modelButton, this.sendButton));
+        h("span.grow"), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
     this.saveDraft = debounce(() => {
       if (!this.editing) call("draft.save", { key: this.key, text: this.input.value, attachments: this.attachments.map((a) => a.id) }).catch(() => {});
     }, 350);
@@ -38,7 +41,9 @@ export class Composer {
     on("harvest", (data) => act(() => this.harvest(data))());
     on("edit", (m) => this.startEdit(m));
     on("chat", ({ changed }) => { if (changed) this.restore(); this.drawButtons(); });
-    on("activity", () => this.drawButtons());
+    on("chat", () => this.drawQueue());
+    on("queue-ready", () => this.drawQueue());
+    on("activity", () => { this.drawButtons(); this.drawQueue(); });
     on("options", () => this.drawButtons());
     on("settings-ready", () => this.drawButtons());
     on("lists-ready", () => this.drawButtons());
@@ -128,9 +133,35 @@ export class Composer {
 
   shot(mode) { this.saveDraft.flush(); return call("shot.take", { mode }); }
 
+  // ---- kolejka ----------------------------------------------------------------
+  drawQueue() {
+    const id = state.id, running = busy();
+    const button = (label, run) => h("button.button.small", { type: "button", onclick: act(run) }, label);
+    this.waiting.replaceChildren(...state.queue.map((item, i) => h("div.queued",
+      h("span.grow", { title: item.text }, `${item.attachments.length ? `📎${item.attachments.length} ` : ""}${item.text}`),
+      running && this.canInterject() && !item.attachments.length && button("Wtrąć", () => call("chat.interject_queued", { id, item: item.id })),
+      !running && !i && button("Wyślij", () => call("chat.resume_queue", { id })),
+      button("Edytuj", () => this.takeBack(id, item.id)),
+      iconButton("close", "Usuń z kolejki", act(() => call("chat.unqueue", { id, item: item.id }))))));
+    this.waiting.hidden = !state.queue.length;
+    emit("resized");
+  }
+
+  async takeBack(id, item) {
+    if (this.editing) this.cancelEdit();
+    const found = await call("chat.unqueue", { id, item });
+    if (!found || state.id !== id) return;
+    this.fill([found.text, this.input.value].filter(Boolean).join("\n"), [...found.attachments, ...this.attachments]);
+    this.saveDraft();
+    this.focus();
+  }
+
+  canInterject() { return model().startsWith("plan:"); }
+
   // ---- wysyłanie -------------------------------------------------------------
-  async submit() {
-    if (busy() || this.loading || this.sending) return;
+  async submit(now = false) {
+    if (this.loading || this.sending) return;
+    if (busy()) return this.whileBusy(now);
     const text = this.input.value, attachments = this.attachments;
     if (!text.trim() && !attachments.length) return;
     const ids = attachments.map((a) => a.id), editing = this.editing;
@@ -150,11 +181,31 @@ export class Composer {
     this.focus();
   }
 
+  async whileBusy(now) {
+    const id = state.id, text = this.input.value, attachments = this.attachments;
+    if (!text.trim() && !attachments.length) return;
+    if (this.editing) return toast("Edycja poczeka do końca odpowiedzi");
+    const direct = now && this.canInterject() && !attachments.length;
+    if (now && !direct) toast(attachments.length ? "Z załącznikami nie można się wtrącić, dodaję do kolejki" : "Ten model nie przyjmuje wtrąceń, dodaję do kolejki");
+    this.sending = true;
+    this.saveDraft.flush();
+    const ids = attachments.map((a) => a.id);
+    try {
+      if (!direct && state.eye) ids.push((await call("screen.grab")).id);
+      if (state.id !== id) throw new Error("Rozmowa zmieniła się w trakcie zrzutu, więc wiadomość nie została wysłana");
+      this.fill("", []);
+      try { await (direct ? call("chat.interject", { id, text }) : call("chat.queue", { id, text, attachments: ids })); }
+      catch (error) { this.fill(text, attachments); throw error; }
+    } finally { this.sending = false; this.drawButtons(); }
+    this.focus();
+  }
+
   stop() { return call("chat.stop", { id: state.id }); }
 
   onKey(e) {
     if (e.isComposing) return;
-    if (matches(e, "send") || (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && setting("composer.enter_sends"))) { e.preventDefault(); act(() => this.submit())(); }
+    if (busy() && matches(e, "send")) { e.preventDefault(); act(() => this.submit(true))(); }
+    else if (matches(e, "send") || (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && setting("composer.enter_sends"))) { e.preventDefault(); act(() => this.submit())(); }
     else if (e.key === "ArrowUp" && !this.input.value && !this.editing && !busy()) {
       const mine = state.messages.findLast((m) => m.role === "user" && m.kind === "normal");
       if (mine) { e.preventDefault(); this.startEdit(mine); }
@@ -177,6 +228,9 @@ export class Composer {
     this.eye.setAttribute("aria-label", "Zrzut ekranu do każdej wiadomości");
     this.eye.setAttribute("aria-pressed", String(!!state.eye));
     this.eye.classList.toggle("on", !!state.eye);
+    const written = !!(this.input.value.trim() || this.attachments.length);
+    this.queueButton.hidden = !(running && written);
+    this.nowButton.hidden = !(running && written && this.canInterject() && !this.attachments.length);
     this.sendButton.classList.toggle("stop", running);
     this.sendButton.disabled = !running && (this.sending || this.loading > 0 || (!this.input.value.trim() && !this.attachments.length));
     const project = state.lists.projects.find((p) => p.id === projectId());

@@ -145,19 +145,23 @@ class ClaudeCodeProvider(Provider):
         tools = self.tools(req)
         system = "\n\n".join(s for s in (req.system.strip(), TOOLS_NOTE if tools else "", FORMAT_NOTE) if s)
         args = [program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                "--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", TOOLS if tools else "", "--disable-slash-commands",
+                "--replay-user-messages", "--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", TOOLS if tools else "", "--disable-slash-commands",
                 *(("--permission-mode", "manual", "--permission-prompts", "host", "--permission-prompt-tool", "stdio") if tools else ("--permission-prompts", "none")),
                 "--thinking-display", "summarized" if req.show_thinking else "omitted",
                 "--model", req.model, "--append-system-prompt" if tools else "--system-prompt", system]
         return args + (["--effort", req.effort] if req.effort in EFFORTS else [])
 
     # ---- strumień ------------------------------------------------------------
+    @staticmethod
+    def user_line(content: list[dict], **extra: str) -> bytes:
+        message = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None, "session_id": "", **extra}
+        return json.dumps(message, ensure_ascii=False).encode() + b"\n"
+
     async def stream(self, request: Request) -> AsyncIterator[Event]:
         program = executable()
         if not program:
             raise ProviderError("no_plan", "Nie znaleziono Claude Code, przez który działa Twój plan. Zainstaluj go i zaloguj się albo wybierz model z API.")
-        message = {"type": "user", "message": {"role": "user", "content": await asyncio.to_thread(self.content, request)}, "parent_tool_use_id": None, "session_id": ""}
-        payload = json.dumps(message, ensure_ascii=False).encode() + b"\n"
+        payload = self.user_line(await asyncio.to_thread(self.content, request))
         tools = self.tools(request)
         folder = self.folder(tools)
         process = await asyncio.create_subprocess_exec(
@@ -168,21 +172,27 @@ class ClaudeCodeProvider(Provider):
             try:
                 process.stdin.write(payload)
                 await process.stdin.drain()
-                if not tools:  # z narzędziami tą samą drogą odsyłamy zgody
-                    process.stdin.close()
+                # Wejście zostaje otwarte: tą drogą idą zgody i wtrącenia użytkownika.
+                while request.inbox is not None:
+                    uid, text = await request.inbox.get()
+                    waiting.add(uid)
+                    process.stdin.write(self.user_line([{"type": "text", "text": text}], uuid=uid))
+                    await process.stdin.drain()
             except (BrokenPipeError, ConnectionResetError):
                 pass  # przyczynę poda wynik programu
 
+        waiting: set[str] = set()  # wtrącenia wysłane, których program jeszcze nie przyjął
         feeder = asyncio.create_task(feed())
         try:
-            async with aclosing(self._read(process, request)) as events:
+            async with aclosing(self._read(process, request, waiting)) as events:
                 async for event in events:
                     yield event
         finally:
             feeder.cancel()
             await self._end(process)
 
-    async def _read(self, process: asyncio.subprocess.Process, request: Request) -> AsyncIterator[Event]:
+    async def _read(self, process: asyncio.subprocess.Process, request: Request, waiting: set[str]) -> AsyncIterator[Event]:
+        usage: dict[str, int] = {}
         text, model, reason, limit = [], request.model, None, None
         timeout = float(self.setting("claude.timeout"))
         while True:
@@ -224,6 +234,9 @@ class ClaudeCodeProvider(Provider):
                 for block in data["message"]["content"]:
                     if block["type"] == "tool_use":
                         yield Event("tool", label(block["name"], block["input"]))
+            elif kind == "user" and data.get("isReplay") and data.get("uuid") in waiting:
+                waiting.discard(data["uuid"])
+                yield Event("injected", data["uuid"])
             elif kind == "control_request":
                 await self._answer(process, request, data)
             elif kind == "rate_limit_event":
@@ -234,7 +247,11 @@ class ClaudeCodeProvider(Provider):
             elif kind == "result":
                 if data.get("is_error"):
                     raise self.failure(data, limit)
-                usage = {k: v for k, v in (data.get("usage") or {}).items() if isinstance(v, int)}
+                for k, v in (data.get("usage") or {}).items():
+                    if isinstance(v, int):
+                        usage[k] = usage.get(k, 0) + v
+                if waiting:  # wtrącenie przyszło za późno na tę turę: program odpowie na nie w następnej
+                    continue
                 yield Event("final", data={"blocks": [{"type": "text", "text": "".join(text)}], "stop_reason": reason or data.get("stop_reason") or "end_turn",
                                            "stop_details": None, "model": f"{self.id}:{model}", "usage": usage})
                 return

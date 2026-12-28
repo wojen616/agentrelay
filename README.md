@@ -72,6 +72,15 @@ The app runs the unmodified `claude` program on your computer and never sees you
 
 API usage is billed separately, per token. The key is stored in the system keyring (KWallet or another Secret Service), never in a plain file. If no keyring is available, the key is kept only until you close the app.
 
+## Queue and interjections
+
+You can keep typing while Claude is still answering:
+
+- **Enter** (queue): the message is sent when the reply finishes. Queued messages can be edited or removed.
+- **Ctrl+Enter** (interject): Claude receives the text while working, usually right after the current action. Plan models only, text only.
+
+After a stop or an error the queue waits for you. It is not kept after the app quits.
+
 ## Shortcuts
 
 | Shortcut | Action | Works |

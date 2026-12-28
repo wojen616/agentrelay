@@ -40,6 +40,11 @@ elif "PADNIJ" not in last:
         answer = json.loads(sys.stdin.readline())["response"]
         assert answer["request_id"] == "r1"
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": answer["response"]["behavior"] + " "})
+    if "WTRAC" in last:  # przyjęcie wtrącenia w trakcie tury albo, przy "POZNO", po wyniku
+        extra = json.loads(sys.stdin.readline())
+        if "POZNO" in last:
+            out(type="result", is_error=False, stop_reason="end_turn", usage={"output_tokens": 1})
+        out(type="user", isReplay=True, uuid=extra["uuid"], message=extra["message"])
     for i in range(200 if "WOLNO" in last else 3):
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": f"plan{i} "})
         time.sleep(.05)

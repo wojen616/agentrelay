@@ -155,3 +155,50 @@ def test_consent_shows_everything():
     long = "x" * 5000 + "; rm -rf ~"
     assert claude_code.describe("Bash", {"command": long}) == long
     assert claude_code.describe("Edit", {"file_path": "/a", "old_string": "b", "new_string": "c\nd"}) == "/a\n- b\n+ c\n+ d"
+
+
+# ---- kolejka i wtrącenia ----------------------------------------------------------
+def until(condition):
+    end = time.time() + 15
+    while not condition():
+        assert time.time() < end, "przekroczony czas"
+        time.sleep(.01)
+
+
+def texts(e, cid):
+    return [(m["role"], m["text"]) for m in e.store.thread(cid)]
+
+
+@pytest.mark.parametrize("text", ["WTRAC", "WTRAC POZNO"])
+def test_interjection_reaches_running_reply(plan, text):
+    cid = plan.chat()
+    plan.engine.send(cid, text, [])
+    until(lambda: cid in plan.engine.inboxes)
+    assert plan.engine.interject(cid, "jeszcze to")
+    plan.wait(10)
+    reply = plan.store.thread(cid)[-1]
+    assert reply["status"] == "done" and "**Wtrącenie:** jeszcze to" in reply["text"] and "plan2" in reply["text"]
+    assert not plan.engine.queued(cid) and len(plan.calls()) == 1
+    assert not plan.engine.interject(cid, "po wszystkim")
+
+
+def test_queue_is_sent_in_order(plan):
+    cid = plan.chat()
+    plan.engine.send(cid, "Pierwsze", [])
+    plan.engine.enqueue(cid, "Drugie", [])
+    plan.engine.enqueue(cid, "Trzecie", [])
+    until(lambda: len(texts(plan, cid)) == 6 and not plan.engine.active())
+    assert [t for r, t in texts(plan, cid) if r == "user"] == ["Pierwsze", "Drugie", "Trzecie"] and not plan.engine.queued(cid)
+
+
+def test_stop_keeps_queue_and_undelivered_interjection(plan):
+    cid = plan.chat()
+    plan.engine.send(cid, "WOLNO", [])
+    until(lambda: cid in plan.engine.inboxes)
+    plan.engine.enqueue(cid, "z kolejki", [])
+    plan.engine.interject(cid, "nieprzyjęte")
+    until(lambda: plan.engine.undelivered.get(cid))
+    plan.engine.stop(cid)
+    plan.wait(6)
+    assert [i["text"] for i in plan.engine.queued(cid)] == ["nieprzyjęte", "z kolejki"]
+    assert len(texts(plan, cid)) == 2
