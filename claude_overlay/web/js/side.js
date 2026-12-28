@@ -1,0 +1,75 @@
+// Wątek obok głównego czatu: osobny edytor i osobna odpowiedź, która może biec równolegle.
+import { act, ask, h, iconButton, menu } from "./dom.js";
+import { Chat } from "./chat.js";
+import { Composer } from "./composer.js";
+import { call, emit } from "./rpc.js";
+import { side, state } from "./state.js";
+
+export class SidePanel {
+  constructor(onheader) {
+    this.chat = new Chat(side);
+    this.composer = new Composer(side);
+    this.title = h("span.title");
+    this.more = iconButton("more", "Opcje wątku", (e) => menu(e.currentTarget, [{ icon: "trash", label: "Usuń wątek", danger: true, run: () => this.remove() }]));
+    this.el = h("aside.side", { "aria-label": "Wątek" },
+      h("header.bar", { onpointerdown: onheader }, iconButton("left", "Zamknij wątek (Esc)", () => this.close()), this.title, h("span.grow"), this.more),
+      this.chat.el, this.composer.el);
+    side.on("chat", () => { this.draw(); this.report(); });
+    addEventListener("focus", () => this.report());
+  }
+
+  get isOpen() { return document.documentElement.classList.contains("with-side"); }
+
+  /** Backend musi wiedzieć, który wątek widać, żeby nie powiadamiać o tym, na co użytkownik patrzy. */
+  report() {
+    const id = this.isOpen ? side.id : null;
+    if (id || this.reported) call("thread.viewing", { view: document.documentElement.dataset.view, id }).catch(() => {});
+    this.reported = id;
+  }
+
+  draw() {
+    this.title.textContent = side.conversation?.title || "Nowy wątek";
+    this.more.hidden = !side.id;
+  }
+
+  show() {
+    document.documentElement.classList.add("with-side");
+    document.documentElement.classList.remove("show-context");
+    this.draw();
+    this.report();
+    this.chat.toBottom();
+    this.composer.focus();
+    emit("resized");
+  }
+
+  async open(id, message) {
+    this.composer.saveDraft.flush();
+    await side.open(id);
+    this.show();
+    if (message) this.chat.scrollTo(message);
+  }
+
+  /** Wątek powstaje w bazie dopiero z pierwszą wiadomością, więc puste nie zostają. */
+  async start(anchor) {
+    const c = state.conversation;
+    this.composer.saveDraft.flush();
+    await side.fresh({ thread_of: state.id, anchor_id: anchor, model: c.model, project_id: c.project_id, params: { ...c.params } });
+    this.show();
+  }
+
+  close() {
+    if (!this.isOpen) return false;
+    this.composer.saveDraft.flush();
+    document.documentElement.classList.remove("with-side");
+    side.ticket++;
+    side.target = null;
+    Object.assign(side, side.blank());
+    this.report();
+    emit("resized");
+    return true;
+  }
+
+  async remove() {
+    if (await ask("Usunąć wątek?", { text: "Zniknie z tego czatu na stałe.", ok: "Usuń", danger: true })) await call("chat.delete", { id: side.id });
+  }
+}

@@ -74,7 +74,21 @@ def chat_open(app: App, id: str) -> dict:
     live, active = dict(app.engine.live), id in app.engine.active()
     messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in s.thread(id)]
     return {"conversation": s.conversation(id), "messages": messages, "active": active, "draft": s.draft(id), "usage": s.usage_total(id),
-            "ask": app.engine.pending(id), "queue": app.engine.queued(id)}
+            "ask": app.engine.pending(id), "queue": app.engine.queued(id), "threads": threads(app, id)}
+
+
+def threads(app: App, cid: str) -> list[dict]:
+    active = set(app.engine.active())
+    return [{**t, "active": t["id"] in active, "asking": bool(app.engine.pending(t["id"])), "unread": t["id"] in app.unread} for t in app.store.threads(cid)]
+
+
+@rpc("thread.viewing", gui=True)
+def thread_viewing(app: App, view: str, id: str | None = None) -> None:
+    app.viewing[view] = id
+    if id in app.unread:
+        app.unread.discard(id)
+        parent = app.store.conversation(id)["thread_of"]
+        app.emit("thread", {"conversation": parent})
 
 
 @rpc("chat.archived")
@@ -92,10 +106,13 @@ def chat_update(app: App, id: str, changes: dict) -> dict:
 
 @rpc("chat.delete")
 def chat_delete(app: App, id: str) -> None:
-    if id in app.engine.active():
-        raise ValueError("Najpierw zatrzymaj generowanie w tej rozmowie")
+    family = [id, *(t["id"] for t in app.store.threads(id))]
+    if set(family) & set(app.engine.active()):
+        raise ValueError("Najpierw zatrzymaj generowanie w tej rozmowie i jej wątkach")
     app.store.delete_conversation(id)
-    app.engine.queue.pop(id, None)
+    for cid in family:
+        app.engine.queue.pop(cid, None)
+        app.unread.discard(cid)
     if app.current == id:
         app.current = None
     app.emit("deleted", {"id": id})
@@ -119,10 +136,13 @@ def chat_send(app: App, id: str | None, text: str, attachments: list, options: d
     options = options or {}
     if not text.strip() and not attachments:
         raise ValueError("Wiadomość jest pusta")
-    cid = id or app.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"))["id"]
+    parent = options.get("thread_of")
+    cid = id or app.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
+                                              thread_of=parent, anchor_id=options.get("anchor_id"))["id"]
     reply = app.engine.send(cid, text, attachments)
-    app.store.save_draft(id or "new", "", [])
-    app.current = cid
+    app.store.save_draft(id or (f"side:{parent}" if parent else "new"), "", [])
+    if not app.store.conversation(cid)["thread_of"]:  # wątek nie zastępuje rozmowy widocznej w oknie
+        app.current = cid
     app.emit("lists", {})
     return {"conversation": cid, "message": reply["id"]}
 

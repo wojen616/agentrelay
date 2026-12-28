@@ -21,6 +21,8 @@ from . import look
 
 log = logging.getLogger(__name__)
 CONTINUE_PROMPT = "Kontynuuj swoją poprzednią odpowiedź dokładnie od miejsca, w którym się urwała. Nie powtarzaj wcześniejszej treści i nie dodawaj wstępu."
+THREAD_NOTE = ("[To wątek poboczny otwarty z głównego czatu. Wcześniejsze tury to główny czat (tylko kontekst), a odpowiedzi "
+               "w tym wątku do niego nie trafiają. Główny czat może w tym czasie pracować dalej, więc nie przejmuj jego zadań bez prośby.]")
 UI_INTERVAL = 0.04
 SAVE_INTERVAL = 1.0
 
@@ -273,7 +275,17 @@ class Engine:
         system.append(params.get("system", ""))
         if self.grab and self.config["claude.can_look"]:
             system.append(look.PROMPT)
-        turns = [Turn(m["role"], m["text"], m["attachments"], m["blocks"], m["prefix_hash"], m["model"]) for m in self.store.thread(cid, leaf)]
+        turn = lambda m: Turn(m["role"], m["text"], m["attachments"], m["blocks"], m["prefix_hash"], m["model"])
+        turns = [turn(m) for m in self.store.thread(cid, leaf)]
+        if conv["thread_of"] and turns:
+            base = []
+            for m in self.store.thread(conv["thread_of"], conv["anchor_id"]):
+                if m["status"] == "streaming":  # główny czat jeszcze pisze: bierzemy to, co już jest
+                    m = {**m, "blocks": None, "text": self.live.get(m["id"], m)["text"] or "(odpowiedź w toku)"}
+                base.append(turn(m))
+            # Dopisek w treści, nie w instrukcji systemowej: początek zapytania zostaje ten sam co w głównym czacie i trafia w pamięć podręczną.
+            turns[0].text = f"{THREAD_NOTE}\n\n{turns[0].text}"
+            turns = base + turns
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
                        context_files=files, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
                        effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],

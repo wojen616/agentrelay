@@ -4,18 +4,19 @@ import { attachmentCard } from "./chat.js";
 import { call, emit, on } from "./rpc.js";
 import { matches } from "./keys.js";
 import { usageRing } from "./usage.js";
-import { busy, change, model, modelInfo, projectId, send, setting, state } from "./state.js";
+import { setting, state } from "./state.js";
 
 export class Composer {
-  constructor() {
+  constructor(pane) {
+    this.pane = pane;
     this.attachments = [];
     this.loading = 0;
     this.editing = null;
     this.key = "new";
-    this.input = h("textarea", { rows: 1, placeholder: "Napisz do Claude…", "aria-label": "Wiadomość", spellcheck: "false" });
+    this.input = h("textarea", { rows: 1, placeholder: pane.main ? "Napisz do Claude…" : "Odpowiedz w wątku…", "aria-label": "Wiadomość", spellcheck: "false" });
     this.tray = h("div.attachments");
     this.banner = h("div.banner", { hidden: true }, icon("edit"), h("span.grow", "Edytujesz wiadomość. Poprzednia wersja zostanie w historii."), h("button.button.small", { type: "button", onclick: () => this.cancelEdit() }, "Anuluj"));
-    this.sendButton = h("button.send", { type: "button", onclick: act(() => busy() ? this.stop() : this.submit()) });
+    this.sendButton = h("button.send", { type: "button", onclick: act(() => this.pane.busy() ? this.stop() : this.submit()) });
     this.modelButton = h("button.model", { type: "button", title: "Model i wysiłek", onclick: (e) => this.modelMenu(e.currentTarget) });
     this.eye = iconButton("eye", "", act(async () => { await call("screen.eye", { on: !state.eye }); this.focus(); }), "eye");
     this.queueButton = h("button.button.small", { type: "button", title: "Wyślij, gdy Claude skończy (Enter)", onclick: act(() => this.submit()) }, "Do kolejki");
@@ -39,13 +40,12 @@ export class Composer {
     this.input.addEventListener("input", () => { this.resize(); this.drawButtons(); this.saveDraft(); });
     this.input.addEventListener("keydown", (e) => this.onKey(e));
     this.input.addEventListener("paste", (e) => { e.preventDefault(); act(async () => this.harvest(await call("clipboard.read")))(); });
-    on("harvest", (data) => act(() => this.harvest(data))());
-    on("edit", (m) => this.startEdit(m));
-    on("chat", ({ changed }) => { if (changed) this.restore(); this.drawButtons(); });
-    on("chat", () => this.drawQueue());
-    on("queue-ready", () => this.drawQueue());
+    pane.on("edit", (m) => this.startEdit(m));
+    pane.on("chat", ({ changed }) => { if (changed) this.restore(); this.drawButtons(); });
+    pane.on("chat", () => this.drawQueue());
+    pane.on("queue-ready", () => this.drawQueue());
     on("activity", () => { this.drawButtons(); this.drawQueue(); });
-    on("options", () => this.drawButtons());
+    pane.on("options", () => this.drawButtons());
     on("settings-ready", () => this.drawButtons());
     on("lists-ready", () => this.drawButtons());
   }
@@ -53,9 +53,9 @@ export class Composer {
   // ---- szkic ---------------------------------------------------------------
   restore() {
     this.saveDraft.flush();
-    this.key = state.id ?? "new";
+    this.key = this.pane.id ?? this.pane.draftKey;
     this.setEditing(null);
-    this.fill(state.draft?.text ?? "", state.draft?.attachments ?? []);
+    this.fill(this.pane.draft?.text ?? "", this.pane.draft?.attachments ?? []);
   }
 
   fill(text, attachments) {
@@ -113,7 +113,7 @@ export class Composer {
 
   add(attachments) {
     this.attachments.push(...attachments);
-    if (attachments.some((a) => a.kind === "image") && !modelInfo().images) toast("Wybrany model nie obsługuje obrazów", "error");
+    if (attachments.some((a) => a.kind === "image") && !this.pane.modelInfo().images) toast("Wybrany model nie obsługuje obrazów", "error");
     this.drawTray();
     this.drawButtons();
     this.saveDraft();
@@ -136,54 +136,54 @@ export class Composer {
 
   // ---- kolejka ----------------------------------------------------------------
   drawQueue() {
-    const id = state.id, running = busy();
+    const id = this.pane.id, running = this.pane.busy();
     const button = (label, run) => h("button.button.small", { type: "button", onclick: act(run) }, label);
-    this.waiting.replaceChildren(...state.queue.map((item, i) => h("div.queued",
+    this.waiting.replaceChildren(...this.pane.queue.map((item, i) => h("div.queued",
       h("span.grow", { title: item.text }, `${item.attachments.length ? `📎${item.attachments.length} ` : ""}${item.text}`),
       running && this.canInterject() && !item.attachments.length && button("Wtrąć", () => call("chat.interject_queued", { id, item: item.id })),
       !running && !i && button("Wyślij", () => call("chat.resume_queue", { id })),
       button("Edytuj", () => this.takeBack(id, item.id)),
       iconButton("close", "Usuń z kolejki", act(() => call("chat.unqueue", { id, item: item.id }))))));
-    this.waiting.hidden = !state.queue.length;
+    this.waiting.hidden = !this.pane.queue.length;
     emit("resized");
   }
 
   async takeBack(id, item) {
     if (this.editing) this.cancelEdit();
     const found = await call("chat.unqueue", { id, item });
-    if (!found || state.id !== id) return;
+    if (!found || this.pane.id !== id) return;
     this.fill([found.text, this.input.value].filter(Boolean).join("\n"), [...found.attachments, ...this.attachments]);
     this.saveDraft();
     this.focus();
   }
 
-  canInterject() { return model().startsWith("plan:"); }
+  canInterject() { return this.pane.model().startsWith("plan:"); }
 
   // ---- wysyłanie -------------------------------------------------------------
   async submit(now = false) {
     if (this.loading || this.sending) return;
-    if (busy()) return this.whileBusy(now);
+    if (this.pane.busy()) return this.whileBusy(now);
     const text = this.input.value, attachments = this.attachments;
     if (!text.trim() && !attachments.length) return;
     const ids = attachments.map((a) => a.id), editing = this.editing;
     this.sending = true;
     this.drawButtons();
     try {
-      if (editing) { await call("chat.edit", { id: state.id, message: editing.id, text, attachments: ids }); this.cancelEdit(); }
+      if (editing) { await call("chat.edit", { id: this.pane.id, message: editing.id, text, attachments: ids }); this.cancelEdit(); }
       else {
         this.saveDraft.flush();
-        const place = state.id;
+        const place = this.pane.id;
         if (state.eye) ids.push((await call("screen.grab")).id);
-        if (state.id !== place) throw new Error("Rozmowa zmieniła się w trakcie zrzutu, więc wiadomość nie została wysłana"); // szkic czeka w poprzedniej
+        if (this.pane.id !== place) throw new Error("Rozmowa zmieniła się w trakcie zrzutu, więc wiadomość nie została wysłana"); // szkic czeka w poprzedniej
         this.fill("", []);
-        try { state.draft = null; await send(text, ids); } catch (error) { this.fill(text, attachments); throw error; } // nic nie może przepaść
+        try { this.pane.draft = null; await this.pane.send(text, ids); } catch (error) { this.fill(text, attachments); throw error; } // nic nie może przepaść
       }
     } finally { this.sending = false; this.drawButtons(); }
     this.focus();
   }
 
   async whileBusy(now) {
-    const id = state.id, text = this.input.value, attachments = this.attachments;
+    const id = this.pane.id, text = this.input.value, attachments = this.attachments;
     if (!text.trim() && !attachments.length) return;
     if (this.editing) return toast("Edycja poczeka do końca odpowiedzi");
     const direct = now && this.canInterject() && !attachments.length;
@@ -193,7 +193,7 @@ export class Composer {
     const ids = attachments.map((a) => a.id);
     try {
       if (!direct && state.eye) ids.push((await call("screen.grab")).id);
-      if (state.id !== id) throw new Error("Rozmowa zmieniła się w trakcie zrzutu, więc wiadomość nie została wysłana");
+      if (this.pane.id !== id) throw new Error("Rozmowa zmieniła się w trakcie zrzutu, więc wiadomość nie została wysłana");
       this.fill("", []);
       try { await (direct ? call("chat.interject", { id, text }) : call("chat.queue", { id, text, attachments: ids })); }
       catch (error) { this.fill(text, attachments); throw error; }
@@ -201,14 +201,14 @@ export class Composer {
     this.focus();
   }
 
-  stop() { return call("chat.stop", { id: state.id }); }
+  stop() { return call("chat.stop", { id: this.pane.id }); }
 
   onKey(e) {
     if (e.isComposing) return;
-    if (busy() && matches(e, "send")) { e.preventDefault(); act(() => this.submit(true))(); }
+    if (this.pane.busy() && matches(e, "send")) { e.preventDefault(); act(() => this.submit(true))(); }
     else if (matches(e, "send") || (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && setting("composer.enter_sends"))) { e.preventDefault(); act(() => this.submit())(); }
-    else if (e.key === "ArrowUp" && !this.input.value && !this.editing && !busy()) {
-      const mine = state.messages.findLast((m) => m.role === "user" && m.kind === "normal");
+    else if (e.key === "ArrowUp" && !this.input.value && !this.editing && !this.pane.busy()) {
+      const mine = this.pane.messages.findLast((m) => m.role === "user" && m.kind === "normal");
       if (mine) { e.preventDefault(); this.startEdit(mine); }
     } else if (e.key === "Escape" && this.editing) { e.preventDefault(); e.stopPropagation(); this.cancelEdit(); }
   }
@@ -221,7 +221,7 @@ export class Composer {
   }
 
   drawButtons() {
-    const running = busy();
+    const running = this.pane.busy();
     this.sendButton.replaceChildren(icon(running ? "stop" : "send"));
     this.sendButton.title = running ? "Zatrzymaj generowanie" : `Wyślij (${setting("shortcuts.keys")?.send.replace("Return", "Enter")})`;
     this.sendButton.setAttribute("aria-label", running ? "Zatrzymaj" : "Wyślij");
@@ -234,16 +234,16 @@ export class Composer {
     this.nowButton.hidden = !(running && written && this.canInterject() && !this.attachments.length);
     this.sendButton.classList.toggle("stop", running);
     this.sendButton.disabled = !running && (this.sending || this.loading > 0 || (!this.input.value.trim() && !this.attachments.length));
-    const project = state.lists.projects.find((p) => p.id === projectId());
-    this.modelButton.textContent = `${modelInfo().name.replace(/^Claude /, "")}${project ? ` · ${project.name}` : ""}`;
+    const project = state.lists.projects.find((p) => p.id === this.pane.projectId());
+    this.modelButton.textContent = `${this.pane.modelInfo().name.replace(/^Claude /, "")}${project ? ` · ${project.name}` : ""}`;
   }
 
   modelMenu(anchor) {
-    const effort = (state.conversation?.params ?? state.pending.params).effort ?? setting("claude.effort");
+    const effort = this.pane.params().effort ?? setting("claude.effort");
     const names = { low: "niski", medium: "średni", high: "wysoki", xhigh: "bardzo wysoki", max: "maksymalny" };
     menu(anchor, [
-      ...state.models.map((m) => ({ label: m.name, checked: m.id === model(), run: () => change({ model: m.id }) })), "-",
-      ...modelInfo().efforts.map((e) => ({ label: `Wysiłek: ${names[e]}`, checked: e === effort, run: () => change({ params: { ...(state.conversation?.params ?? state.pending.params), effort: e } }) })),
+      ...state.models.map((m) => ({ label: m.name, checked: m.id === this.pane.model(), run: () => this.pane.change({ model: m.id }) })), "-",
+      ...this.pane.modelInfo().efforts.map((e) => ({ label: `Wysiłek: ${names[e]}`, checked: e === effort, run: () => this.pane.change({ params: { ...this.pane.params(), effort: e } }) })),
     ]);
   }
 

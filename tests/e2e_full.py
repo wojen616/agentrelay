@@ -334,7 +334,7 @@ def settings_pages():
         h.picture(f"ustawienia-{page}")
     h.input.key("esc")
     h.wait_js("!document.querySelector('.dialog')", "Esc zamyka ustawienia")
-    h.js("[...document.querySelectorAll('.bar button')].at(-1).click()")
+    h.js("[...document.querySelectorAll('main .bar button')].at(-1).click()")
     h.wait_js("document.querySelector('.context h3')", "panel kontekstu")
     for theme in ("light", "midnight"):
         h.app.config.set("appearance.theme", theme)

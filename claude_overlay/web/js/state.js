@@ -1,22 +1,92 @@
 // Wspólny stan strony i operacje na rozmowach.
 import { call, emit, on } from "./rpc.js";
 
-export const state = {
+/** Jedna otwarta rozmowa: główny czat albo wątek obok niego. Zdarzenia panelu mają jego przedrostek. */
+class Pane {
+  constructor(prefix) {
+    this.prefix = prefix;
+    this.ticket = 0;
+    this.target = null;
+    Object.assign(this, this.blank());
+  }
+
+  blank(pending = {}) {
+    return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, queue: [], threads: [],
+      pending: { model: null, project_id: null, params: {}, ...pending } }; // ustawienia rozmowy, której jeszcze nie ma w bazie
+  }
+
+  get main() { return !this.prefix; }
+  get draftKey() { return this.main ? "new" : `side:${this.pending.thread_of ?? this.conversation?.thread_of}`; }
+  on(name, fn) { on(this.prefix + name, fn); }
+  emit(name, data) { emit(this.prefix + name, data); }
+  model() { return this.conversation?.model ?? this.pending.model ?? setting("claude.model"); }
+  modelInfo(id = this.model()) { return state.models.find((m) => m.id === id) ?? { id, name: id, efforts: state.efforts, images: true, context: 0, max_output: 128000 }; }
+  params() { return this.conversation?.params ?? this.pending.params; }
+  projectId() { return this.conversation ? this.conversation.project_id : this.pending.project_id; }
+  busy() { return this.id !== null && state.active.has(this.id); }
+
+  /** Zmienia się przy każdym przejściu między rozmowami; pozwala porzucić nieaktualną decyzję. */
+  navigation() { return this.ticket; }
+
+  async open(id) {
+    const mine = ++this.ticket;
+    this.target = id;
+    const data = await call("chat.open", { id });
+    if (mine !== this.ticket) return; // użytkownik zdążył wybrać inną rozmowę
+    const changed = this.id !== id;
+    data.messages.forEach(merge);
+    data.active ? state.active.add(id) : state.active.delete(id);
+    Object.assign(this, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask, queue: data.queue, threads: data.threads });
+    if (changed) { this.draft = data.draft; if (this.main) call("app.set_current", { id }); }
+    this.emit("chat", { changed });
+  }
+
+  reload() { return this.target ? this.open(this.target) : undefined; }
+
+  async fresh(pending = {}) {
+    this.ticket++;
+    this.target = null;
+    Object.assign(this, this.blank(pending));
+    if (this.main) call("app.set_current", { id: null });
+    this.draft = await call("draft.get", { key: this.draftKey });
+    this.emit("chat", { changed: true, fresh: true });
+  }
+
+  /** Zmienia ustawienie rozmowy niezależnie od tego, czy już istnieje w bazie. */
+  async change(changes) {
+    if (this.id) this.conversation = await call("chat.update", { id: this.id, changes });
+    else Object.assign(this.pending, changes);
+    this.emit("options");
+  }
+
+  async send(text, attachments) {
+    const { conversation } = await call("chat.send", { id: this.id, text, attachments, options: this.id ? null : this.pending });
+    await this.open(conversation);
+  }
+}
+
+export const state = Object.assign(new Pane(""), {
   view: "full", settings: {}, models: [], efforts: [], shortcuts: {}, pad_actions: [], key: {}, limits: {}, lists: { conversations: [], folders: [], projects: [] },
   active: new Set(),
-  id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, queue: [],
-  pending: { model: null, project_id: null, params: {} }, // ustawienia rozmowy, której jeszcze nie ma w bazie
-};
+});
+export const side = new Pane("side:");
+const panes = [state, side];
 
 export const setting = (key) => state.settings[key];
 /** Czy jest czym rozmawiać: plan przez Claude Code albo klucz API. */
 export const ready = () => !!(state.key.present || state.key.plan?.ready);
 export const save = (values) => call("settings.set", { values });
-export const model = () => state.conversation?.model ?? state.pending.model ?? setting("claude.model");
-export const modelInfo = (id = model()) => state.models.find((m) => m.id === id) ?? { id, name: id, efforts: state.efforts, images: true, context: 0, max_output: 128000 };
-export const params = () => state.conversation?.params ?? state.pending.params;
-export const projectId = () => state.conversation ? state.conversation.project_id : state.pending.project_id;
-export const busy = () => state.id !== null && state.active.has(state.id);
+// Skróty dla części interfejsu, które dotyczą tylko głównego czatu.
+export const model = () => state.model();
+export const modelInfo = (id) => state.modelInfo(id);
+export const params = () => state.params();
+export const projectId = () => state.projectId();
+export const busy = () => state.busy();
+export const navigation = () => state.navigation();
+export const open = (id) => state.open(id);
+export const reload = () => state.reload();
+export const fresh = (pending) => state.fresh(pending);
+export const change = (changes) => state.change(changes);
 
 // Zdarzenia strumienia i odpowiedzi wywołań przychodzą niezależnie: porcja tekstu może wyprzedzić zrzut
 // rozmowy, a zrzut może być od niej nowszy. Każda porcja zna swoją pozycję, więc scalenie jest jednoznaczne.
@@ -38,62 +108,34 @@ on("delta", (d) => {
     if (tail[key].at + tail[key].part.length !== d.at[key]) tail[key] = { at: d.at[key], part: "" };
     tail[key].part += d[key];
   }
-  const message = d.conversation === state.id && state.messages.find((m) => m.id === d.message);
-  if (message) { merge(message); emit("stream", message); }
+  for (const pane of panes) {
+    const message = d.conversation === pane.id && pane.messages.find((m) => m.id === d.message);
+    if (message) { merge(message); pane.emit("stream", message); }
+  }
 });
 
-let ticket = 0, target = null;
-/** Zmienia się przy każdym przejściu między rozmowami; pozwala porzucić nieaktualną decyzję. */
-export const navigation = () => ticket;
-export async function open(id) {
-  const mine = ++ticket;
-  target = id;
-  const data = await call("chat.open", { id });
-  if (mine !== ticket) return; // użytkownik zdążył wybrać inną rozmowę
-  const changed = state.id !== id;
-  data.messages.forEach(merge);
-  data.active ? state.active.add(id) : state.active.delete(id);
-  Object.assign(state, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask, queue: data.queue });
-  if (changed) { state.draft = data.draft; call("app.set_current", { id }); }
-  emit("chat", { changed });
-}
-
-export const reload = () => target ? open(target) : undefined;
-
-export async function fresh(pending = {}) {
-  ticket++;
-  target = null;
-  Object.assign(state, { id: null, conversation: null, messages: [], usage: null, ask: null, queue: [], pending: { model: null, project_id: null, params: {}, ...pending } });
-  call("app.set_current", { id: null });
-  state.draft = await call("draft.get", { key: "new" });
-  emit("chat", { changed: true, fresh: true });
-}
-
-/** Zmienia ustawienie rozmowy niezależnie od tego, czy już istnieje w bazie. */
-export async function change(changes) {
-  if (state.id) state.conversation = await call("chat.update", { id: state.id, changes });
-  else Object.assign(state.pending, changes);
-  emit("options");
-}
-
-export async function send(text, attachments) {
-  const { conversation } = await call("chat.send", { id: state.id, text, attachments, options: state.id ? null : state.pending });
-  await open(conversation);
-}
+const options = () => panes.forEach((p) => p.emit("options"));
+const family = (id) => id === side.target || state.threads.some((t) => t.id === id);
 
 on("lists", async () => { state.lists = await call("app.lists"); emit("lists-ready"); });
 on("settings", (s) => { state.settings = s; emit("settings-ready"); });
-on("models", (m) => { state.models = m; emit("options"); });
+on("models", (m) => { state.models = m; options(); });
 on("key", (k) => { state.key = k; emit("key-ready"); });
-on("eye", ({ on }) => { state.eye = on; emit("options"); });
+on("eye", ({ on }) => { state.eye = on; options(); });
 on("limits", (l) => { state.limits = l; });
-on("conversation", (c) => { if (c.id === state.id) { state.conversation = c; emit("options"); } });
-on("deleted", ({ id }) => { if (id === state.id) fresh(); });
-on("thread", ({ conversation }) => { if (conversation === target) reload(); });
-on("queue", ({ conversation, items }) => { if (conversation === state.id) { state.queue = items; emit("queue-ready"); } });
+on("conversation", (c) => { for (const p of panes) if (c.id === p.id) { p.conversation = c; p.emit("options"); } });
+on("deleted", ({ id }) => {
+  if (id === state.id) return fresh();
+  if (id === side.id) emit("close-thread");
+  if (family(id)) reload();
+});
+on("thread", ({ conversation }) => { for (const p of panes) if (conversation === p.target) p.reload(); });
+on("ask", ({ conversation }) => { if (family(conversation)) reload(); });
+on("queue", ({ conversation, items }) => { for (const p of panes) if (conversation === p.id) { p.queue = items; p.emit("queue-ready"); } });
 on("generation", ({ conversation, message, state: phase }) => {
   phase === "started" ? state.active.add(conversation) : state.active.delete(conversation);
   if (phase === "finished") tails.delete(message);
-  if (conversation === target) reload(); // także wtedy, gdy ta rozmowa dopiero się otwiera
+  for (const p of panes) if (conversation === p.target) p.reload(); // także wtedy, gdy ta rozmowa dopiero się otwiera
+  if (family(conversation)) reload(); // licznik i stan wątku w głównym czacie
   emit("activity");
 });

@@ -68,11 +68,16 @@ class Store:
 
     # ---- rozmowy -------------------------------------------------------------
     def create_conversation(self, project_id: str | None = None, model: str | None = None, folder_id: str | None = None,
-                            params: dict | None = None) -> dict:
+                            params: dict | None = None, thread_of: str | None = None, anchor_id: str | None = None) -> dict:
         cid, now = new_id(), time.time()
         with self.tx() as con:
-            con.execute("INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at) VALUES(?,?,?,?,?,?,?,?)",
-                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now))
+            if thread_of:
+                if self.conversation(thread_of)["thread_of"]:
+                    raise ValueError("Wątek nie może mieć własnych wątków")
+                if self.message(anchor_id)["conversation_id"] != thread_of:
+                    raise ValueError("Niepoprawna wiadomość")
+            con.execute("INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id))
         return self.conversation(cid)
 
     def conversation(self, cid: str) -> dict:
@@ -84,11 +89,11 @@ class Store:
 
     def conversations(self, archived: bool = False) -> list[dict]:
         return self._all("""SELECT c.id,c.title,c.project_id,c.folder_id,c.model,c.pinned,c.favorite,c.archived,c.created_at,c.updated_at,c.opened_at
-            FROM conversations c WHERE c.archived=? AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
+            FROM conversations c WHERE c.thread_of IS NULL AND c.archived=? AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
             ORDER BY c.updated_at DESC""", int(archived))
 
     def last_conversation(self) -> str | None:
-        row = self._one("""SELECT id FROM conversations c WHERE archived=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
+        row = self._one("""SELECT id FROM conversations c WHERE thread_of IS NULL AND archived=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
                            ORDER BY opened_at DESC LIMIT 1""")
         return row["id"] if row else None
 
@@ -112,14 +117,19 @@ class Store:
                 con.execute(f"UPDATE conversations SET {','.join(k + '=?' for k, _ in fields)} WHERE id=?", [v for _, v in fields] + [cid])
         return self.conversation(cid)
 
+    def threads(self, cid: str) -> list[dict]:
+        """Wątki rozmowy od najstarszego; puste (bez wiadomości) się nie liczą."""
+        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,count(m.id) AS count FROM conversations c
+            JOIN messages m ON m.conversation_id=c.id AND m.kind!='continue' WHERE c.thread_of=? GROUP BY c.id ORDER BY c.created_at""", cid)
+
     def mark_opened(self, cid: str) -> None:
         with self.tx() as con:
             con.execute("UPDATE conversations SET opened_at=? WHERE id=?", (time.time(), cid))
 
     def delete_conversation(self, cid: str) -> None:
         with self.tx() as con:
-            con.execute("DELETE FROM conversations WHERE id=?", (cid,))
-            con.execute("DELETE FROM drafts WHERE key=?", (cid,))
+            con.execute("DELETE FROM drafts WHERE key IN (SELECT id FROM conversations WHERE thread_of=?) OR key IN (?,?)", (cid, cid, f"side:{cid}"))
+            con.execute("DELETE FROM conversations WHERE id=?", (cid,))  # wątki znikają kaskadowo
 
     def delete_empty_conversations(self) -> None:
         with self.tx() as con:
@@ -223,9 +233,9 @@ class Store:
             return []
         match = " ".join(f'"{w}"*' for w in words)
         out: dict[str, dict] = {}
-        for r in self._all("SELECT id,title,updated_at,archived FROM conversations WHERE instr(fold(title),fold(?))>0 ORDER BY updated_at DESC LIMIT ?", query.strip(), limit):
+        for r in self._all("SELECT id,title,updated_at,archived,thread_of FROM conversations WHERE instr(fold(title),fold(?))>0 ORDER BY updated_at DESC LIMIT ?", query.strip(), limit):
             out[r["id"]] = {**r, "snippet": "", "message_id": None}
-        for r in self._all("""SELECT c.id,c.title,c.updated_at,c.archived,m.id AS message_id,
+        for r in self._all("""SELECT c.id,c.title,c.updated_at,c.archived,c.thread_of,m.id AS message_id,
                 snippet(messages_fts,0,char(2),char(3),'…',14) AS snippet
                 FROM messages_fts JOIN messages m ON m.rowid=messages_fts.rowid JOIN conversations c ON c.id=m.conversation_id
                 WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?""", match, limit * 4):
@@ -257,7 +267,7 @@ class Store:
             con.execute("DELETE FROM folders WHERE id=?", (fid,))
 
     def projects(self) -> list[dict]:
-        return self._all("""SELECT p.*, (SELECT count(*) FROM conversations c WHERE c.project_id=p.id) AS chats,
+        return self._all("""SELECT p.*, (SELECT count(*) FROM conversations c WHERE c.project_id=p.id AND c.thread_of IS NULL) AS chats,
                             (SELECT count(*) FROM project_files f WHERE f.project_id=p.id) AS files FROM projects p ORDER BY updated_at DESC""")
 
     def project(self, pid: str) -> dict:

@@ -45,14 +45,20 @@ def export_text(store: Store, cid: str, markdown: bool) -> str:
 
 
 def export_json(store: Store, media: Media, cids: list[str]) -> str:
-    convs = []
-    for cid in cids:
+    def one(cid: str) -> dict:
         conv = store.conversation(cid)
         messages = []
         for m in store.thread(cid):
             messages.append({k: m[k] for k in ("role", "kind", "text", "thinking", "status", "stop_reason", "model", "usage", "created_at")}
                             | {"attachments": [{"name": a["name"], "data": media.b64(a)} for a in m["attachments"]]})
-        convs.append({"title": conv["title"], "model": conv["model"], "created_at": conv["created_at"], "updated_at": conv["updated_at"], "messages": messages})
+        return {"title": conv["title"], "model": conv["model"], "created_at": conv["created_at"], "updated_at": conv["updated_at"], "messages": messages}
+
+    convs = []
+    for cid in cids:
+        shown = [m["id"] for m in store.thread(cid)]
+        # Wątek z ukrytego wariantu przypinamy do końca eksportowanej gałęzi, żeby nie przepadł.
+        threads = [one(t["id"]) | {"anchor": shown.index(t["anchor_id"]) if t["anchor_id"] in shown else len(shown) - 1} for t in store.threads(cid)]
+        convs.append(one(cid) | ({"threads": threads} if threads else {}))
     return json.dumps({"format": FORMAT, "conversations": convs}, ensure_ascii=False, indent=1)
 
 
@@ -114,11 +120,10 @@ def import_file(store: Store, media: Media, path: Path) -> list[str]:
         raw = path.read_text("utf-8")
     ids = []
     convs = _parse(raw, path.stem)
-    with store.tx():  # wszystko albo nic
-        for conv in convs:
+    def add(conv: dict, **thread: str) -> tuple[str, list[str]]:
             now = time.time()
-            cid = store.create_conversation(model=conv.get("model"))["id"]
-            parent = None
+            cid = store.create_conversation(model=conv.get("model"), **thread)["id"]
+            parent, added = None, []
             for m in conv["messages"]:
                 if m["role"] not in WHO:
                     raise ValueError("Nieznana rola wiadomości")
@@ -133,9 +138,18 @@ def import_file(store: Store, media: Media, path: Path) -> list[str]:
                                            kind="continue" if m.get("kind") == "continue" else "normal", model=m.get("model"),
                                            stop_reason=m.get("stop_reason"), usage=m.get("usage") if isinstance(m.get("usage"), dict) else None,
                                            created_at=float(m.get("created_at") or now))["id"]
+                added.append(parent)
             store.con.execute("UPDATE conversations SET title=?,title_auto=0,created_at=?,updated_at=? WHERE id=?",
                               (str(conv.get("title") or "Import")[:200], conv.get("created_at") or now, conv.get("updated_at") or now, cid))
+            return cid, added
+
+    with store.tx():  # wszystko albo nic
+        for conv in convs:
+            cid, added = add(conv)
             ids.append(cid)
+            for t in conv.get("threads") or []:
+                if added:
+                    add(t, thread_of=cid, anchor_id=added[max(0, min(int(t.get("anchor", 0)), len(added) - 1))])
     return ids
 
 

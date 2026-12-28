@@ -24,6 +24,7 @@ jobs=(
   "one tryb-gry '-t 30' tests/e2e_manage.py game_mode"
   "one plan '-t 40' tests/e2e_plan.py"
   "one kolejka '-t 90' tests/e2e_queue.py"
+  "one watki '-t 90' tests/e2e_threads.py"
   "one ekran '-t 50' tests/e2e_look.py"
   "one portfel '-t 40' tests/e2e_wallet.py"
   "one 800p '-s 1280x800 -t 40' tests/e2e_views.py"

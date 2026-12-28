@@ -5,7 +5,10 @@ import { fresh, state } from "./state.js";
 
 let shots = [], open = null;
 
-export function addShot(attachment, composer) {
+let fallback = null; // „Nowa rozmowa” zawsze trafia do głównego edytora
+
+export function addShot(attachment, composer, main = composer) {
+  fallback = main;
   shots.push(attachment);
   if (open) return draw(composer);
   const d = dialog("Screenshot", { wide: true, onclose: () => { open = null; if (!keep) shots = []; keep = false; } });
@@ -21,8 +24,9 @@ function draw(composer) {
     shots = [];
     d.close();
     if (isNew) await fresh();
-    composer.add(list);
-    composer.focus();
+    const target = isNew ? fallback : composer;
+    target.add(list);
+    target.focus();
   });
   const primary = h("button.button.primary", { type: "button", onclick: finish(false) }, state.messages.length ? "Dodaj do rozmowy" : "Dodaj do wiadomości");
   d.body.replaceChildren(

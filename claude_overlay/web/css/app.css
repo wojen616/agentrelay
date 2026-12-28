@@ -221,3 +221,31 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 .usage-ring i { width: 1.05rem; height: 1.05rem; flex: none; border-radius: 50%; background: conic-gradient(var(--ring) var(--used), rgb(var(--line)) 0); mask: radial-gradient(closest-side, transparent 58%, #000 62%); }
 .usage-ring:hover i { background: conic-gradient(var(--ring) var(--used), var(--faint) 0); }
 .usage-ring[data-level="warning"] { --ring: #e8823c; } .usage-ring[data-level="critical"] { --ring: var(--danger); }
+
+/* wątki */
+.side { display: none; flex-direction: column; min-width: 0; min-height: 0; }
+.with-side .side { display: flex; }
+.side .title { line-height: var(--control); }
+[data-view="full"] .side { width: clamp(340px, 40%, 560px); flex: none; border-left: 1px solid rgb(var(--line)); }
+[data-view="full"].with-side .context, [data-view="full"].with-side main + .divider { display: none; }
+[data-view="overlay"] .side { position: absolute; inset: 0; z-index: 4; }
+[data-view="overlay"].with-side main { visibility: hidden; }
+.threads.on { color: var(--accent); }
+.thread-links { display: grid; gap: 4px; justify-items: start; margin-top: .4rem; -webkit-user-select: none; user-select: none; }
+.thread-links[hidden] { display: none; }
+.thread-link { display: flex; align-items: center; gap: .45rem; max-width: 100%; min-height: var(--control); padding: 0 .7rem; border: 1px solid rgb(var(--line)); border-radius: 8px; font-size: .9em; color: var(--soft); }
+.thread-link:hover { background: rgb(var(--raised) / .7); color: var(--text); }
+.thread-link .icon { width: 1rem; height: 1rem; }
+.thread-link .grow { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-link small { color: var(--faint); }
+[data-mode="mini"] .thread-links { display: none; }
+@media (max-width: 899px) {
+  [data-view="full"] .side { position: fixed; z-index: 9; top: 0; bottom: 0; right: 0; width: min(100%, 480px); background: rgb(var(--bg)); box-shadow: var(--shadow); }
+}
+.threads { position: relative; }
+.threads.unread::after { content: ""; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+button.toast.link { pointer-events: auto; cursor: pointer; text-align: left; }
+/* wąski edytor (obok wątku): ustępują skróty, które mają inne drogi */
+.composer { container-type: inline-size; grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 450px) { .composer-bar .usage-ring small { display: none; } }
+@container (max-width: 400px) { .composer-bar [title="Wklej ze schowka"] { display: none; } }

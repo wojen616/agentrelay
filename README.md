@@ -72,6 +72,14 @@ The app runs the unmodified `claude` program on your computer and never sees you
 
 API usage is billed separately, per token. The key is stored in the system keyring (KWallet or another Secret Service), never in a plain file. If no keyring is available, the key is kept only until you close the app.
 
+## Threads
+
+A thread is a side chat next to the main one. Open it with the threads button in the header or **Reply in thread** in a message menu.
+
+- Claude knows the main chat up to the point where the thread was opened. Nothing from the thread goes back.
+- Main chat and thread can generate at the same time. Both can change files, so avoid giving them the same ones.
+- When a thread you are not looking at finishes, fails or needs permission, you get a notification and a dot on the threads button.
+
 ## Queue and interjections
 
 You can keep typing while Claude is still answering:

@@ -56,6 +56,11 @@ CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
 CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
   INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, replace(replace(old.text,'ł','l'),'Ł','L'));
   INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, replace(replace(new.text,'ł','l'),'Ł','L')); END;
+""", """
+-- Wątek to rozmowa poboczna: zna główny czat do wiadomości anchor_id, ale niczego do niego nie dopisuje.
+ALTER TABLE conversations ADD COLUMN thread_of TEXT REFERENCES conversations(id) ON DELETE CASCADE;
+ALTER TABLE conversations ADD COLUMN anchor_id TEXT;
+CREATE INDEX conversations_thread ON conversations(thread_of);
 """]
 
 

@@ -9,6 +9,7 @@ const PATHS = {
   pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7", folder: "M4 6h5l2 2.5h9V18H4z", box: "M4 5h16v4H4zM5.5 9v10h13V9M10 13h4", trash: "M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7", edit: "M5 19l1-4L16 5l3 3L9 18z",
   copy: "M9 9h10v10H9zM5 15V5h10", retry: "M19 12a7 7 0 1 1-2-5M19 4v4h-4", expand: "M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5", mini: "M4 9h16v6H4zM7 12h6",
   shrink: "M4 5h16v14H4zM12 12h8", left: "M14.5 6l-6 6 6 6", right: "M9.5 6l6 6-6 6", down: "M6 9.5l6 6 6-6", check: "M5 12.5l4.5 4.5L19 7.5", file: "M7 4h7l4 4v12H7zM14 4v4h4", play: "M8 5.5l10 6.5-10 6.5z",
+  thread: "M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12h5",
   branch: "M7 4v10M7 14a3 3 0 0 0 3 3h4M7 4h.01M17 17h.01", project: "M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z", download: "M12 4v11M7 11l5 5 5-5M5 20h14", info: "M12 11v6M12 7.5h.01M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17Z",
 };
 
@@ -46,10 +47,10 @@ export function iconButton(name, title, onclick, cls = "") {
   return h("button.icon-button", { type: "button", title, "aria-label": title, onclick, class: cls }, icon(name));
 }
 
-export function toast(text, kind = "info") {
-  const el = h("div.toast", { class: kind }, text);
+export function toast(text, kind = "info", onclick) {
+  const el = onclick ? h("button.toast.link", { type: "button", class: kind, onclick: () => { el.remove(); onclick(); } }, text) : h("div.toast", { class: kind }, text);
   document.getElementById("toasts").append(el);
-  setTimeout(() => { el.classList.add("leaving"); setTimeout(() => el.remove(), 200); }, kind === "error" ? 7000 : 3000);
+  setTimeout(() => { el.classList.add("leaving"); setTimeout(() => el.remove(), 200); }, kind === "error" || onclick ? 7000 : 3000);
 }
 
 /** Opakowuje akcję użytkownika: błąd zawsze trafia na ekran. */

@@ -60,6 +60,9 @@ class App(QObject):
         self.eye = False  # celowo nie przeżywa zamknięcia aplikacji
         self.plan = {"installed": False, "ready": False, "type": ""}
         self.usage_cache: dict | None = None  # limity planu z ostatniego pytania
+        self.viewing: dict[str, str | None] = {}  # który wątek pokazuje dane okno
+        self.unread: set[str] = set()  # wątki z odpowiedzią, której użytkownik jeszcze nie widział
+        self._notified: str | None = None  # wątek z ostatniego powiadomienia systemowego
         self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
         self.open_store()
         self.current: str | None = self.store.last_conversation()
@@ -114,6 +117,7 @@ class App(QObject):
         self.tray.setToolTip(APP_NAME)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda reason: self.trigger("toggle") if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+        self.tray.messageClicked.connect(self._open_notified)
         self.tray.show()
         self._menu = menu
         self.tray_available = True
@@ -196,11 +200,56 @@ class App(QObject):
         self._event.emit(name, payload, role)
 
     def _deliver(self, name: str, payload: Any, role: str) -> None:
-        if name == "ask" and payload["id"] and self.tray and not self.windows.any_active():
-            self.tray.showMessage(APP_NAME, f"Claude czeka na zgodę: {payload['tool']}", self.icon)
+        noticed = False
+        if name == "ask" and payload["id"]:
+            noticed = self._notify_thread(payload["conversation"], f"czeka na zgodę: {payload['tool']}")
+            if not noticed and self.tray and not self.windows.any_active():
+                self._notified = None
+                self.tray.showMessage(APP_NAME, f"Claude czeka na zgodę: {payload['tool']}", self.icon)
+        elif name == "generation" and payload["state"] == "finished":
+            self._thread_finished(payload["conversation"], payload["message"])
         for w in self.windows.items.values():
             if not role or w.role == role:
                 w.send(name, payload)
+
+    # ---- powiadomienia z wątków ------------------------------------------------
+    def watched(self, cid: str) -> bool:
+        """Czy użytkownik ma ten wątek przed oczami: w aktywnym oknie."""
+        return any(w.isActiveWindow() and self.viewing.get(w.role) == cid for w in self.windows.items.values())
+
+    def _thread_finished(self, cid: str, mid: str) -> None:
+        try:
+            status = self.store.message(mid)["status"]
+        except KeyError:  # wątek usunięty w międzyczasie
+            return
+        what = {"done": "odpowiedź gotowa", "error": "odpowiedź przerwana błędem"}.get(status)  # zatrzymanie to decyzja użytkownika
+        if what and self._notify_thread(cid, what):
+            self.unread.add(cid)
+
+    def _notify_thread(self, cid: str, what: str) -> bool:
+        """Powiadomienie o wątku, którego nie widać. False: to nie wątek albo właśnie na niego patrzymy."""
+        try:
+            conv = self.store.conversation(cid)
+        except KeyError:
+            return False
+        if not conv["thread_of"] or self.watched(cid):
+            return False
+        text = f"Wątek „{conv['title'] or 'Wątek'}”: {what}"
+        self.emit("thread_note", {"thread": cid, "parent": conv["thread_of"], "text": text})
+        if self.tray and not self.windows.any_active():
+            self._notified = cid
+            self.tray.showMessage(APP_NAME, text, self.icon)
+        return True
+
+    def _open_notified(self) -> None:
+        if not self._notified:
+            return self.trigger("show")
+        try:
+            parent = self.store.conversation(self._notified)["thread_of"]
+        except KeyError:
+            return
+        window = self._target()
+        self._send(window, "goto_thread", {"thread": self._notified, "parent": parent})
 
     def background(self, work: Callable[[], Any], then: Callable[[Any], None] | None = None) -> None:
         def run() -> None:

@@ -1,0 +1,96 @@
+"""Wątki obok głównego czatu: kontekst, praca równoległa i powiadomienia, z atrapą Claude Code."""
+import json
+import os
+import shutil
+from pathlib import Path
+
+fake = Path(os.environ["XDG_DATA_HOME"]).parent / "claude"
+shutil.copy(Path(__file__).with_name("fake_claude.py"), fake)
+fake.chmod(0o755)
+os.environ["CLAUDE_OVERLAY_CLAUDE"] = str(fake)
+from harness import Harness  # noqa: E402
+
+h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
+HELPERS = ("calls", "family")
+ROLE = "full"
+
+
+def js(code):
+    return h.js(code, ROLE)
+
+
+def wait(code, what, timeout=20):
+    return h.wait_js(code, what, ROLE, timeout)
+
+
+def write(where, text):
+    js(f"document.querySelector('{where} .composer textarea').focus()")
+    js(f"document.execCommand('insertText', false, {text!r})")
+    h.spin(.1)
+    js(f"document.querySelector('{where} .send').click()")
+
+
+def calls():
+    return [json.loads(line) for line in (fake.parent / "calls.jsonl").read_text().splitlines()]
+
+
+def family():
+    return h.app.current, h.app.store.threads(h.app.current)
+
+
+def setup():
+    h.ready("full")
+    h.until(lambda: h.window("Claude"), "okno")
+
+
+def thread_beside_busy_main():
+    write("main", "pierwsze pytanie")
+    wait("document.querySelector('main .message.assistant')?.textContent.includes('plan2')", "odpowiedź w głównym")
+    h.until(lambda: not h.app.engine.active(), "koniec")
+    write("main", "WOLNO pracuj dalej")
+    h.until(lambda: h.app.engine.active(), "główny pracuje")
+    js("document.querySelector('main .threads').click()")
+    wait("document.querySelector('.menu button')", "menu wątków")
+    js("document.querySelector('.menu button').click()")
+    wait("document.documentElement.classList.contains('with-side')", "panel wątku")
+    write(".side", "pytanie w watku")
+    wait("document.querySelector('.side .message.assistant')?.textContent.includes('plan2')", "odpowiedź w wątku")
+    parent, threads = family()
+    assert len(threads) == 1 and parent in h.app.engine.active(), "wątek powinien skończyć, gdy główny jeszcze pisze"
+    h.picture("watek")
+    text = json.dumps(calls()[-1]["content"], ensure_ascii=False)
+    assert "pierwsze pytanie" in text and "wątek poboczny" in text and "pytanie w watku" in text, "kontekst wątku"
+    wait("document.querySelector('main .thread-link')", "odnośnik pod wiadomością")
+    h.until(lambda: not h.app.engine.active(), "koniec głównego", 30)
+    assert "pytanie w watku" not in "".join(m["text"] for m in h.app.store.thread(parent)), "wątek nie może trafić do głównego"
+
+
+def notification_from_hidden_thread():
+    write(".side", "WOLNO drugie")
+    h.until(lambda: h.app.engine.active(), "wątek pracuje")
+    js("document.querySelector('.side header .icon-button').click()")
+    wait("!document.documentElement.classList.contains('with-side')", "zamknięty")
+    wait("document.querySelector('.toast.link')?.textContent.includes('odpowiedź gotowa')", "powiadomienie", 30)
+    wait("document.querySelector('main .threads.unread')", "kropka")
+    h.picture("powiadomienie")
+    js("document.querySelector('.toast.link').click()")
+    wait("document.querySelector('.side .message.assistant')", "wątek otwarty z powiadomienia")
+    wait("!document.querySelector('main .threads.unread')", "przeczytane")
+    assert not h.app.unread
+
+
+def no_notification_when_watched_and_overlay():
+    js("document.querySelectorAll('.toast').forEach(t => t.remove())")
+    write(".side", "trzecie")
+    h.until(lambda: not h.app.engine.active(), "koniec")
+    h.spin(.5)
+    assert not js("document.querySelector('.toast.link')"), "nie powiadamiamy o wątku, na który patrzymy"
+    h.app.trigger("show")
+    h.ready("overlay")
+    h.until(lambda: h.js("!!document.querySelector('main .thread-link')", "overlay"), "odnośnik w nakładce")
+    h.js("document.querySelector('main .thread-link').click()", "overlay")
+    h.until(lambda: h.js("!!document.querySelector('.side .message.assistant')", "overlay"), "wątek w nakładce")
+    h.picture("nakladka")
+
+
+h.run(globals())

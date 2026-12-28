@@ -78,7 +78,7 @@ def chat_menu():
     h.input.key("enter")
     h.until(lambda: store.conversation(cid)["folder_id"], "folder")
     menu("Nowa nazwa")
-    click("Duplikuj jako nowy wątek", ".menu button")
+    click("Duplikuj rozmowę", ".menu button")
     h.until(lambda: len(store.conversations()) == 2, "duplikat")
     copy = next(c for c in store.conversations() if c["id"] != cid)
     menu(copy["title"])

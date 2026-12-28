@@ -389,3 +389,28 @@ def test_gamepad_decoding():
     assert Pad(swap=True).feed(ev(1, 0x133, 1)) == [("north", True)] and Pad().feed(ev(1, 0x133, 1)) == [("west", True)]
 
 
+
+
+def test_threads_share_context_but_stay_apart(env, tmp_path):
+    cid = env.chat()
+    env.engine.send(cid, "główny temat", [])
+    env.wait()
+    anchor = env.store.thread(cid)[-1]["id"]
+    side = env.chat(thread_of=cid, anchor_id=anchor)
+    env.engine.send(side, "poboczne", [])
+    env.wait()
+    assert env.store.thread(side)[-1]["status"] == "done"
+    sent = [t.text for t in env.engine.build_request(side, env.store.conversation(side)["leaf_id"], "claude-sonnet-5-6").turns]
+    assert sent[0] == "główny temat" and sent[2].startswith("[To wątek") and sent[2].endswith("poboczne")
+    assert len(env.store.thread(cid)) == 2 and [c["id"] for c in env.store.conversations()] == [cid]
+    assert env.store.threads(cid)[0]["count"] == 2
+    with pytest.raises(ValueError):
+        env.chat(thread_of=side, anchor_id=env.store.thread(side)[-1]["id"])
+    f = tmp_path / "w.json"
+    f.write_text(transfer.export_json(env.store, env.media, [cid]), "utf-8")
+    new, = transfer.import_file(env.store, env.media, f)
+    copy, = env.store.threads(new)
+    assert copy["anchor_id"] == env.store.thread(new)[-1]["id"] and env.store.thread(copy["id"])[0]["text"] == "poboczne"
+    env.store.delete_conversation(cid)
+    with pytest.raises(KeyError):
+        env.store.conversation(side)

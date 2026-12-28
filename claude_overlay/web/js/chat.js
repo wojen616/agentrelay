@@ -2,7 +2,7 @@
 import { act, bytes, dialog, h, icon, iconButton, menu, number, toast } from "./dom.js";
 import { render } from "./markdown.js";
 import { call, emit, on } from "./rpc.js";
-import { busy, open, setting, state, ready } from "./state.js";
+import { open, setting, state, ready } from "./state.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString("pl", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -27,7 +27,8 @@ export async function preview(a) {
 }
 
 export class Chat {
-  constructor() {
+  constructor(pane) {
+    this.pane = pane;
     this.list = h("div.messages");
     this.scroller = h("div.scroller", { tabindex: -1, onscroll: () => this.onScroll() }, this.list);
     this.jump = iconButton("down", "Na dół", () => this.toBottom(true), "jump");
@@ -36,12 +37,12 @@ export class Chat {
     this.follow = true;
     this.phase = null;
     new ResizeObserver(() => { if (this.follow) this.toBottom(); }).observe(this.list);
-    on("chat", ({ changed }) => { if (changed) { this.nodes.clear(); this.list.replaceChildren(); this.follow = true; this.phase = null; } this.draw(); });
-    on("stream", (m) => this.onStream(m.id));
-    on("phase", (p) => { if (p.conversation === state.id) { this.phase = p.text; this.drawStatus(p.message); } });
-    on("ask", (a) => { if (a.conversation === state.id) { state.ask = a.id ? a : null; this.drawStatus(a.message); if (this.follow) this.toBottom(); } });
-    on("generation", (g) => { if (g.conversation === state.id && g.state === "started") this.phase = null; });
-    on("notice", (n) => { if (n.conversation === state.id) toast(n.text); });
+    pane.on("chat", ({ changed }) => { if (changed) { this.nodes.clear(); this.list.replaceChildren(); this.follow = true; this.phase = null; } this.draw(); });
+    pane.on("stream", (m) => this.onStream(m.id));
+    on("phase", (p) => { if (p.conversation === this.pane.id) { this.phase = p.text; this.drawStatus(p.message); } });
+    on("ask", (a) => { if (a.conversation === this.pane.id) { this.pane.ask = a.id ? a : null; this.drawStatus(a.message); if (this.follow) this.toBottom(); } });
+    on("generation", (g) => { if (g.conversation === pane.id && g.state === "started") this.phase = null; });
+    on("notice", (n) => { if (n.conversation === this.pane.id) toast(n.text); });
   }
 
   onScroll() {
@@ -65,7 +66,7 @@ export class Chat {
   }
 
   draw() {
-    const shown = state.messages.filter((m) => m.kind !== "continue");
+    const shown = this.pane.messages.filter((m) => m.kind !== "continue");
     if (!shown.length) { this.nodes.clear(); this.list.replaceChildren(this.empty()); return; }
     this.list.querySelector(".empty")?.remove();
     const keep = new Set(shown.map((m) => m.id));
@@ -80,7 +81,8 @@ export class Chat {
   }
 
   empty() {
-    const project = state.lists.projects.find((p) => p.id === state.pending.project_id);
+    if (!this.pane.main) return h("div.empty", h("h1", "Wątek"), h("p", "Claude zna główny czat do tego miejsca. Odpowiedzi stąd do niego nie trafiają."));
+    const project = state.lists.projects.find((p) => p.id === this.pane.pending.project_id);
     return h("div.empty", h("img", { src: "co://app/icon.svg", alt: "" }), h("h1", project ? project.name : "W czym pomóc?"),
       ready() ? h("p", project?.description || "Napisz wiadomość, wklej obrazy, upuść pliki albo zrób screenshot.")
         : h("p", "Aby rozmawiać, zaloguj się planem Claude w Claude Code albo dodaj klucz API."),
@@ -96,8 +98,9 @@ export class Chat {
     node.think.addEventListener("toggle", () => { if (node.think.open) render(node.thought, node.thinking); });
     node.status = h("div.status");
     node.tools = h("footer.tools");
+    node.threads = h("div.thread-links", { hidden: true });
     node.el = h("article.message", { class: m.role, tabindex: 0, "aria-label": m.role === "user" ? "Twoja wiadomość" : "Odpowiedź Claude", "data-id": m.id },
-      node.think, node.files, node.body, node.status, node.tools);
+      node.think, node.files, node.body, node.status, node.threads, node.tools);
     return node;
   }
 
@@ -105,11 +108,15 @@ export class Chat {
     this.setText(node, m.role, m.text);
     node.thinking = m.thinking;
     node.think.hidden = hideThinking(node.thinking);
-    const signature = JSON.stringify([m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, busy(), state.ask?.id]);
+    const threads = this.pane.threads.filter((t) => t.anchor_id === m.id);
+    const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id]);
     if (signature === node.signature) return;
     node.signature = signature;
     node.message = m;
     node.files.replaceChildren(...m.attachments.map((a) => attachmentCard(a)));
+    node.threads.replaceChildren(...threads.map((t) => h("button.thread-link", { type: "button", onclick: () => emit("open-thread", { id: t.id }) },
+      t.active ? h("span.pulse") : icon("thread"), h("span.grow", t.title || "Wątek"), h("small", t.asking ? "czeka na zgodę" : t.unread ? "nowa odpowiedź" : String(t.count)))));
+    node.threads.hidden = !threads.length;
     node.el.classList.toggle("streaming", m.status === "streaming");
     this.drawStatus(m.id);
     this.drawTools(node, m, last);
@@ -128,7 +135,7 @@ export class Chat {
     if (!m) return;
     const parts = [];
     if (m.status === "streaming") {
-      if (state.ask?.message === id) parts.push(this.askCard(state.ask));
+      if (this.pane.ask?.message === id) parts.push(this.askCard(this.pane.ask));
       else if (this.phase?.startsWith("tool:")) parts.push(h("span.pulse"), h("span.activity", this.phase.slice(5)));
       else if (!node.text) parts.push(h("span.pulse"), this.phase === "look" ? "Claude patrzy na ekran…" : this.phase === "thinking" ? "Claude się zastanawia…" : "Czekam na odpowiedź…");
     } else if (m.error) {
@@ -150,7 +157,7 @@ export class Chat {
   }
 
   drawTools(node, m, last) {
-    const cid = state.id, items = [];
+    const cid = this.pane.id, items = [];
     if (m.variants.length > 1) {
       const at = m.variants.indexOf(m.id);
       const go = (i) => act(() => call("chat.variant", { id: cid, message: m.variants[i] }));
@@ -159,14 +166,15 @@ export class Chat {
     }
     if (m.status !== "streaming") {
       items.push(iconButton("copy", "Kopiuj", act(async () => { await call("clipboard.write", { text: m.text }); toast("Skopiowano"); })));
-      if (m.role === "user") items.push(iconButton("edit", "Edytuj", () => emit("edit", m)));
+      if (m.role === "user") items.push(iconButton("edit", "Edytuj", () => this.pane.emit("edit", m)));
       else {
         items.push(iconButton("retry", "Ponów odpowiedź", act(() => call("chat.retry", { id: cid, message: m.id }))));
         const unfinished = ["stopped", "interrupted", "error"].includes(m.status) || m.stop_reason === "max_tokens";
         if (last && unfinished && m.text) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), "Kontynuuj"));
       }
       items.push(iconButton("more", "Więcej", (e) => menu(e.currentTarget, [
-        { icon: "branch", label: "Nowy wątek od tego miejsca", run: async () => open((await call("chat.duplicate", { id: cid, upto: m.id })).id) },
+        this.pane.main && { icon: "thread", label: "Odpowiedz w wątku", run: () => emit("new-thread", m.id) },
+        this.pane.main && { icon: "branch", label: "Duplikuj rozmowę do tego miejsca", run: async () => open((await call("chat.duplicate", { id: cid, upto: m.id })).id) },
         m.usage && { icon: "info", label: `${m.model}`, note: `${number((m.usage.input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0) + (m.usage.cache_creation_input_tokens ?? 0))} → ${number(m.usage.output_tokens ?? 0)} tok.`, disabled: true },
         { icon: "info", label: time(m.created_at), disabled: true },
       ])));
@@ -180,7 +188,7 @@ export class Chat {
     // Najwyżej jeden render na klatkę, niezależnie od tempa strumienia.
     node.frame = requestAnimationFrame(() => {
       node.frame = 0;
-      const m = state.messages.find((x) => x.id === id);
+      const m = this.pane.messages.find((x) => x.id === id);
       if (!m) return;
       const first = !node.text;
       this.setText(node, "assistant", m.text);

@@ -32,7 +32,7 @@ export function chatMenu(anchor, c) {
     { icon: "star", label: c.favorite ? "Usuń z ulubionych" : "Dodaj do ulubionych", run: update({ favorite: !c.favorite }) },
     { icon: "folder", label: "Przenieś do folderu…", run: moveTo("folder_id", state.lists.folders, c.folder_id, newFolder) },
     { icon: "project", label: "Przypisz do projektu…", run: moveTo("project_id", state.lists.projects, c.project_id, async () => (await editProject())?.id) }, "-",
-    { icon: "copy", label: "Duplikuj jako nowy wątek", run: async () => open((await call("chat.duplicate", { id: c.id })).id) },
+    { icon: "copy", label: "Duplikuj rozmowę", run: async () => open((await call("chat.duplicate", { id: c.id })).id) },
     { icon: "download", label: "Eksportuj…", run: () => menu(anchor, [["md", "Markdown (.md)"], ["txt", "Tekst (.txt)"], ["json", "Pełna kopia z załącznikami (.json)"]].map(([f, label]) => ({ icon: "download", label, run: () => exportChat(c.id, f) }))) },
     { icon: "box", label: c.archived ? "Przywróć z archiwum" : "Archiwizuj", run: update({ archived: !c.archived }) },
     { icon: "trash", label: "Usuń", danger: true, run: async () => { if (await ask("Usunąć rozmowę?", { text: `„${c.title}” zostanie trwale usunięta.`, ok: "Usuń", danger: true })) await call("chat.delete", { id: c.id }); } },
