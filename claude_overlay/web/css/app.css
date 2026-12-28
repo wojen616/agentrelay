@@ -61,6 +61,10 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .empty img { width: 58px; }
 .empty h1 { font-size: 1.5rem; color: var(--text); }
 .empty .button { margin-top: .4rem; }
+.activity { min-width: 0; flex: 1; font: .88em var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.approval { flex: 1; min-width: 0; display: grid; gap: .55rem; padding: .7rem .8rem; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); }
+.approval pre { margin: 0; padding: .55rem .7rem; max-height: 200px; overflow: auto; border-radius: 7px; background: rgb(var(--code)); font: .86rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.approval .actions { flex-wrap: wrap; }
 
 /* markdown */
 .markdown { overflow-wrap: anywhere; line-height: 1.65; }

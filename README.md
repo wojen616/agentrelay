@@ -61,7 +61,7 @@ The installer does not use `sudo` and does not touch the SteamOS system partitio
 2. Run `claude` in a terminal, type `/login` and sign in.
 3. Start Claude Overlay. It detects Claude Code by itself. If it was already running, choose **Ustawienia → Claude → Sprawdź ponownie** (Settings → Claude → Check again).
 
-The app runs the unmodified `claude` program on your computer and never sees your password or tokens. Claude Code runs without tools here, so it cannot read your files or run commands. Chats count towards the same usage limits as claude.ai and Claude Code.
+The app runs the unmodified `claude` program on your computer and never sees your password or tokens. By default Claude Code runs without tools here, so it cannot read your files or run commands. You can turn that on in Ustawienia → Dostęp (Settings → Access): either Claude asks in the chat before changing files and before most commands, or it has full access without asking. File contents it reads are sent to Anthropic. Chats count towards the same usage limits as claude.ai and Claude Code.
 
 **This option is meant for personal use with your own account.** Anthropic does not allow third-party apps to offer claude.ai login or to route requests through plan credentials on behalf of their users, and its rules do not say outright whether private use like this is fine. Read the [Claude Code legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) and decide for yourself. If in doubt, use an API key.
 

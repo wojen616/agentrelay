@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 
 @dataclass
@@ -38,11 +38,12 @@ class Request:
     effort: str = "medium"
     show_thinking: bool = True
     fallback: bool = True
+    approve: Callable[[str, dict], Awaitable[bool]] | None = None  # zgoda użytkownika na użycie narzędzia
 
 
 @dataclass
 class Event:
-    """type: start | text | thinking | phase | notice | final"""
+    """type: start | text | thinking | phase | tool | limits | notice | final"""
     type: str
     text: str = ""
     data: dict[str, Any] = field(default_factory=dict)

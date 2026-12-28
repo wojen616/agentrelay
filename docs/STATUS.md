@@ -18,6 +18,7 @@
 | 1 | Uruchomienie | przetestowane | zainstalowana kopia, osobny proces |
 | 2 | Konfiguracja API | przetestowane na serwerze zastępczym | zły i dobry klucz w ustawieniach; zapis, odczyt i usunięcie w prawdziwym KWallet |
 | 2a | Rozmowa w ramach planu | przetestowane na żywo | konto Pro, Claude Code 2.1.358: tekst, obraz, PDF, pamięć rozmowy, limity; zatrzymanie i błędy na atrapie programu |
+| 2b | Dostęp do plików i poleceń | przetestowane | zgoda, odmowa, zgoda na rozmowę, zatrzymanie i pełny dostęp na atrapie; zapis i odczyt pliku na żywo |
 | 3 | Wysłanie wiadomości | przetestowane na serwerze zastępczym | klawiatura, przycisk, kontroler |
 | 4 | Streaming | przetestowane na serwerze zastępczym | także 1500 akapitów i przełączanie rozmów w trakcie |
 | 5 | Przerwanie generowania | przetestowane na serwerze zastępczym | częściowy tekst zostaje, połączenie zamknięte |

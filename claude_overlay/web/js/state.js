@@ -4,7 +4,7 @@ import { call, emit, on } from "./rpc.js";
 export const state = {
   view: "full", settings: {}, models: [], efforts: [], shortcuts: {}, pad_actions: [], key: {}, limits: {}, lists: { conversations: [], folders: [], projects: [] },
   active: new Set(),
-  id: null, conversation: null, messages: [], usage: null, draft: null,
+  id: null, conversation: null, messages: [], usage: null, draft: null, ask: null,
   pending: { model: null, project_id: null, params: {} }, // ustawienia rozmowy, której jeszcze nie ma w bazie
 };
 
@@ -53,7 +53,7 @@ export async function open(id) {
   const changed = state.id !== id;
   data.messages.forEach(merge);
   data.active ? state.active.add(id) : state.active.delete(id);
-  Object.assign(state, { id, conversation: data.conversation, messages: data.messages, usage: data.usage });
+  Object.assign(state, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask });
   if (changed) { state.draft = data.draft; call("app.set_current", { id }); }
   emit("chat", { changed });
 }
@@ -63,7 +63,7 @@ export const reload = () => target ? open(target) : undefined;
 export async function fresh(pending = {}) {
   ticket++;
   target = null;
-  Object.assign(state, { id: null, conversation: null, messages: [], usage: null, pending: { model: null, project_id: null, params: {}, ...pending } });
+  Object.assign(state, { id: null, conversation: null, messages: [], usage: null, ask: null, pending: { model: null, project_id: null, params: {}, ...pending } });
   call("app.set_current", { id: null });
   state.draft = await call("draft.get", { key: "new" });
   emit("chat", { changed: true, fresh: true });

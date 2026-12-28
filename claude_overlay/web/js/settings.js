@@ -59,6 +59,7 @@ const pages = {
     numeric("limits.file_mb", "Maksymalny rozmiar pliku (MB)", 1, 32), numeric("limits.text_kb", "Maksymalny plik tekstowy (KB)", 16, 8192),
     numeric("limits.image_edge", "Dłuższy bok obrazu (px)", 512, 8000, "Większe obrazy są zmniejszane. 2576 px to pełna rozdzielczość, z jakiej korzystają obecne modele."),
   ]],
+  access: ["Dostęp", () => access()],
   data: ["Dane", () => [dataPage()]],
   gamepad: ["Kontroler", () => [
     toggle("gamepad.enabled", "Obsługa kontrolera"), gamepads(),
@@ -144,6 +145,20 @@ function apiKey() {
     k.present && button("Usuń", async () => { if (await ask("Usunąć klucz API?", { text: "Klucz zniknie z magazynu haseł na tym komputerze.", ok: "Usuń", danger: true })) { state.key = await call("key.delete"); draw(); } }, "danger")),
     h("p.muted", "Klucz utworzysz w ", h("a", { href: "https://platform.claude.com/settings/keys" }, "Claude Console"), ". API jest rozliczane osobno, za zużyte tokeny, na konto w Console. Zużycie i płatności sprawdzisz w Console."),
     h("p.muted", "Modele API bez zapisanego klucza użyją zmiennej ANTHROPIC_API_KEY albo logowania „ant auth login”, jeśli są skonfigurowane."));
+}
+
+const MODES = [["off", "Wyłączony"], ["ask", "Pytaj przed zmianami"], ["full", "Pełny, bez pytania"]];
+function access() {
+  const mode = setting("tools.mode"), folder = setting("tools.folder");
+  const change = act(async (value) => {
+    if (value !== "full" || await ask("Pozwolić na wszystko bez pytania?", { text: "Claude będzie zmieniać i usuwać pliki oraz uruchamiać polecenia bez Twojej zgody. Błędna odpowiedź albo podstępna treść w pliku lub na stronie może wtedy wyrządzić szkodę.", ok: "Pozwól", danger: true })) await save({ "tools.mode": value });
+    draw();
+  });
+  return [
+    row("Dostęp do plików i poleceń", select(mode, MODES, change), "Dotyczy modeli „plan”. Przy „Pytaj przed zmianami” Claude sam czyta pliki w folderze roboczym, a o zmiany i większość poleceń pyta w rozmowie."),
+    mode !== "off" && row("Folder roboczy", h("span.inline", button("Wybierz…", async () => { await call("tools.folder"); draw(); }), folder && button("Domowy", async () => { await call("tools.folder", { reset: true }); draw(); })), folder || "Katalog domowy"),
+    h("p.muted", "Czytane pliki trafiają do Anthropic, tak jak w Claude Code w terminalu, i zużywają limit planu. Wykonane działania znajdziesz w rozwijanym „Tok rozumowania i działania” nad odpowiedzią."),
+  ];
 }
 
 function systemPrompt() {

@@ -1,8 +1,8 @@
 """Rozmowa w ramach planu Claude (Pro, Max…) przez oficjalny program Claude Code zalogowany kontem użytkownika.
 
 Aplikacja uruchamia niezmieniony `claude -p` i czyta jego wynik. Nie widzi, nie kopiuje i nie zapisuje
-tokenów; logowaniem zajmuje się wyłącznie Claude Code. Program działa bez narzędzi, więc nie ma dostępu do plików
-ani poleceń, i bez zapisywania sesji.
+tokenów; logowaniem zajmuje się wyłącznie Claude Code. Domyślnie program działa bez narzędzi. Po włączeniu dostępu
+w ustawieniach dostaje pliki i polecenia, a o każdą zgodę pyta nas przez stdin/stdout. Sesji nie zapisuje.
 """
 from __future__ import annotations
 
@@ -32,6 +32,12 @@ MODELS = [
 ]
 FORMAT_NOTE = ("Wiadomość użytkownika zawiera całą dotychczasową rozmowę w znacznikach <turn role=\"user\"> i <turn role=\"assistant\"> "
                "(assistant to Twoje wcześniejsze odpowiedzi). Odpowiedz na ostatnią turę użytkownika samą treścią, bez znaczników i bez wspominania o tym formacie.")
+TOOLS = "Bash,Read,Edit,Write,NotebookEdit,Glob,Grep,WebFetch,WebSearch"
+TOOLS_NOTE = ("Działasz w nakładce na pulpicie i masz dostęp do plików oraz poleceń na komputerze użytkownika. Zmiany mogą wymagać jego zgody; "
+              "gdy odmówi, nie próbuj tego obejść inną drogą. Jeśli projekt, nad którym pracujesz, ma plik CLAUDE.md, najpierw go przeczytaj. "
+              "Zapis rozmowy nie zawiera wyników narzędzi z wcześniejszych tur, więc w razie potrzeby sprawdź je ponownie. "
+              "Procesy uruchomione w tle kończą się razem z odpowiedzią.")
+DENIED = "Użytkownik nie zgodził się na to działanie. Nie ponawiaj go i nie obchodź odmowy."
 LINE_LIMIT = 64 * 1024 * 1024
 
 
@@ -48,6 +54,28 @@ def environment(**extra: str) -> dict[str, str]:
     keep = {"CLAUDE_CONFIG_DIR", "CLAUDE_OVERLAY_CLAUDE"}
     env = {k: v for k, v in os.environ.items() if k in keep or not k.startswith(("ANTHROPIC_", "CLAUDE", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHON"))}
     return {**env, **extra}
+
+
+def describe(tool: str, args: dict) -> str:
+    """Pełny opis działania do okna zgody. Niczego nie skracamy: użytkownik ma widzieć dokładnie to, na co się zgadza."""
+    if tool == "Bash":
+        return str(args.get("command", ""))
+    if tool == "Edit":
+        mark = lambda sign, text: "\n".join(sign + line for line in str(text).split("\n"))
+        every = "\n(wszystkie wystąpienia)" if args.get("replace_all") else ""
+        return f"{args.get('file_path', '')}{every}\n{mark('- ', args.get('old_string', ''))}\n{mark('+ ', args.get('new_string', ''))}"
+    if tool == "Write":
+        return f"{args.get('file_path', '')}\n{args.get('content', '')}"
+    if tool in ("Read", "WebSearch"):
+        return str(args.get("file_path") or args.get("query") or "")
+    return json.dumps(args, ensure_ascii=False, indent=2)
+
+
+def label(tool: str, args: dict) -> str:
+    """Jedna linia do podglądu na żywo i dziennika działań."""
+    what = next((str(args[k]) for k in ("command", "file_path", "notebook_path", "pattern", "url", "query") if args.get(k)), "")
+    what = " ".join(what.replace("`", "'").split())
+    return f"{tool}: {what[:200]}{'…' if len(what) > 200 else ''}" if what else tool
 
 
 def status() -> dict[str, Any]:
@@ -102,11 +130,25 @@ class ClaudeCodeProvider(Provider):
                 blocks.append({"type": "text", "text": f"<turn role=\"{turn.role}\">\n{turn.text}\n</turn>"})
         return blocks
 
+    def tools(self, req: Request) -> bool:
+        return req.approve is not None and self.setting("tools.mode") != "off"
+
+    def folder(self, tools: bool) -> Path:
+        if not tools:
+            return paths.private_dir(paths.cache_dir() / "claude-code")  # pusty katalog: żadnych cudzych CLAUDE.md
+        folder = Path(self.setting("tools.folder") or Path.home())
+        if not folder.is_dir():
+            raise ProviderError("folder", f"Folder roboczy {folder} nie istnieje. Wybierz inny w Ustawieniach → Dostęp.")
+        return folder
+
     def command(self, program: str, req: Request) -> list[str]:
+        tools = self.tools(req)
+        system = "\n\n".join(s for s in (req.system.strip(), TOOLS_NOTE if tools else "", FORMAT_NOTE) if s)
         args = [program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                "--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands",
-                "--permission-prompts", "none", "--thinking-display", "summarized" if req.show_thinking else "omitted",
-                "--model", req.model, "--system-prompt", f"{req.system.strip()}\n\n{FORMAT_NOTE}".strip()]
+                "--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", TOOLS if tools else "", "--disable-slash-commands",
+                *(("--permission-mode", "manual", "--permission-prompts", "host", "--permission-prompt-tool", "stdio") if tools else ("--permission-prompts", "none")),
+                "--thinking-display", "summarized" if req.show_thinking else "omitted",
+                "--model", req.model, "--append-system-prompt" if tools else "--system-prompt", system]
         return args + (["--effort", req.effort] if req.effort in EFFORTS else [])
 
     # ---- strumień ------------------------------------------------------------
@@ -116,7 +158,8 @@ class ClaudeCodeProvider(Provider):
             raise ProviderError("no_plan", "Nie znaleziono Claude Code, przez który działa Twój plan. Zainstaluj go i zaloguj się albo wybierz model z API.")
         message = {"type": "user", "message": {"role": "user", "content": await asyncio.to_thread(self.content, request)}, "parent_tool_use_id": None, "session_id": ""}
         payload = json.dumps(message, ensure_ascii=False).encode() + b"\n"
-        folder = paths.private_dir(paths.cache_dir() / "claude-code")  # pusty katalog: żadnych cudzych CLAUDE.md
+        tools = self.tools(request)
+        folder = self.folder(tools)
         process = await asyncio.create_subprocess_exec(
             *self.command(program, request), cwd=folder, env=environment(CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(request.max_tokens)),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=LINE_LIMIT, start_new_session=True)
@@ -125,7 +168,8 @@ class ClaudeCodeProvider(Provider):
             try:
                 process.stdin.write(payload)
                 await process.stdin.drain()
-                process.stdin.close()
+                if not tools:  # z narzędziami tą samą drogą odsyłamy zgody
+                    process.stdin.close()
             except (BrokenPipeError, ConnectionResetError):
                 pass  # przyczynę poda wynik programu
 
@@ -162,7 +206,11 @@ class ClaudeCodeProvider(Provider):
                 if event["type"] == "message_start":
                     model = event["message"].get("model") or model
                 elif event["type"] == "content_block_start":
-                    yield Event("phase", "thinking" if "thinking" in event["content_block"]["type"] else "text")
+                    block = event["content_block"]["type"]
+                    if block == "text" and text:  # tekst przed użyciem narzędzia i po nim to osobne akapity
+                        text.append("\n\n")
+                        yield Event("text", "\n\n")
+                    yield Event("phase", "thinking" if "thinking" in block else "text")
                 elif event["type"] == "content_block_delta":
                     delta = event["delta"]
                     if delta["type"] == "text_delta":
@@ -172,6 +220,12 @@ class ClaudeCodeProvider(Provider):
                         yield Event("thinking", delta["thinking"])
                 elif event["type"] == "message_delta":
                     reason = event["delta"].get("stop_reason") or reason
+            elif kind == "assistant" and not data.get("parent_tool_use_id"):
+                for block in data["message"]["content"]:
+                    if block["type"] == "tool_use":
+                        yield Event("tool", label(block["name"], block["input"]))
+            elif kind == "control_request":
+                await self._answer(process, request, data)
             elif kind == "rate_limit_event":
                 limit = data.get("rate_limit_info") or {}
                 yield Event("limits", data={"plan": self.windows(limit)})
@@ -184,6 +238,21 @@ class ClaudeCodeProvider(Provider):
                 yield Event("final", data={"blocks": [{"type": "text", "text": "".join(text)}], "stop_reason": reason or data.get("stop_reason") or "end_turn",
                                            "stop_details": None, "model": f"{self.id}:{model}", "usage": usage})
                 return
+
+    @staticmethod
+    async def _answer(process: asyncio.subprocess.Process, request: Request, data: dict) -> None:
+        """Pytanie o zgodę. Brak wyraźnego „tak” zawsze oznacza odmowę."""
+        ask, reply = data["request"], {"request_id": data["request_id"]}
+        if ask.get("subtype") == "can_use_tool":
+            allowed = request.approve is not None and await request.approve(ask["tool_name"], ask["input"])
+            reply |= {"subtype": "success", "response": {"behavior": "allow", "updatedInput": ask["input"]} if allowed else {"behavior": "deny", "message": DENIED}}
+        else:
+            reply |= {"subtype": "error", "error": "Nieobsługiwane żądanie"}
+        try:
+            process.stdin.write(json.dumps({"type": "control_response", "response": reply}, ensure_ascii=False).encode() + b"\n")
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # przyczynę poda wynik programu
 
     @staticmethod
     def windows(info: dict) -> list[dict]:

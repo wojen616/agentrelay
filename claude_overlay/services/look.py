@@ -1,7 +1,7 @@
 """Prośba modelu o zrzut ekranu.
 
-Claude Code działa u nas bez narzędzi, więc model prosi umówionym znacznikiem w treści. Jest to jedyna rzecz, o którą
-może poprosić; zrzut robi aplikacja, najwyżej raz na odpowiedź, i dołącza go do wiadomości, w której widać go w rozmowie.
+Model prosi umówionym znacznikiem w treści, tak samo przez API i przez Claude Code, także gdy dostęp do plików jest
+wyłączony. Zrzut robi aplikacja, najwyżej raz na odpowiedź, i dołącza go do wiadomości, w której widać go w rozmowie.
 """
 from __future__ import annotations
 

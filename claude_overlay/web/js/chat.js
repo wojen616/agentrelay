@@ -6,6 +6,10 @@ import { busy, open, setting, state, ready } from "./state.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString("pl", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+const TOOLS = { Bash: "Claude chce uruchomić polecenie", Edit: "Claude chce zmienić plik", Write: "Claude chce zapisać plik", NotebookEdit: "Claude chce zmienić notatnik", Read: "Claude chce odczytać plik", WebFetch: "Claude chce pobrać stronę", WebSearch: "Claude chce szukać w internecie" };
+// Dziennik działań (⚙) pokazujemy także wtedy, gdy tok rozumowania jest wyłączony.
+const hideThinking = (text) => !text || !(setting("claude.show_thinking") || text.includes("⚙"));
+
 export const attachmentCard = (a, onremove) => h("div.attachment", { class: a.kind },
   h("button.attachment-open", { type: "button", title: `${a.name} — podgląd`, onclick: act(() => preview(a)) },
     a.kind === "image" ? h("img", { src: `co://media/thumb/${a.id}`, alt: a.name, loading: "lazy" }) : h("span.file-icon", icon("file"), h("b", a.name.split(".").pop().slice(0, 5))),
@@ -35,6 +39,8 @@ export class Chat {
     on("chat", ({ changed }) => { if (changed) { this.nodes.clear(); this.list.replaceChildren(); this.follow = true; this.phase = null; } this.draw(); });
     on("stream", (m) => this.onStream(m.id));
     on("phase", (p) => { if (p.conversation === state.id) { this.phase = p.text; this.drawStatus(p.message); } });
+    on("ask", (a) => { if (a.conversation === state.id) { state.ask = a.id ? a : null; this.drawStatus(a.message); if (this.follow) this.toBottom(); } });
+    on("generation", (g) => { if (g.conversation === state.id && g.state === "started") this.phase = null; });
     on("notice", (n) => { if (n.conversation === state.id) toast(n.text); });
   }
 
@@ -86,7 +92,7 @@ export class Chat {
     node.body = h("div.markdown");
     node.files = h("div.attachments");
     node.thought = h("div.markdown");
-    node.think = h("details.thinking", h("summary", icon("right"), "Tok rozumowania"), node.thought);
+    node.think = h("details.thinking", h("summary", icon("right"), "Tok rozumowania i działania"), node.thought);
     node.think.addEventListener("toggle", () => { if (node.think.open) render(node.thought, node.thinking); });
     node.status = h("div.status");
     node.tools = h("footer.tools");
@@ -98,8 +104,8 @@ export class Chat {
   update(node, m, last) {
     this.setText(node, m.role, m.text);
     node.thinking = m.thinking;
-    node.think.hidden = !node.thinking || !setting("claude.show_thinking");
-    const signature = JSON.stringify([m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, busy()]);
+    node.think.hidden = hideThinking(node.thinking);
+    const signature = JSON.stringify([m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, busy(), state.ask?.id]);
     if (signature === node.signature) return;
     node.signature = signature;
     node.message = m;
@@ -122,7 +128,9 @@ export class Chat {
     if (!m) return;
     const parts = [];
     if (m.status === "streaming") {
-      if (!node.text) parts.push(h("span.pulse"), this.phase === "look" ? "Claude patrzy na ekran…" : this.phase === "thinking" ? "Claude się zastanawia…" : "Czekam na odpowiedź…");
+      if (state.ask?.message === id) parts.push(this.askCard(state.ask));
+      else if (this.phase?.startsWith("tool:")) parts.push(h("span.pulse"), h("span.activity", this.phase.slice(5)));
+      else if (!node.text) parts.push(h("span.pulse"), this.phase === "look" ? "Claude patrzy na ekran…" : this.phase === "thinking" ? "Claude się zastanawia…" : "Czekam na odpowiedź…");
     } else if (m.error) {
       parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message, m.error.request_id && h("small", `ID żądania: ${m.error.request_id}`))));
       if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", "claude") }, "Ustawienia połączenia"));
@@ -132,6 +140,13 @@ export class Chat {
     else if (m.stop_reason === "model_context_window_exceeded") parts.push("Rozmowa wypełniła okno kontekstu modelu. Zacznij nową rozmowę.");
     node.status.replaceChildren(...parts);
     node.status.hidden = !parts.length;
+  }
+
+  /** Pytanie o zgodę. Żaden przycisk nie dostaje fokusu, żeby Enter z pisania niczego nie zatwierdził. */
+  askCard(a) {
+    const answer = (label, decision, cls = "") => h("button.button", { type: "button", class: cls, onclick: act(() => call("chat.answer", { id: a.conversation, ask: a.id, decision })) }, label);
+    return h("div.approval", { role: "alert" }, h("b", TOOLS[a.tool] ?? `Claude chce użyć: ${a.tool}`), h("pre", { tabindex: 0 }, a.detail),
+      h("div.actions", answer("Odmów", "deny"), answer("Zezwalaj na wszystko w tej rozmowie", "always"), answer("Zezwól", "allow", "primary")));
   }
 
   drawTools(node, m, last) {
@@ -170,7 +185,7 @@ export class Chat {
       const first = !node.text;
       this.setText(node, "assistant", m.text);
       node.thinking = m.thinking;
-      node.think.hidden = !node.thinking || !setting("claude.show_thinking");
+      node.think.hidden = hideThinking(node.thinking);
       if (node.think.open) render(node.thought, node.thinking);
       if (first) this.drawStatus(id);
     });

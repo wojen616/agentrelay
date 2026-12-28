@@ -71,7 +71,8 @@ def chat_open(app: App, id: str) -> dict:
     s = app.store
     live, active = dict(app.engine.live), id in app.engine.active()
     messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in s.thread(id)]
-    return {"conversation": s.conversation(id), "messages": messages, "active": active, "draft": s.draft(id), "usage": s.usage_total(id)}
+    return {"conversation": s.conversation(id), "messages": messages, "active": active, "draft": s.draft(id), "usage": s.usage_total(id),
+            "ask": app.engine.pending(id)}
 
 
 @rpc("chat.archived")
@@ -142,6 +143,11 @@ def chat_continue(app: App, id: str) -> None:
 @rpc("chat.stop")
 def chat_stop(app: App, id: str) -> None:
     app.engine.stop(id)
+
+
+@rpc("chat.answer")
+def chat_answer(app: App, id: str, ask: str, decision: str) -> None:
+    app.engine.answer(id, ask, decision)
 
 
 @rpc("chat.variant")
@@ -290,10 +296,19 @@ def keyboard_show(app: App) -> bool:
 # ---- ustawienia --------------------------------------------------------------
 @rpc("settings.set", gui=True)
 def settings_set(app: App, values: dict) -> dict:
-    values = {k: v for k, v in values.items() if k != "data.dir"}
+    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder")}
     app.config.update(values)
     app.settings_changed(set(values))
     return app.config.all()
+
+
+@rpc("tools.folder", gui=True)
+def tools_folder(app: App, reset: bool = False) -> None:
+    """Folder roboczy Claude; zmienia go tylko natywny dialog albo powrót do katalogu domowego."""
+    choice = None if reset else app.desktop.pick_directory("Wybierz folder roboczy Claude", app.config["tools.folder"] or str(Path.home()))
+    if reset or choice:
+        app.config.set("tools.folder", "" if reset else app.desktop.take_paths(choice["token"])[0])
+        app.settings_changed({"tools.folder"})
 
 
 @rpc("shortcuts.status", gui=True)

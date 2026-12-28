@@ -36,7 +36,8 @@ Jeśli na komputerze jest [Claude Code](https://code.claude.com/docs) zalogowany
 
 - Rozmowy zużywają ten sam limit co claude.ai i Claude Code. Wykorzystanie widać w panelu kontekstu.
 - Domyślny model to Sonnet 5.6. Opus i Fable zużywają limit szybciej.
-- Aplikacja uruchamia niezmieniony program `claude` i nie ma dostępu do logowania. Działa on bez narzędzi, więc nie czyta plików i nie wykonuje poleceń.
+- Aplikacja uruchamia niezmieniony program `claude` i nie ma dostępu do logowania. Domyślnie działa on bez narzędzi, więc nie czyta plików i nie wykonuje poleceń.
+- **Dostęp do plików i poleceń** włączysz w **Ustawienia → Dostęp**. „Pytaj przed zmianami” pokazuje w rozmowie każdą zmianę pliku i większość poleceń do zatwierdzenia; „Pełny, bez pytania” pozwala na wszystko. Dotyczy tylko modeli „plan”. Czytane pliki trafiają do Anthropic.
 - To rozwiązanie do własnego użytku. Anthropic nie pozwala udostępniać innym aplikacji, która korzysta z ich logowania do planu; do tego służy klucz API.
 
 ### Klucz API (opcjonalnie)

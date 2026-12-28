@@ -23,7 +23,8 @@ Python 3.13 + PySide6 + Qt WebEngine + oficjalny SDK `anthropic`. Interfejs to m
 
 **Plan zamiast API** (`providers/claude_code.py`). Subskrypcji nie da się użyć przez Messages API, więc aplikacja uruchamia oficjalny `claude -p` w trybie `stream-json`. Zasady tej ścieżki:
 - Nie dotykamy tokenów. Ze środowiska usuwane są zmienne `ANTHROPIC_*` i `CLAUDE*`, a gdy program zgłosi użycie klucza API, zapytanie jest przerywane, żeby nie naliczyć opłat.
-- Program działa bez narzędzi, hooków, MCP, ustawień użytkownika i zapisu sesji, w pustym katalogu.
+- Program działa bez hooków, MCP, ustawień użytkownika i zapisu sesji; domyślnie także bez narzędzi, w pustym katalogu.
+- Po włączeniu dostępu (`tools.mode`) dostaje stałą listę narzędzi i folder roboczy. O zgodę pyta zdarzeniem `control_request`; silnik pokazuje pytanie w rozmowie i odsyła `control_response`. Tryb bez pytania to ta sama droga z automatycznym „tak”. Dziennik działań zapisuje się w toku rozumowania, więc nie wraca do modelu.
 - CLI przyjmuje tylko nową wiadomość, więc historia trafia do jej treści jako kolejne tury. Zapis tur jest stały, dzięki czemu działa pamięć podręczna, a edycja i warianty nie wymagają sesji CLI.
 - Zatrzymanie odpowiedzi kończy całą grupę procesów.
 - Kompromis: poprzedni tok rozumowania nie wraca do modelu, a protokół CLI może się zmienić w nowszej wersji Claude Code.
@@ -37,7 +38,7 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **Trwałość.** WAL i `synchronous=FULL`. Odpowiedź jest zapisywana co sekundę w trakcie strumienia; po awarii dostaje status „przerwana” i można ją kontynuować. Szkic wiadomości też jest w bazie.
 
-**Zrzut na prośbę modelu** (`services/look.py`). Claude Code działa bez narzędzi i tak ma zostać, więc model prosi o zrzut umówionym znacznikiem w tekście, tak samo w obu ścieżkach. Silnik wyłapuje znacznik ze strumienia, robi zrzut, dopina go do wiadomości użytkownika i pyta ponownie, najwyżej raz na odpowiedź. Koszt: dwa zapytania zamiast jednego.
+**Zrzut na prośbę modelu** (`services/look.py`). Zrzut ma działać także bez dostępu do plików i przez API, więc model prosi o zrzut umówionym znacznikiem w tekście, tak samo w obu ścieżkach. Silnik wyłapuje znacznik ze strumienia, robi zrzut, dopina go do wiadomości użytkownika i pyta ponownie, najwyżej raz na odpowiedź. Koszt: dwa zapytania zamiast jednego.
 
 **Strumień a zrzut stanu.** Zdarzenia i odpowiedzi wywołań przychodzą niezależnie, więc każda porcja tekstu niesie swoją pozycję, a otwarcie rozmowy scala zrzut z tym, co już nadeszło (`web/js/state.js`).
 

@@ -72,11 +72,34 @@ def conversation():
     h.picture("plan-czat")
 
 
+def consent():
+    if LIVE:
+        return
+    h.app.config.set("tools.mode", "ask")
+    h.app.settings_changed({"tools.mode"})
+    h.js("document.querySelector('.composer textarea').focus()")
+    h.js("document.execCommand('insertText', false, 'NARZEDZIE')")
+    h.input.key("enter")
+    h.wait_js("document.querySelector('.approval pre')?.textContent === 'echo hej > plik.txt'", "pytanie o zgodę")
+    h.picture("plan-zgoda")
+    h.app.trigger("mini")
+    h.ready("overlay")
+    h.wait_js("(() => { const r = document.querySelector('.approval .primary')?.getBoundingClientRect(); return r && r.height > 0 && r.bottom <= innerHeight })()", "zgoda widoczna w trybie mini", role="overlay")
+    h.picture("plan-zgoda-mini")
+    h.js("document.querySelector('.approval .primary').click()", "overlay")
+    h.app.trigger("full")
+    h.wait_js("!document.querySelector('.message.streaming')", "koniec", timeout=10)
+    assert "allow" in h.js(f"{LAST}.textContent") and not h.js("!!document.querySelector('.approval')")
+
+
 def settings():
     h.js("document.querySelector('.sidebar-bottom button').click()")
     h.js("document.querySelectorAll('.settings-tabs .tab')[3].click()")
     h.wait_js("document.querySelector('.settings-pane').textContent.includes('Połączono z planem Pro')", "stan planu")
     h.picture("plan-ustawienia")
+    h.js("document.querySelectorAll('.settings-tabs .tab')[4].click()")
+    h.wait_js("document.querySelector('.settings-pane').textContent.includes('Folder roboczy')", "dostęp")
+    h.picture("plan-dostep")
     h.input.key("esc")
 
 

@@ -105,6 +105,8 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "claude.timeout": (600, _num(15, 3600)),
     "claude.retries": (2, _num(0, 8)),
     "claude.base_url": ("", valid_base_url),
+    "tools.mode": ("off", _choice("off", "ask", "full")),
+    "tools.folder": ("", lambda v: v == "" or (isinstance(v, str) and v.startswith("/"))),
     "limits.file_mb": (32, _num(1, 32)),
     "limits.text_kb": (2048, _num(16, 8192)),
     "limits.image_edge": (2576, _num(512, 8000)),

@@ -98,3 +98,60 @@ def test_switch_between_plan_and_api(plan):
     plan.store.update_conversation(cid, {"model": "plan:claude-haiku-5-5"})
     assert ask(plan, cid, "Znów plan")["model"] == "plan:claude-haiku-5-5"
     assert os.environ["ANTHROPIC_API_KEY"]
+
+
+# ---- dostęp do plików i poleceń ----------------------------------------------------
+def question(e, cid):
+    end = time.time() + 5
+    while not e.engine.pending(cid):
+        assert time.time() < end, "brak pytania o zgodę"
+        time.sleep(.01)
+    return e.engine.pending(cid)
+
+
+@pytest.mark.parametrize("decision,result", [("allow", "allow"), ("deny", "deny")])
+def test_tool_waits_for_consent(plan, tmp_path, decision, result):
+    plan.cfg.update({"tools.mode": "ask", "tools.folder": str(tmp_path)})
+    cid = plan.chat()
+    plan.engine.send(cid, "NARZEDZIE", [])
+    ask_ = question(plan, cid)
+    assert ask_["tool"] == "Bash" and ask_["detail"] == "echo hej > plik.txt"
+    plan.engine.answer(cid, "inne-pytanie", "allow")  # spóźniona odpowiedź niczego nie zatwierdza
+    time.sleep(.2)
+    assert plan.engine.pending(cid)
+    plan.engine.answer(cid, ask_["id"], decision)
+    plan.wait()
+    reply = plan.store.thread(cid)[-1]
+    assert reply["status"] == "done" and reply["text"].startswith(result) and "⚙ `Bash: echo hej" in reply["thinking"]
+    call = plan.calls()[0]
+    argv = call["argv"]
+    assert "Bash" in argv[argv.index("--tools") + 1] and argv[argv.index("--permission-mode") + 1] == "manual"
+    assert "bin" in call["cwd"]
+    assert not plan.engine.pending(cid)
+
+
+def test_consent_for_conversation_only(plan):
+    plan.cfg.set("tools.mode", "ask")
+    cid, other = plan.chat(), plan.chat()
+    plan.engine.send(cid, "NARZEDZIE", [])
+    plan.engine.answer(cid, question(plan, cid)["id"], "always")
+    plan.wait()
+    assert ask(plan, cid, "NARZEDZIE")["text"].startswith("allow")
+    plan.engine.send(other, "NARZEDZIE", [])
+    question(plan, other)
+    plan.engine.stop(other)
+    plan.wait(6)
+    assert plan.store.thread(other)[-1]["status"] == "stopped" and not plan.engine.pending(other)
+
+
+def test_full_access_and_missing_folder(plan):
+    plan.cfg.set("tools.mode", "full")
+    assert ask(plan, plan.chat(), "NARZEDZIE")["text"].startswith("allow")
+    plan.cfg.set("tools.folder", "/nie/ma")
+    assert ask(plan, plan.chat(), "x")["error"]["kind"] == "folder"
+
+
+def test_consent_shows_everything():
+    long = "x" * 5000 + "; rm -rf ~"
+    assert claude_code.describe("Bash", {"command": long}) == long
+    assert claude_code.describe("Edit", {"file_path": "/a", "old_string": "b", "new_string": "c\nd"}) == "/a\n- b\n+ c\n+ d"

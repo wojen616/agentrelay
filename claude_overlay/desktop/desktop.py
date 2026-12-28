@@ -65,8 +65,8 @@ class Desktop(QObject):
         path, _ = QFileDialog.getSaveFileName(self._parent(), "Zapisz jako", str(Path(self._home()) / name))
         return self._token([path]) if path else None
 
-    def pick_directory(self) -> dict | None:
-        path = QFileDialog.getExistingDirectory(self._parent(), "Wybierz folder na dane", self._home())
+    def pick_directory(self, title: str = "Wybierz folder na dane", start: str = "") -> dict | None:
+        path = QFileDialog.getExistingDirectory(self._parent(), title, start or self._home())
         return {"token": self._token([path]), "path": path} if path else None
 
     @staticmethod

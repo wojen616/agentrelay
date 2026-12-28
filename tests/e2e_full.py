@@ -327,10 +327,10 @@ def touch():
 
 
 def settings_pages():
-    for i, page in enumerate(("appearance", "overlay", "shortcuts", "claude", "data", "gamepad", "about")):
+    for i, page in enumerate(("appearance", "overlay", "shortcuts", "claude", "access", "data", "gamepad", "about")):
         h.js("document.querySelector('.settings') ? 1 : document.querySelector('.sidebar-bottom button').click()")
         h.js(f"document.querySelectorAll('.settings-tabs .tab')[{i}].click()")
-        h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > 2", f"strona {page}")
+        h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > " + str(0 if page == "access" else 2), f"strona {page}")
         h.picture(f"ustawienia-{page}")
     h.input.key("esc")
     h.wait_js("!document.querySelector('.dialog')", "Esc zamyka ustawienia")

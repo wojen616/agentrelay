@@ -195,6 +195,8 @@ class App(QObject):
         self._event.emit(name, payload, role)
 
     def _deliver(self, name: str, payload: Any, role: str) -> None:
+        if name == "ask" and payload["id"] and self.tray and not self.windows.any_active():
+            self.tray.showMessage(APP_NAME, f"Claude czeka na zgodę: {payload['tool']}", self.icon)
         for w in self.windows.items.values():
             if not role or w.role == role:
                 w.send(name, payload)

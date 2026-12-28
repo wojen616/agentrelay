@@ -33,6 +33,13 @@ elif "PADNIJ" not in last:
     ev(type="content_block_start", index=0, content_block={"type": "thinking"})
     ev(type="content_block_delta", index=0, delta={"type": "thinking_delta", "thinking": "Myślę."})
     ev(type="content_block_start", index=1, content_block={"type": "text"})
+    if "NARZEDZIE" in last:
+        call = {"command": "echo hej > plik.txt"}
+        out(type="assistant", parent_tool_use_id=None, message={"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": call}]})
+        out(type="control_request", request_id="r1", request={"subtype": "can_use_tool", "tool_name": "Bash", "input": call})
+        answer = json.loads(sys.stdin.readline())["response"]
+        assert answer["request_id"] == "r1"
+        ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": answer["response"]["behavior"] + " "})
     for i in range(200 if "WOLNO" in last else 3):
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": f"plan{i} "})
         time.sleep(.05)

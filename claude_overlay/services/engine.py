@@ -5,6 +5,7 @@ import asyncio
 import logging
 import threading
 import time
+import uuid
 from contextlib import aclosing
 from dataclasses import asdict
 from typing import Any, Callable
@@ -14,6 +15,7 @@ from ..core.media import Media
 from ..core.secrets import Vault
 from ..core.store import Store
 from ..providers.base import Provider, ProviderError, Request, Turn
+from ..providers.claude_code import describe
 from ..providers.registry import PROVIDERS, provider_for
 from . import look
 
@@ -37,6 +39,8 @@ class Engine:
         self._reserved: set[str] = set()
         self._lock = threading.Lock()
         self.live: dict[str, dict[str, str]] = {}  # treść już wysłana do okien; baza bywa o sekundę starsza
+        self.asks: dict[str, tuple[dict, asyncio.Future]] = {}  # rozmowy czekające na zgodę użytkownika
+        self.trusted: set[str] = set()  # „zezwalaj w tej rozmowie”; celowo nie przeżywa zamknięcia aplikacji
         self.limits: dict[str, str] = {}
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, name="engine", daemon=True)
@@ -120,6 +124,36 @@ class Engine:
             if task := self.tasks.get(cid):
                 task.cancel()
         self.loop.call_soon_threadsafe(cancel)
+
+    async def _approve(self, cid: str, mid: str, tool: str, args: dict) -> bool:
+        if self.config["tools.mode"] == "full" or cid in self.trusted:
+            return True
+        ask = {"conversation": cid, "message": mid, "id": uuid.uuid4().hex, "tool": tool, "detail": describe(tool, args)}
+        future = self.loop.create_future()
+        self.asks[cid] = ask, future
+        self.emit("ask", ask)
+        try:
+            return await future
+        finally:
+            self.asks.pop(cid, None)
+            self.emit("ask", {"conversation": cid, "message": mid, "id": None})
+
+    def pending(self, cid: str) -> dict | None:
+        entry = self.asks.get(cid)
+        return entry[0] if entry else None
+
+    def answer(self, cid: str, ask: str, decision: str) -> None:
+        """Odpowiedź dotyczy konkretnego pytania, więc spóźnione kliknięcie nie zatwierdzi następnego."""
+        if decision not in ("allow", "always", "deny"):
+            raise ValueError("Nieznana decyzja")
+
+        def resolve() -> None:
+            entry = self.asks.get(cid)
+            if entry and entry[0]["id"] == ask and not entry[1].done():
+                if decision == "always":
+                    self.trusted.add(cid)
+                entry[1].set_result(decision != "deny")
+        self.loop.call_soon_threadsafe(resolve)
 
     def stop_all(self, timeout: float = 5) -> None:
         async def wait() -> None:
@@ -208,6 +242,7 @@ class Engine:
                 await asyncio.to_thread(self.vault.get, pid)  # ewentualne okno odblokowania nie może wstrzymać pętli
             for attempt in range(2):
                 request = await asyncio.to_thread(self.build_request, cid, parent, model)
+                request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
                 # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
                 watcher = look.Watcher() if look.PROMPT in request.system else None
                 async with aclosing(self.provider(pid).stream(request)) as events:
@@ -231,6 +266,10 @@ class Engine:
                         elif event.type == "limits":
                             self.limits = {**self.limits, **event.data}
                             self.emit("limits", self.limits)
+                        elif event.type == "tool":  # dziennik działań trafia do toku rozumowania, nie do treści odpowiedzi
+                            add("thinking", f"\n\n⚙ `{event.text}`\n\n")
+                            flush()
+                            self.emit("phase", {"conversation": cid, "message": mid, "text": f"tool:{event.text}"})
                         elif event.type in ("phase", "notice"):
                             self.emit(event.type, {"conversation": cid, "message": mid, "text": event.text})
                         elif event.type == "final":
