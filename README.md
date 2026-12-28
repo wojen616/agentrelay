@@ -1,111 +1,141 @@
 # Claude Overlay
 
-Desktopowy klient Claude z nakładką dostępną nad każdą aplikacją. Powstał dla SteamOS (Desktop Mode, Plasma/Wayland), działa też na innych dystrybucjach x86_64 z KDE Plasma 6.
+English | [Polski](README.pl.md)
 
-- **Pełne okno**: historia, projekty, foldery, czat, panel kontekstu.
-- **Nakładka**: `Ctrl+Space` nad dowolnym oknem; zapamiętuje pozycję i rozmiar.
-- **Tryb mini**: samo pole tekstowe i ostatnia odpowiedź.
+An unofficial desktop client for Claude with an overlay you can open on top of any window, including full-screen games. Built for SteamOS Desktop Mode (KDE Plasma 6 on Wayland).
 
-Co zostało sprawdzone, a co nie: [docs/STATUS.md](docs/STATUS.md). Jak to jest zbudowane: [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md).
+- **Overlay**: press `Ctrl+Space` anywhere to show or hide it. It remembers its position and size.
+- **Claude can see your screen** when you ask, for example "look at my screen, what should I do here?".
+- **Full window** with chat history, search, projects, folders and a context panel.
+- **Mini mode**: just the text box and the latest answer.
+- **Attachments**: several images, PDFs, text and code files in one message, by paste, drag and drop, or screenshot.
+- **Local history** in SQLite, with export, import and automatic backups.
+- **Gamepad and touch** support.
 
-## Instalacja
+> **The interface is in Polish only for now.** Menu names below are given in Polish with a translation.
+
+This project is not affiliated with or endorsed by Anthropic.
+
+## Requirements
+
+- x86_64 Linux with KDE Plasma 6. Developed and tested on SteamOS; other distributions should work but have not been tested.
+- About 2 GB of free disk space during installation (about 850 MB afterwards).
+- One of:
+  - [Claude Code](https://code.claude.com/docs), signed in to your own claude.ai account with a paid plan, or
+  - an Anthropic API key.
+
+## Installation
+
+Switch to Desktop Mode, open a terminal (Konsole) and run:
 
 ```bash
-packaging/install.sh               # opcje: --desktop (ikona na pulpicie)  --autostart  --steam  --no-start
+git clone https://github.com/wojen616/claude_ui_steamos.git
+cd claude_ui_steamos
+packaging/install.sh --desktop
 ```
 
-Bez `sudo` i bez zmian w partycji systemowej. Skrypt pobiera własnego Pythona i biblioteki (ok. 250 MB, na dysku ok. 850 MB) i sprawdza ich sumy kontrolne. Aktualizacje SteamOS niczego nie usuwają, bo wszystko leży w katalogu domowym:
+The app starts when the installer finishes. You can also open it from the application menu or run `~/.local/bin/claude-overlay`.
 
-| Co | Gdzie |
+| Option | Effect |
+|---|---|
+| `--desktop` | adds an icon to the desktop |
+| `--autostart` | starts the app with Desktop Mode, hidden in the tray |
+| `--steam` | adds the app to your Steam library (Steam must be running) |
+| `--no-start` | does not start the app after installation |
+
+The installer does not use `sudo` and does not touch the SteamOS system partition, so system updates do not remove the app. It downloads its own Python and libraries (about 250 MB) and verifies their checksums.
+
+| What | Where |
 |---|---|
 | Program | `~/.local/opt/claude-overlay` |
-| Polecenie | `~/.local/bin/claude-overlay` |
-| Rozmowy, załączniki, kopie | `~/.local/share/claude-overlay` (można przenieść w ustawieniach) |
-| Ustawienia | `~/.config/claude-overlay/settings.json` |
-| Log bez treści rozmów i kluczy | `~/.local/state/claude-overlay/claude-overlay.log` |
+| Command | `~/.local/bin/claude-overlay` |
+| Chats, attachments, backups | `~/.local/share/claude-overlay` |
+| Settings | `~/.config/claude-overlay/settings.json` |
+| Log (no chat content or keys) | `~/.local/state/claude-overlay/claude-overlay.log` |
 
-## Połączenie z Claude
+## Connecting to Claude
 
-### Plan Claude (domyślnie)
+### Option 1: your Claude plan, through Claude Code
 
-Jeśli na komputerze jest [Claude Code](https://code.claude.com/docs) zalogowany Twoim kontem claude.ai, aplikacja sama go wykryje i niczego nie trzeba ustawiać. W przeciwnym razie uruchom w terminalu `claude`, wpisz `/login`, a potem w aplikacji wybierz **Ustawienia → Claude → Sprawdź ponownie**.
+1. Install [Claude Code](https://code.claude.com/docs).
+2. Run `claude` in a terminal, type `/login` and sign in.
+3. Start Claude Overlay. It detects Claude Code by itself. If it was already running, choose **Ustawienia → Claude → Sprawdź ponownie** (Settings → Claude → Check again).
 
-- Rozmowy zużywają ten sam limit co claude.ai i Claude Code. Wykorzystanie widać w panelu kontekstu.
-- Domyślny model to Sonnet 5.6. Opus i Fable zużywają limit szybciej.
-- Aplikacja uruchamia niezmieniony program `claude` i nie ma dostępu do logowania. Działa on bez narzędzi, więc nie czyta plików i nie wykonuje poleceń.
-- To rozwiązanie do własnego użytku. Anthropic nie pozwala udostępniać innym aplikacji, która korzysta z ich logowania do planu; do tego służy klucz API.
+The app runs the unmodified `claude` program on your computer and never sees your password or tokens. Claude Code runs without tools here, so it cannot read your files or run commands. Chats count towards the same usage limits as claude.ai and Claude Code.
 
-### Klucz API (opcjonalnie)
+**This option is meant for personal use with your own account.** Anthropic does not allow third-party apps to offer claude.ai login or to route requests through plan credentials on behalf of their users, and its rules do not say outright whether private use like this is fine. Read the [Claude Code legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) and decide for yourself. If in doubt, use an API key.
 
-1. Utwórz klucz w [Claude Console](https://platform.claude.com/settings/keys).
-2. Wklej go w **Ustawienia → Claude → Zapisz i sprawdź**.
+### Option 2: API key
 
-Klucz trafia do systemowego magazynu haseł (KWallet lub inny Secret Service). Gdy magazyn jest niedostępny, klucz żyje tylko do zamknięcia aplikacji; nigdy nie ląduje w pliku. Zamiast klucza można użyć zmiennej `ANTHROPIC_API_KEY` albo `ant auth login` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
+1. Create a key in the [Claude Console](https://platform.claude.com/settings/keys).
+2. Paste it in **Ustawienia → Claude → Zapisz i sprawdź** (Settings → Claude → Save and check).
 
-API jest rozliczane osobno, za zużyte tokeny, na koncie w Console. Zalogowanie do claude.ai nie daje dostępu tej aplikacji. Zużycie rozmowy widać w panelu kontekstu.
+API usage is billed separately, per token. The key is stored in the system keyring (KWallet or another Secret Service), never in a plain file. If no keyring is available, the key is kept only until you close the app.
 
-Wśród modeli API Claude Opus 5.6 wymaga w organizacji 30-dniowej retencji danych. Przy zerowej retencji wybierz Claude Opus 5.5. Domyślnie włączony jest też **model zastępczy**: gdy filtr bezpieczeństwa odrzuci zapytanie, API ponawia je na innym modelu (Ustawienia → Claude).
+## Shortcuts
 
-## Skróty
-
-| Skrót | Działanie | Zasięg |
+| Shortcut | Action | Works |
 |---|---|---|
-| Ctrl+Space | pokaż/ukryj nakładkę | cały system |
-| Ctrl+Shift+Space | nowa rozmowa | cały system |
-| Ctrl+Shift+S | screenshot | cały system |
-| Ctrl+Alt+Space | pokaż Claude ekran: zrzut od razu w wiadomości | cały system |
-| Ctrl+Shift+V | dodaj zawartość schowka | okno aplikacji |
-| Ctrl+Shift+F | szukaj w historii | okno aplikacji |
-| Enter, Ctrl+Enter | wyślij | okno aplikacji |
-| Escape | ukryj nakładkę | okno aplikacji |
+| `Ctrl+Space` | show or hide the overlay | everywhere |
+| `Ctrl+Shift+Space` | new chat | everywhere |
+| `Ctrl+Shift+S` | screenshot: select an area, or press Enter for the whole screen | everywhere |
+| `Ctrl+Alt+Space` | show Claude the screen: the screenshot goes straight into your message | everywhere |
+| `Ctrl+Shift+V` | add clipboard contents | in the app |
+| `Ctrl+Shift+F` | search history | in the app |
+| `Enter` or `Ctrl+Enter` | send | in the app |
+| `Escape` | hide the overlay | in the app |
 
-`Ctrl+Shift+V` i `Ctrl+Shift+F` domyślnie nie są globalne, bo zabrałyby wklejanie terminalom i szukanie edytorom. Przełącznik „globalny” jest przy każdym z nich w **Ustawienia → Skróty**; tam też zmienisz kombinacje. Konflikt z innym programem jest zgłaszany, a cudzy skrót nie jest przejmowany.
+Change them in **Ustawienia → Skróty** (Settings → Shortcuts), which also reports conflicts with other programs.
 
-Z terminala lub własnego skrótu: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --full | --quit`.
+From a terminal or your own key binding: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --full | --quit`.
 
-### Claude widzi ekran
+## Letting Claude see the screen
 
-- **Poproś zdaniem**, np. „zobacz na ekran, co tu robić?”. Claude poprosi aplikację o zrzut i dopiero wtedy odpowie. Wyłącznik: Ustawienia → Claude.
-- **Ikona oka** przy polu wiadomości dołącza świeży zrzut do każdej wiadomości, aż ją wyłączysz lub zamkniesz aplikację.
-- **Ctrl+Alt+Space** robi zrzut i otwiera nakładkę z gotowym załącznikiem.
+- **Ask in plain words.** Claude requests a screenshot, the app takes it, and Claude answers. You can turn this off in **Ustawienia → Claude** (Settings → Claude).
+- **Eye icon** next to the text box: attaches a fresh screenshot to every new message until you turn it off or quit the app.
+- **`Ctrl+Alt+Space`**: takes a screenshot and opens the overlay with it attached.
 
-To pojedyncze zdjęcia. Nakładka chowa się na czas zrzutu, ale trafia na niego wszystko inne, co widać, także czat i powiadomienia. Zrzut trafia do Anthropic i zostaje w historii rozmowy. Przy kilku monitorach aplikacja bierze ten z nakładką, a gdy nakładka jest ukryta, wszystkie.
+These are single pictures, not a live view, and Claude cannot click anything. The overlay hides while the picture is taken, but everything else on the screen is captured, including game chat and notifications. The screenshot is sent to Anthropic and stays in your chat history.
 
-## Steam i kontroler
+## Steam and gamepads
 
-- **Dodanie do biblioteki**: Ustawienia → Nakładka → „Dodaj do Steam”, `install.sh --steam` albo w Steam: Gry → Dodaj grę spoza Steam → Claude Overlay.
-- **Kontroler**: uruchom aplikację ze Steam z układem „Gamepad”. A zatwierdza, B cofa, X przechodzi do pola tekstowego, Y otwiera klawiaturę ekranową, Start wysyła, LB/RB zmieniają rozmowę, LT/RT i prawa gałka przewijają. Mapowanie zmienisz w ustawieniach.
-- **Bez Steam w Desktop Mode** działa układ pulpitowy: D-pad jako strzałki, A jako Enter, B jako Esc.
-- **Dotyk**: Ustawienia → Wygląd → Gęstość „Dotykowa”.
-- **Tryb gry (gamescope)**: aplikacja działa jako osobne okno pełnoekranowe. Nakładki nad grą tam nie ma, bo gamescope nie udostępnia programom skrótów globalnych ani warstw.
+- **Add to Steam**: use `install.sh --steam`, or in Steam choose Games → Add a Non-Steam Game → Claude Overlay.
+- **Gamepad**: start the app from Steam with a "Gamepad" layout. A confirms, B goes back, X jumps to the text box, Y opens the on-screen keyboard, Start sends, LB/RB switch chats, and LT/RT and the right stick scroll. You can remap the buttons in **Ustawienia → Kontroler** (Settings → Controller).
+- **Game Mode**: the app runs as a normal full-screen window. The overlay is not available there, because gamescope does not give apps global shortcuts or window layers.
 
-## Autostart
-
-Ustawienia → Nakładka → „Uruchamiaj z sesją Desktop Mode” albo `install.sh --autostart`.
-
-## Aktualizacja i odinstalowanie
+## Updating and uninstalling
 
 ```bash
-packaging/install.sh               # z nowszych źródeł: podmienia program, dane zostają
-packaging/uninstall.sh             # usuwa program, zostawia rozmowy i ustawienia
-packaging/uninstall.sh --purge     # usuwa także rozmowy, ustawienia i klucz API
+git pull && packaging/install.sh   # update; chats and settings are kept
+packaging/uninstall.sh             # remove the app, keep chats and settings
+packaging/uninstall.sh --purge     # also delete chats, settings and the API key
 ```
 
-`uninstall.sh` znajdziesz też w `~/.local/opt/claude-overlay/app/packaging/`.
+## Troubleshooting
 
-## Gdy coś nie działa
+- **The shortcut does nothing**: Ustawienia → Skróty (Settings → Shortcuts) shows whether it is active and what else uses it.
+- **The overlay disappears behind a game**: this happens when you click the game. Press `Ctrl+Space` to bring it back.
+- **"Claude Code nie jest zalogowany"** (Claude Code is not signed in): run `claude` in a terminal and type `/login`.
+- **The API key is gone after a restart**: the keyring was locked. Unlock KWallet and save the key again.
+- **Anything else**: see Ustawienia → Diagnostyka (Settings → Diagnostics) and the log file.
 
-- **Skrót nie reaguje**: Ustawienia → Skróty pokazuje, czy jest aktywny i kto go zajął.
-- **Nakładka chowa się pod grą**: aktywne okno pełnoekranowe zasłania okna bez fokusu; `Ctrl+Space` przywołuje nakładkę z powrotem.
-- **„Claude Code nie jest zalogowany”**: uruchom `claude` w terminalu i wpisz `/login`.
-- **Klucz znika po restarcie**: magazyn haseł był zablokowany; odblokuj KWallet i zapisz klucz ponownie.
-- **Inne problemy**: Ustawienia → Diagnostyka oraz log.
+## Project status
 
-## Praca nad kodem
+Not yet tested: the paid Anthropic API with a real key (only a local stand-in server), a physical Steam Deck, gamepad or touchscreen (simulated only), the Steam on-screen keyboard, the "Add to Steam" feature, and real Game Mode.
+
+Details, in Polish: [feature status](docs/STATUS.md) and [architecture](docs/ARCHITEKTURA.md).
+
+## Development
+
+Python 3.13, PySide6 with Qt WebEngine, and a plain JavaScript frontend with no build step. You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv venv --python 3.13 .dev/venv
 uv pip install --python .dev/venv/bin/python -r packaging/requirements.txt pytest
 .dev/venv/bin/python -m claude_overlay --verbose
-tests/run_all.sh                   # izolowane sesje KWin, nie dotykają pulpitu ani danych
+tests/run_all.sh                   # needs KDE; runs in isolated KWin sessions
 ```
+
+## License
+
+No license has been chosen yet. Bundled third-party libraries keep their own licenses, listed in [`claude_overlay/web/vendor/licenses`](claude_overlay/web/vendor/licenses).
