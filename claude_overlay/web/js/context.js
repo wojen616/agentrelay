@@ -4,6 +4,7 @@ import { attachmentCard } from "./chat.js";
 import { on } from "./rpc.js";
 import { change, model, modelInfo, params, projectId, setting, state } from "./state.js";
 import { editProject } from "./projects.js";
+import { usagePanel } from "./usage.js";
 
 const EFFORT = { low: "Niski — szybko i tanio", medium: "Średni", high: "Wysoki", xhigh: "Bardzo wysoki", max: "Maksymalny" };
 export const select = (value, options, onchange) => h("select", { onchange: (e) => onchange(e.target.value) }, options.map(([v, label]) => h("option", { value: v, selected: v === value }, label)));
@@ -42,15 +43,13 @@ export class Context {
       h("section", h("h3", "Zużycie"),
         state.usage ? [row("Wejście", number(state.usage.input + state.usage.cache_write)), row("Z pamięci podręcznej", number(state.usage.cache_read)), row("Wyjście", number(state.usage.output))] : h("p.muted", "Brak danych"),
         used && info.context ? h("div", { title: "Zajętość okna kontekstu po ostatniej odpowiedzi" }, h("div.meter", h("i", { style: { width: `${Math.min(100, used / info.context * 100)}%` } })), h("small", `Kontekst: ${number(used)} z ${number(info.context)} tokenów`)) : null,
-        this.limits()));
+        this.limits()),
+      state.key.plan?.ready ? h("section", this.usage ??= usagePanel()) : "");
   }
 
   limits() {
     const names = { requests: "Żądania", "input-tokens": "Tokeny wejścia", "output-tokens": "Tokeny wyjścia", tokens: "Tokeny" };
     const rows = Object.entries(names).filter(([k]) => state.limits[`${k}-limit`]).map(([k, label]) => h("div.pair", h("span", label), h("b", `${number(Number(state.limits[`${k}-remaining`]))} / ${number(Number(state.limits[`${k}-limit`]))}`)));
-    const windows = { five_hour: "5 godzin", seven_day: "7 dni" };
-    const plan = (state.limits.plan ?? []).filter((w) => windows[w.window]).map((w) => h("div", { title: w.resets ? `Odnowi się ${new Date(w.resets * 1000).toLocaleString("pl", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "" },
-      h("div.pair", h("span", windows[w.window]), h("b", `${Math.round(w.used * 100)}%`)), h("div.meter", h("i", { style: { width: `${Math.min(100, w.used * 100)}%` } }))));
-    return h("div", plan.length ? [h("h4", "Wykorzystany limit planu"), plan] : null, rows.length ? [h("h4", "Pozostałe limity API (na minutę)"), rows] : null);
+    return h("div", rows.length ? [h("h4", "Pozostałe limity API (na minutę)"), rows] : null);
   }
 }

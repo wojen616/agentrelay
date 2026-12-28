@@ -202,3 +202,18 @@ def test_stop_keeps_queue_and_undelivered_interjection(plan):
     plan.wait(6)
     assert [i["text"] for i in plan.engine.queued(cid)] == ["nieprzyjęte", "z kolejki"]
     assert len(texts(plan, cid)) == 2
+
+
+def test_usage_limits_without_asking_the_model(plan):
+    data = claude_code.usage()
+    assert data["plan"] == "pro"
+    assert [(x["group"], x["label"], x["percent"]) for x in data["limits"]] == [("session", "Bieżąca sesja", 44), ("weekly", "Wszystkie modele", 7), ("weekly", "Fable", 92)]
+    assert data["limits"][0]["resets"] == 2114043600 and data["limits"][2]["resets"] == 0
+    assert data["extra"] == {"enabled": True, "used": 1.5, "limit": 20.0, "currency": "USD"}
+    assert not (plan.program.parent / "calls.jsonl").exists()
+
+
+def test_usage_failure_is_reported(plan):
+    plan.program.write_text("#!/bin/sh\necho smieci\n")
+    with pytest.raises(ValueError, match="limitów planu"):
+        claude_code.usage()

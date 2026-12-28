@@ -207,3 +207,17 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 .queued { display: flex; align-items: center; gap: .4rem; font-size: .9em; opacity: .85; }
 .queued .grow { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .composer-bar .button[hidden] { display: none; }
+.usage { display: grid; gap: .55rem; }
+.usage-title { display: flex; align-items: center; gap: .5rem; margin: .5rem 0 0; font-size: .95rem; }
+.context .usage-title { color: var(--text); font-weight: 600; font-size: .9rem; }
+.badge { padding: 0 .45rem; border: 1px solid rgb(var(--line)); border-radius: 1rem; font-size: .75rem; font-weight: 500; color: var(--soft); }
+.usage-row { display: grid; gap: .1rem; }
+.usage-label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 .8rem; }
+.usage-row b { font-size: .82em; font-weight: 500; color: var(--soft); text-align: right; font-variant-numeric: tabular-nums; }
+.meter i.warning { background: #e8823c; } .meter i.critical { background: var(--danger); }
+.usage-foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.usage-ring { display: flex; align-items: center; gap: .35rem; min-height: var(--control); padding: 0 .4rem; border-radius: 8px; color: var(--soft); --ring: var(--accent); }
+.usage-ring:hover { background: rgb(var(--line)); color: var(--text); }
+.usage-ring i { width: 1.05rem; height: 1.05rem; flex: none; border-radius: 50%; background: conic-gradient(var(--ring) var(--used), rgb(var(--line)) 0); mask: radial-gradient(closest-side, transparent 58%, #000 62%); }
+.usage-ring:hover i { background: conic-gradient(var(--ring) var(--used), var(--faint) 0); }
+.usage-ring[data-level="warning"] { --ring: #e8823c; } .usage-ring[data-level="critical"] { --ring: var(--danger); }

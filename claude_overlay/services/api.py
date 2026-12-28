@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -12,6 +13,7 @@ from ..config import EFFORTS, PAD_ACTIONS, SHORTCUTS
 from ..core import transfer
 from ..core.media import BadFile
 from ..core.secrets import hint
+from ..providers import claude_code
 
 if TYPE_CHECKING:
     from ..app import App
@@ -356,6 +358,16 @@ def shortcuts_check(app: App, action: str, keys: str) -> dict:
 def key_state(app: App) -> dict:
     key = app.vault.peek("anthropic")
     return {"loaded": app.key_loaded, "present": bool(key), "hint": hint(key) if key else "", "persistent": app.vault.persistent, "plan": app.plan}
+
+
+@rpc("plan.usage")
+def plan_usage(app: App, force: bool = False) -> dict:
+    """Krótka pamięć podręczna: oba okna pytają o to samo."""
+    cached = app.usage_cache
+    if cached and time.time() - cached["fetched"] < (10 if force else 60):
+        return cached
+    app.usage_cache = claude_code.usage()
+    return app.usage_cache
 
 
 @rpc("key.state")

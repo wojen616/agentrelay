@@ -60,6 +60,10 @@ Gdy Claude jeszcze odpowiada, możesz pisać dalej:
 
 Po zatrzymaniu lub błędzie kolejka czeka na „Wyślij”. Kolejka znika po zamknięciu aplikacji.
 
+## Użycie planu
+
+Przy modelach z planu kółko obok przycisku modelu pokazuje, ile bieżącej 5-godzinnej sesji już wykorzystano. Kliknięcie (albo **Ustawienia → Użycie**) otwiera limity sesji i tygodniowe, czasy resetu i dodatkowe użycie. To te same dane co `/usage` w Claude Code, a ich pobranie nie zużywa tokenów. Anthropic podaje procenty, nie liczbę tokenów.
+
 ## Skróty
 
 | Skrót | Działanie | Zasięg |

@@ -3,6 +3,7 @@ import { act, debounce, h, icon, iconButton, menu, toast } from "./dom.js";
 import { attachmentCard } from "./chat.js";
 import { call, emit, on } from "./rpc.js";
 import { matches } from "./keys.js";
+import { usageRing } from "./usage.js";
 import { busy, change, model, modelInfo, projectId, send, setting, state } from "./state.js";
 
 export class Composer {
@@ -30,7 +31,7 @@ export class Composer {
         this.eye,
         iconButton("paste", "Wklej ze schowka", act(async () => this.harvest(await call("clipboard.read")))),
         iconButton("keyboard", "Klawiatura ekranowa", () => this.keyboard(true), "osk"),
-        h("span.grow"), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
+        h("span.grow"), usageRing(), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
     this.saveDraft = debounce(() => {
       if (!this.editing) call("draft.save", { key: this.key, text: this.input.value, attachments: this.attachments.map((a) => a.id) }).catch(() => {});
     }, 350);

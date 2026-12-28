@@ -81,6 +81,10 @@ You can keep typing while Claude is still answering:
 
 After a stop or an error the queue waits for you. It is not kept after the app quits.
 
+## Plan usage
+
+For plan models, the ring next to the model button shows how much of the current 5-hour session is used. Click it, or open **Ustawienia → Użycie** (Settings → Usage), to see the session and weekly limits, their reset times and extra usage. It reads the same data as `/usage` in Claude Code and costs no tokens. Anthropic reports percentages, not token counts.
+
 ## Shortcuts
 
 | Shortcut | Action | Works |

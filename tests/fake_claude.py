@@ -15,7 +15,16 @@ here = os.path.dirname(os.path.abspath(sys.argv[0]))
 if sys.argv[1:3] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": os.environ.get("FAKE_AUTH", "claude.ai"), "subscriptionType": "pro"}))
     sys.exit()
-message = json.loads(sys.stdin.readline())["message"]
+first = json.loads(sys.stdin.readline())
+if first["type"] == "control_request":  # pytanie o limity planu, bez udziału modelu
+    ask = json.loads(sys.stdin.readline())
+    limit = lambda kind, group, percent, resets, scope=None: {"kind": kind, "group": group, "percent": percent, "resets_at": resets, "scope": scope}
+    limits = [limit("session", "session", 44, "2036-12-28T02:20:00+00:00"), limit("weekly_all", "weekly", 7, "2036-12-31T14:00:00+00:00"),
+              limit("weekly_scoped", "weekly", 92, None, {"model": {"display_name": "Fable"}})]
+    out(type="control_response", response={"subtype": "success", "request_id": ask["request_id"], "response": {"subscription_type": "pro",
+        "rate_limits": {"limits": limits, "extra_usage": {"is_enabled": True, "used_credits": 150, "monthly_limit": 2000, "currency": "USD", "decimal_places": 2}}}})
+    sys.exit()
+message = first["message"]
 child = subprocess.Popen(["sleep", "60"])  # potomek, który też musi zniknąć po zatrzymaniu
 with open(os.path.join(here, "calls.jsonl"), "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "content": message["content"], "pids": [os.getpid(), child.pid], "cwd": os.listdir(".")}) + "\n")

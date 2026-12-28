@@ -15,6 +15,7 @@ import signal
 import subprocess
 import time
 from contextlib import aclosing
+from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -92,6 +93,46 @@ def status() -> dict[str, Any]:
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         log.warning("Nie odczytano stanu Claude Code: %s", type(exc).__name__)
     return result
+
+
+def usage() -> dict[str, Any]:
+    """Limity planu, te same co w „/usage”. Nie wysyła zapytania do modelu, więc nie zużywa limitu."""
+    program = executable()
+    if not program:
+        raise ValueError("Nie znaleziono Claude Code")
+    requests = (("init", {"subtype": "initialize"}), ("usage", {"subtype": "get_usage", "skip_behaviors": True}))
+    lines = "".join(json.dumps({"type": "control_request", "request_id": i, "request": r}) + "\n" for i, r in requests)
+    args = [program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", ""]
+    try:
+        done = subprocess.run(args, cwd=paths.private_dir(paths.cache_dir() / "claude-code"), env=environment(), input=lines,
+                              capture_output=True, text=True, timeout=30)
+        for line in done.stdout.splitlines():
+            data = json.loads(line)
+            if data.get("type") == "control_response" and data["response"].get("request_id") == "usage":
+                return parse_usage(data["response"]["response"])
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        log.warning("Nie odczytano limitów planu: %s", type(exc).__name__)
+    raise ValueError("Nie udało się pobrać limitów planu. Sprawdź internet i wersję Claude Code.")
+
+
+def parse_usage(data: dict) -> dict[str, Any]:
+    rates = data.get("rate_limits")
+    if not rates:
+        raise ValueError("brak limitów")
+    limits = []
+    for item in rates.get("limits") or []:
+        scope = ((item.get("scope") or {}).get("model") or {}).get("display_name")
+        label = {"session": "Bieżąca sesja", "weekly_all": "Wszystkie modele"}.get(item["kind"]) or scope or item["kind"]
+        resets = item.get("resets_at")
+        limits.append({"group": item.get("group") or "weekly", "label": label, "percent": item.get("percent") or 0,
+                       "resets": datetime.fromisoformat(resets).timestamp() if resets else 0})
+    extra = rates.get("extra_usage") or {}
+    scale = 10 ** (extra.get("decimal_places") if extra.get("decimal_places") is not None else 2)
+    money = lambda value: None if value is None else value / scale
+    return {"plan": str(data.get("subscription_type") or ""), "limits": limits, "fetched": time.time(),
+            "extra": {"enabled": bool(extra.get("is_enabled")), "used": money(extra.get("used_credits")),
+                      "limit": money(extra.get("monthly_limit")), "currency": extra.get("currency") or "USD"}}
 
 
 class ClaudeCodeProvider(Provider):

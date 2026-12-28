@@ -3,6 +3,7 @@ import { act, ask, bytes, dialog, h, icon, toast } from "./dom.js";
 import { select } from "./context.js";
 import { toQt } from "./keys.js";
 import { call, on } from "./rpc.js";
+import { usagePanel } from "./usage.js";
 import { open, save, setting, state } from "./state.js";
 
 const put = (key) => act((value) => save({ [key]: value }));
@@ -70,6 +71,7 @@ const pages = {
     heading("Przyciski"), ...padMap(),
   ]],
   about: ["Diagnostyka", () => [diagnostics()]],
+  usage: ["Użycie", () => [usagePanel()]],
 };
 
 function later(promise, fill) {

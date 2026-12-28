@@ -68,7 +68,13 @@ def conversation():
         assert "plan2" in send("pytanie")
     h.app.config.set("appearance.context_open", True)
     h.app.settings_changed({"appearance.context_open"})
-    h.wait_js("document.querySelector('.context').textContent.includes('Wykorzystany limit planu')", "limit planu")
+    h.wait_js("document.querySelector('.context').textContent.includes('Limity planu')", "limit planu")
+    if not LIVE:
+        h.wait_js("document.querySelector('.usage-ring small')?.textContent === '44%'", "kółko użycia")
+        h.js("document.querySelector('.usage-ring').click()")
+        h.wait_js("document.querySelector('.dialog')?.textContent.includes('92% wykorzystane')", "okno użycia")
+        h.picture("plan-uzycie")
+        h.input.key("esc")
     h.picture("plan-czat")
 
 

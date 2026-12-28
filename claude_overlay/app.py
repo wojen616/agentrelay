@@ -59,6 +59,7 @@ class App(QObject):
         self.engine = Engine(self.config, self.vault, self.emit, self.grab_screen)
         self.eye = False  # celowo nie przeżywa zamknięcia aplikacji
         self.plan = {"installed": False, "ready": False, "type": ""}
+        self.usage_cache: dict | None = None  # limity planu z ostatniego pytania
         self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
         self.open_store()
         self.current: str | None = self.store.last_conversation()
@@ -228,6 +229,7 @@ class App(QObject):
 
     def refresh_plan(self) -> None:
         self.plan = claude_code.status()
+        self.usage_cache = None  # mogło się zmienić konto
 
     def _refresh_models(self) -> None:
         self.refresh_plan()
