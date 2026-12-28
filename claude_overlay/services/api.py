@@ -92,6 +92,14 @@ def thread_viewing(app: App, view: str, id: str | None = None) -> None:
         app.emit("thread", {"conversation": parent})
 
 
+@rpc("thread.done")
+def thread_done(app: App, id: str, done: bool) -> None:
+    if done and id in app.engine.active():
+        raise ValueError(tr("api.thread_busy"))
+    app.store.set_done(id, done)
+    app.emit("thread", {"conversation": app.store.conversation(id)["thread_of"]})
+
+
 @rpc("chat.archived")
 def chat_archived(app: App) -> list:
     return app.store.conversations(archived=True)

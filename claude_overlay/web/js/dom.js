@@ -86,19 +86,35 @@ export function closeTop() {
 export function menu(anchor, items) {
   const el = h("div.menu", { role: "menu" });
   const shade = h("div.menu-shade", { onpointerdown: (e) => { if (e.target === shade) close(); } }, el);
+  const entry = (item) => h("button.menu-item", {
+    type: "button", role: "menuitem", class: item.danger ? "danger" : "", disabled: !!item.disabled,
+    onclick: () => { close(); act(item.run)(); },
+  }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), item.checked ? icon("check") : null, item.note ? h("small", item.note) : null);
+  // {label, fold: [pozycje]} to zwinięta grupa rozwijana w tym samym menu.
+  const group = (item) => {
+    const inner = h("div", { hidden: true }, item.fold.map(entry));
+    const head = h("button.menu-item.fold", { type: "button", role: "menuitem", "aria-expanded": "false", onclick: () => {
+      inner.hidden = !inner.hidden;
+      head.setAttribute("aria-expanded", String(!inner.hidden));
+      head.firstChild.replaceWith(icon(inner.hidden ? "right" : "down"));
+      place();
+    } }, icon("right"), h("span.grow", item.label));
+    return [head, inner];
+  };
   for (const item of items.filter(Boolean)) {
-    if (item === "-") { el.append(h("hr")); continue; }
-    el.append(h("button.menu-item", {
-      type: "button", role: "menuitem", class: item.danger ? "danger" : "", disabled: !!item.disabled,
-      onclick: () => { close(); act(item.run)(); },
-    }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), item.checked ? icon("check") : null, item.note ? h("small", item.note) : null));
+    if (item === "-") el.append(h("hr"));
+    else if (item.fold) el.append(...group(item));
+    else el.append(entry(item));
   }
   const close = push(shade);
   layers.at(-1).close = close;
-  const a = anchor.getBoundingClientRect(), m = el.getBoundingClientRect();
-  el.style.left = `${Math.max(8, Math.min(a.left, innerWidth - m.width - 8))}px`;
-  const below = a.bottom + 4;
-  el.style.top = `${below + m.height > innerHeight - 8 ? Math.max(8, a.top - m.height - 4) : below}px`;
+  function place() {
+    const a = anchor.getBoundingClientRect(), m = el.getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(a.left, innerWidth - m.width - 8))}px`;
+    const below = a.bottom + 4;
+    el.style.top = `${below + m.height > innerHeight - 8 ? Math.max(8, a.top - m.height - 4) : below}px`;
+  }
+  place();
   el.querySelector("button:not(:disabled)")?.focus();
 }
 

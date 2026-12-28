@@ -70,6 +70,9 @@ ALTER TABLE projects ADD COLUMN folder TEXT NOT NULL DEFAULT '';
 -- Wątek z zadaniem zleconym przez Claude (task) i wiadomość z jego wynikiem w głównym czacie (ref = id wątku).
 ALTER TABLE conversations ADD COLUMN task INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN ref TEXT;
+""", """
+-- Wątek ręcznie oznaczony przez użytkownika jako zakończony; nowa praca w nim zdejmuje oznaczenie.
+ALTER TABLE conversations ADD COLUMN done INTEGER NOT NULL DEFAULT 0;
 """]
 
 

@@ -120,8 +120,15 @@ class Store:
 
     def threads(self, cid: str) -> list[dict]:
         """Wątki rozmowy od najstarszego; puste (bez wiadomości) się nie liczą."""
-        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,count(m.id) AS count FROM conversations c
+        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,c.done,count(m.id) AS count FROM conversations c
             JOIN messages m ON m.conversation_id=c.id AND m.kind!='continue' WHERE c.thread_of=? GROUP BY c.id ORDER BY c.created_at""", cid)
+
+    def set_done(self, cid: str, done: bool) -> None:
+        """Oznacza wątek jako zakończony lub przywraca go; daty rozmowy się nie zmieniają."""
+        if not self.conversation(cid)["thread_of"]:
+            raise ValueError(tr("store.only_threads_done"))
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET done=? WHERE id=?", (int(done), cid))
 
     def reported(self, thread: str) -> bool:
         return self._one("SELECT 1 AS found FROM messages WHERE ref=?", thread) is not None
@@ -172,6 +179,8 @@ class Store:
                                                            _dump(error), model, _dump(usage), prefix_hash, now, ref))
             con.executemany("INSERT INTO message_attachments VALUES(?,?,?)", [(mid, a, i) for i, a in enumerate(attachments or [])])
             con.execute("UPDATE conversations SET leaf_id=? WHERE id=?", (mid, cid))
+            if role == "user" or status == "streaming":  # nowa praca: wątek wraca do aktywnych
+                con.execute("UPDATE conversations SET done=0 WHERE id=?", (cid,))
             if touch:
                 con.execute("UPDATE conversations SET updated_at=?, opened_at=? WHERE id=?", (now, now, cid))
             if role == "user" and kind == "normal":
@@ -188,6 +197,8 @@ class Store:
         values = [_dump(v) if k in ("blocks", "error", "usage") else v for k, v in changes.items()]
         with self.tx() as con:
             con.execute(f"UPDATE messages SET {','.join(k + '=?' for k in changes)} WHERE id=?", values + [mid])
+            if changes.get("status") == "streaming":  # wznowiona odpowiedź też przywraca wątek
+                con.execute("UPDATE conversations SET done=0 WHERE id=(SELECT conversation_id FROM messages WHERE id=?)", (mid,))
 
     def attach(self, mid: str, attachment: str) -> None:
         with self.tx() as con:

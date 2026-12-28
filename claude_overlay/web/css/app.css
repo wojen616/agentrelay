@@ -238,6 +238,10 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 .thread-link .icon { width: 1rem; height: 1rem; }
 .thread-link .grow { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .thread-link small { color: var(--faint); }
+.thread-done summary { display: inline-flex; align-items: center; gap: .3rem; min-height: var(--control); padding-right: .6rem; border-radius: 7px; cursor: pointer; list-style: none; font-size: .9em; color: var(--faint); }
+.thread-done summary .icon { width: 1rem; height: 1rem; }
+.thread-done[open] summary .icon { transform: rotate(90deg); }
+.thread-done .thread-link { color: var(--faint); }
 [data-mode="mini"] .thread-links { display: none; }
 @media (max-width: 899px) {
   [data-view="full"] .side { position: fixed; z-index: 9; top: 0; bottom: 0; right: 0; width: min(100%, 480px); background: rgb(var(--bg)); box-shadow: var(--shadow); }

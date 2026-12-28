@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QImage
 
 from claude_overlay import config as config_module
 from claude_overlay.config import Config
-from claude_overlay.core import transfer
+from claude_overlay.core import db, transfer
 from claude_overlay.core.media import BadFile, Media, encode
 from claude_overlay.core.store import Store
 from claude_overlay.desktop.gamepad import EVENT, Pad
@@ -414,3 +414,47 @@ def test_threads_share_context_but_stay_apart(env, tmp_path):
     env.store.delete_conversation(cid)
     with pytest.raises(KeyError):
         env.store.conversation(side)
+
+
+def test_done_threads_persist_and_reopen_on_new_work(env, tmp_path):
+    cid = env.chat()
+    env.engine.send(cid, "główny temat", [])
+    env.wait()
+    anchor = env.store.thread(cid)[-1]["id"]
+    side = env.chat(thread_of=cid, anchor_id=anchor)
+    env.engine.send(side, "poboczne", [])
+    env.wait()
+    done = lambda: env.store.threads(cid)[0]["done"]
+    assert not done(), "koniec odpowiedzi nie kończy wątku"
+    with pytest.raises(ValueError):
+        env.store.set_done(cid, True)  # główny czat to nie wątek
+    env.store.set_done(side, True)
+    again = Store(env.cfg.data_dir())  # jak po restarcie
+    assert again.threads(cid)[0]["done"] == 1
+    again.close()
+    f = tmp_path / "d.json"
+    f.write_text(transfer.export_json(env.store, env.media, [cid]), "utf-8")
+    new, = transfer.import_file(env.store, env.media, f)
+    assert env.store.threads(new)[0]["done"] == 1
+    env.engine.send(side, "jeszcze jedno", [])
+    env.wait()
+    assert not done(), "wiadomość przywraca wątek"
+    env.store.set_done(side, True)
+    env.engine.retry(side, env.store.thread(side)[-1]["id"])
+    env.wait()
+    assert not done(), "nowa praca przywraca wątek"
+    env.store.set_done(side, True)
+    env.store.set_done(side, False)
+    assert not done()
+
+
+def test_old_database_gets_done_column(tmp_path):
+    con = sqlite3.connect(tmp_path / "history.sqlite3")
+    old = db.MIGRATIONS[:4]
+    con.executescript("".join(old) + f"PRAGMA user_version={len(old)};")
+    con.execute("INSERT INTO conversations(id,created_at,updated_at,opened_at) VALUES('a',1,1,1)")
+    con.commit()
+    con.close()
+    store = Store(tmp_path)
+    assert store.conversation("a")["done"] == 0
+    store.close()

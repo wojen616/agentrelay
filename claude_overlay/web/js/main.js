@@ -31,8 +31,11 @@ addEventListener("focusin", (e) => { if (panel.el.contains(e.target)) lastUsed =
 const threads = iconButton("thread", tr("header.threads"), (e) => {
   const anchor = state.messages.findLast((x) => x.kind !== "continue")?.id;
   if (!anchor) return toast(tr("header.no_thread_yet"));
+  const entry = (t) => ({ icon: "thread", label: t.title || tr("common.thread"), note: t.asking ? tr("thread.asking") : t.active ? tr("thread.writing") : t.unread ? tr("thread.unread") : String(t.count), checked: t.id === side.id, run: () => emit("open-thread", { id: t.id }) });
+  const done = state.threads.filter((t) => t.done);
   menu(e.currentTarget, [{ icon: "plus", label: tr("common.new_thread"), run: () => emit("new-thread", anchor) }, state.threads.length ? "-" : null,
-    ...state.threads.map((t) => ({ icon: "thread", label: t.title || tr("common.thread"), note: t.asking ? tr("thread.asking") : t.active ? tr("thread.writing") : t.unread ? tr("thread.unread") : String(t.count), checked: t.id === side.id, run: () => emit("open-thread", { id: t.id }) }))]);
+    ...state.threads.filter((t) => !t.done).map(entry),
+    done.length ? { label: tr("thread.done_group", { count: done.length }), fold: done.map(entry) } : null]);
 }, "threads");
 const title = h("button.title", { type: "button", title: tr("header.chat_options"), onclick: (e) => state.conversation && chatMenu(e.currentTarget, state.conversation) });
 

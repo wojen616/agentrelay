@@ -3,7 +3,7 @@ import { tr } from "./i18n.js";
 import { act, ask, h, iconButton, menu } from "./dom.js";
 import { Chat } from "./chat.js";
 import { Composer } from "./composer.js";
-import { call, emit } from "./rpc.js";
+import { call, emit, on } from "./rpc.js";
 import { side, state } from "./state.js";
 
 export class SidePanel {
@@ -11,11 +11,15 @@ export class SidePanel {
     this.chat = new Chat(side);
     this.composer = new Composer(side);
     this.title = h("span.title");
-    this.more = iconButton("more", tr("thread.options"), (e) => menu(e.currentTarget, [{ icon: "trash", label: tr("thread.delete"), danger: true, run: () => this.remove() }]));
+    this.done = iconButton("check", tr("thread.mark_done"), act(() => this.toggleDone()), "thread-mark");
+    this.more = iconButton("more", tr("thread.options"), (e) => menu(e.currentTarget, [
+      !this.done.disabled && { icon: "check", label: this.done.title, run: () => this.toggleDone() },
+      { icon: "trash", label: tr("thread.delete"), danger: true, run: () => this.remove() }]));
     this.el = h("aside.side", { "aria-label": tr("common.thread") },
-      h("header.bar", { onpointerdown: onheader }, iconButton("left", tr("thread.close"), () => this.close()), this.title, h("span.grow"), this.more),
+      h("header.bar", { onpointerdown: onheader }, iconButton("left", tr("thread.close"), () => this.close()), this.title, h("span.grow"), this.done, this.more),
       this.chat.el, this.composer.el);
     side.on("chat", () => { this.draw(); this.report(); });
+    on("chat", () => this.draw()); // lista wątków (a z nią „zakończony”) przychodzi z głównym czatem
     addEventListener("focus", () => this.report());
   }
 
@@ -31,6 +35,19 @@ export class SidePanel {
   draw() {
     this.title.textContent = side.conversation?.title || tr("common.new_thread");
     this.more.hidden = !side.id;
+    const thread = this.thread();
+    const label = tr(thread?.done ? "thread.reopen" : "thread.mark_done");
+    Object.assign(this.done, { hidden: !thread, disabled: !!thread?.active, title: label });
+    this.done.setAttribute("aria-label", label);
+    this.done.setAttribute("aria-pressed", String(!!thread?.done));
+    this.done.classList.toggle("on", !!thread?.done);
+  }
+
+  thread() { return state.threads.find((t) => t.id === side.id); }
+
+  async toggleDone() {
+    const thread = this.thread();
+    if (thread) await call("thread.done", { id: thread.id, done: !thread.done });
   }
 
   show() {

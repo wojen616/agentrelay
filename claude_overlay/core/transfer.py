@@ -60,7 +60,7 @@ def export_json(store: Store, media: Media, cids: list[str]) -> str:
     for cid in cids:
         shown = [m["id"] for m in store.thread(cid)]
         # Wątek z ukrytego wariantu przypinamy do końca eksportowanej gałęzi, żeby nie przepadł.
-        threads = [one(t["id"]) | {"anchor": shown.index(t["anchor_id"]) if t["anchor_id"] in shown else len(shown) - 1} for t in store.threads(cid)]
+        threads = [one(t["id"]) | {"anchor": shown.index(t["anchor_id"]) if t["anchor_id"] in shown else len(shown) - 1} | ({"done": True} if t["done"] else {}) for t in store.threads(cid)]
         convs.append(one(cid) | ({"threads": threads} if threads else {}))
     return json.dumps({"format": FORMAT, "conversations": convs}, ensure_ascii=False, indent=1)
 
@@ -152,7 +152,9 @@ def import_file(store: Store, media: Media, path: Path) -> list[str]:
             ids.append(cid)
             for t in conv.get("threads") or []:
                 if added:
-                    add(t, thread_of=cid, anchor_id=added[max(0, min(int(t.get("anchor", 0)), len(added) - 1))])
+                    thread, _ = add(t, thread_of=cid, anchor_id=added[max(0, min(int(t.get("anchor", 0)), len(added) - 1))])
+                    if t.get("done"):  # dopiero po wiadomościach, bo one zdejmują oznaczenie
+                        store.set_done(thread, True)
     return ids
 
 

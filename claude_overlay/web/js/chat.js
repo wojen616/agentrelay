@@ -116,8 +116,12 @@ export class Chat {
     node.signature = signature;
     node.message = m;
     node.files.replaceChildren(...m.attachments.map((a) => attachmentCard(a)));
-    node.threads.replaceChildren(...threads.map((t) => h("button.thread-link", { type: "button", onclick: () => emit("open-thread", { id: t.id }) },
-      t.active ? h("span.pulse") : icon("thread"), h("span.grow", t.title || tr("common.thread")), h("small", t.asking ? tr("thread.asking") : t.unread ? tr("thread.unread") : String(t.count)))));
+    const link = (t) => h("button.thread-link", { type: "button", onclick: () => emit("open-thread", { id: t.id }) },
+      t.active ? h("span.pulse") : icon(t.done ? "check" : "thread"), h("span.grow", t.title || tr("common.thread")), h("small", t.asking ? tr("thread.asking") : t.unread ? tr("thread.unread") : String(t.count)));
+    const done = threads.filter((t) => t.done);
+    const group = done.length ? h("details.thread-done", { open: node.doneOpen }, h("summary", icon("right"), tr("thread.done_group", { count: done.length })), h("div.thread-links", done.map(link))) : null;
+    group?.addEventListener("toggle", () => { node.doneOpen = group.open; });
+    node.threads.replaceChildren(...threads.filter((t) => !t.done).map(link), ...(group ? [group] : []));
     node.threads.hidden = !threads.length;
     node.el.classList.toggle("streaming", m.status === "streaming");
     this.drawStatus(m.id);

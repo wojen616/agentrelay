@@ -97,6 +97,33 @@ def project_chat_delegates_to_threads():
     h.picture("zadanie-watek")
 
 
+def mark_thread_done_and_reopen():
+    total = len(h.app.store.threads(h.app.current))
+    links = "document.querySelectorAll('main .thread-links > .thread-link').length"
+    before = js(links)
+    wait("!document.querySelector('.side .thread-mark').disabled", "wątek wolny")
+    js("document.querySelector('.side .thread-mark').click()")
+    wait("document.querySelector('.side .thread-mark.on')", "oznaczony")
+    wait("document.querySelector('main .thread-done .thread-link')", "grupa zakończonych pod wiadomością")
+    assert js(links) == before and not js("document.querySelector('main .thread-done').open")
+    js("document.querySelector('main .threads').click()")
+    wait("document.querySelector('.menu .fold')", "grupa w menu")
+    visible = "[...document.querySelectorAll('.menu .menu-item')].filter(e => e.offsetParent).length"
+    closed = js(visible)
+    assert closed == total - 1 + 2, "nowy wątek, aktywne i zwinięta grupa"
+    js("document.querySelector('.menu .fold').click()")
+    assert js(visible) == closed + 1
+    h.picture("zakonczone")
+    js("document.querySelector('.menu-shade').dispatchEvent(new PointerEvent('pointerdown'))")
+    js("document.querySelector('.side .thread-mark').click()")
+    wait("!document.querySelector('main .thread-done')", "przywrócony")
+    js("document.querySelector('.side .thread-mark').click()")
+    wait("document.querySelector('main .thread-done')", "znów zakończony")
+    write(".side", "wracam")
+    wait("!document.querySelector('main .thread-done')", "wiadomość przywraca wątek")
+    h.until(lambda: not h.app.engine.active(), "koniec")
+
+
 def no_notification_when_watched_and_overlay():
     js("document.querySelectorAll('.toast').forEach(t => t.remove())")
     write(".side", "trzecie")

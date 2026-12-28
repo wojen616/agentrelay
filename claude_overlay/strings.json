@@ -276,6 +276,11 @@
  "thread.close": ["Zamknij wątek (Esc)", "Close thread (Esc)"],
  "thread.delete_title": ["Usunąć wątek?", "Delete thread?"],
  "thread.delete_text": ["Zniknie z tego czatu na stałe.", "It will be removed from this chat permanently."],
+ "thread.mark_done": ["Oznacz jako zakończony", "Mark as done"],
+ "thread.reopen": ["Przywróć do aktywnych", "Move back to active"],
+ "thread.done_group": ["Zakończone ({count})", "Done ({count})"],
+ "store.only_threads_done": ["Zakończyć można tylko wątek", "Only a thread can be marked as done"],
+ "api.thread_busy": ["Wątek jeszcze pracuje", "The thread is still working"],
 
  "code.text": ["tekst", "text"],
  "code.copy": ["Kopiuj kod", "Copy code"],
