@@ -86,6 +86,10 @@ In a project the main chat is for talking and handing out work. Claude sends eac
 
 Each thread is a separate session, so project tasks use up your plan limit faster.
 
+## When the limit runs out
+
+A reply that hits your plan limit waits until the limit resets and then resumes by itself where it stopped. Below it you can **cancel** that or **resume right away**; a new message in the same chat also replaces the waiting work. The waiting state is stored in the database, so it survives closing the overlay and powering off the device. Work only resumes while the overlay is running (autostart, off by default, takes care of that after a reboot). Permissions work as usual: a request waits for you, and an automatically resumed reply takes no screenshots.
+
 ## Queue and interjections
 
 You can keep typing while Claude is still answering:

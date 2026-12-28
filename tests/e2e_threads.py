@@ -124,6 +124,22 @@ def mark_thread_done_and_reopen():
     h.until(lambda: not h.app.engine.active(), "koniec")
 
 
+def limit_holds_the_thread_until_resumed():
+    blocked = fake.parent / "limit.json"  # atrapa „wyczerpuje” limit, póki ten plik istnieje
+    blocked.write_text(json.dumps({"resets": 2_000_000_000}))
+    write(".side", "praca przy limicie")
+    wait("document.querySelector('.side .limit-wait')", "status czekania w wątku")
+    wait("document.querySelector('main .thread-link')?.closest('.message') && document.querySelector('main').textContent.includes('czeka na limit')", "oznaczenie w głównym")
+    h.picture("limit")
+    js("document.querySelector('.side .limit-wait .button:not(.primary)').click()")
+    wait("document.querySelector('.side .limit-wait')?.textContent.includes('anulowane')", "anulowane")
+    blocked.unlink()
+    js("document.querySelector('.side .limit-wait .primary').click()")
+    wait("!document.querySelector('.side .limit-wait')", "wznowione")
+    h.until(lambda: not h.app.engine.active(), "koniec")
+    assert not h.app.store.waits()
+
+
 def no_notification_when_watched_and_overlay():
     js("document.querySelectorAll('.toast').forEach(t => t.remove())")
     write(".side", "trzecie")

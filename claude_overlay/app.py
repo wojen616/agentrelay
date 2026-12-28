@@ -96,6 +96,7 @@ class App(QObject):
         self.trigger("full" if self.game_mode and command == "hidden" else command)
         if command == "hidden":
             QTimer.singleShot(1500, lambda: self.windows.get("overlay"))  # pierwsze Ctrl+Space ma być natychmiastowe
+        self.engine.start_waiting()
         QTimer.singleShot(8000, lambda: self.background(self._housekeeping))
         self.background(self._refresh_models)
 
@@ -220,6 +221,8 @@ class App(QObject):
         except KeyError:  # wątek usunięty w międzyczasie
             return
         what = {"done": tr("note.done"), "error": tr("note.error")}.get(status)  # zatrzymanie to decyzja użytkownika
+        if status == "error" and (self.engine.waiting(cid) or {}).get("resume_at"):
+            what = tr("note.waiting")
         if what and self._notify_thread(cid, what):
             self.unread.add(cid)
 
@@ -331,6 +334,7 @@ class App(QObject):
                 shutil.copytree(staged / "attachments", current / "attachments", dirs_exist_ok=True) if (staged / "attachments").exists() else None
             finally:
                 self.open_store()
+        self.engine.queue.clear()
         self._reloaded()
 
     def move_data(self, parent: Path) -> str:

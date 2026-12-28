@@ -67,6 +67,10 @@ W projekcie główny czat służy do rozmowy i rozdzielania pracy. Claude zleca 
 
 Każdy wątek to osobna sesja, więc zadania w projekcie szybciej zużywają limit planu.
 
+## Gdy skończy się limit
+
+Odpowiedź, której zabrakło limitu planu, czeka do godziny jego odnowienia i wtedy sama się wznawia w tym samym miejscu. Pod nią możesz to **anulować** albo **wznowić od razu**; nowa wiadomość w tej rozmowie też zastępuje czekającą pracę. Czekanie jest zapisane w bazie, więc przetrwa zamknięcie nakładki i wyłączenie urządzenia. Wznowienie następuje tylko przy uruchomionej nakładce (po włączeniu urządzenia zadba o to autostart, domyślnie wyłączony). Zgody działają jak zwykle: prośba czeka na ciebie, a automatycznie wznowiona odpowiedź nie robi zrzutów ekranu.
+
 ## Folder projektu
 
 W oknie projektu możesz wskazać **folder z plikami**. W rozmowach i wątkach tego projektu Claude pracuje w nim zamiast w folderze roboczym z ustawień. Działa z modelami „plan” po włączeniu dostępu do plików i poleceń. To folder startowy, a nie piaskownica: o dostępie poza nim decydują te same zgody co zwykle.

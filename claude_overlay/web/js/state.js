@@ -11,7 +11,7 @@ class Pane {
   }
 
   blank(pending = {}) {
-    return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, queue: [], threads: [],
+    return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, wait: null, queue: [], threads: [],
       pending: { model: null, project_id: null, params: {}, ...pending } }; // ustawienia rozmowy, której jeszcze nie ma w bazie
   }
 
@@ -36,7 +36,7 @@ class Pane {
     const changed = this.id !== id;
     data.messages.forEach(merge);
     data.active ? state.active.add(id) : state.active.delete(id);
-    Object.assign(this, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask, queue: data.queue, threads: data.threads });
+    Object.assign(this, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask, wait: data.wait, queue: data.queue, threads: data.threads });
     if (changed) { this.draft = data.draft; if (this.main) call("app.set_current", { id }); }
     this.emit("chat", { changed });
   }

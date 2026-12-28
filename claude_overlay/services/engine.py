@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import time
 import uuid
@@ -24,12 +25,32 @@ log = logging.getLogger(__name__)
 CONTINUE_PROMPT = "Kontynuuj swoją poprzednią odpowiedź dokładnie od miejsca, w którym się urwała. Nie powtarzaj wcześniejszej treści i nie dodawaj wstępu."
 THREAD_NOTE = ("[To wątek poboczny otwarty z głównego czatu. Wcześniejsze tury to główny czat (tylko kontekst), a odpowiedzi "
                "w tym wątku do niego nie trafiają. Główny czat może w tym czasie pracować dalej, więc nie przejmuj jego zadań bez prośby.]")
+RESUME_PROMPT = ("[Aplikacja wznawia pracę przerwaną przez wyczerpany limit albo zamknięcie aplikacji. To, co zdążyłeś napisać, jest powyżej "
+                 "i użytkownik to widzi, więc nie powtarzaj tego; dokończ zadanie.]")
+RESUME_ACTIONS = ("Działania rozpoczęte przed przerwą (bez wyników; ostatnie mogło się nie dokończyć, a część mogła zostać odrzucona). Zanim "
+                  "którekolwiek powtórzysz, sprawdź obecny stan plików, repozytorium i procesów:")
+RESUME_TASKS = "Te wątki są już zapisane i powstaną same po tej odpowiedzi, nie zlecaj ich ponownie:"
+ACTION = re.compile(r"^⚙ `(.*)`$", re.MULTILINE)  # wpisy dziennika działań w toku rozumowania
+WAIT_POLL = 5.0  # krótkie drzemki i porównanie z zegarem: minutnik asyncio stoi, gdy urządzenie śpi
+RESET_MARGIN = 15  # sekundy po zapowiedzianej godzinie odnowienia
+UNKNOWN_RESET = 15 * 60
+RETRIES = 8  # po wznowieniu: brak sieci po wybudzeniu i podobne
+API_LIMIT_RETRIES = 5  # zapytanie większe niż limit na minutę nie przejdzie nigdy
 UI_INTERVAL = 0.04
 SAVE_INTERVAL = 1.0
 
 
 class Busy(RuntimeError):
     pass
+
+
+def resume_prompt(thinking: str, tasks: list[tuple[str, str]]) -> str:
+    parts = [RESUME_PROMPT]
+    if actions := ACTION.findall(thinking):
+        parts.append("\n".join([RESUME_ACTIONS, *(f"- {a}" for a in actions)]))
+    if tasks:
+        parts.append("\n".join([RESUME_TASKS, *(f"- {title}" for title, _ in tasks)]))
+    return "\n\n".join(parts)
 
 
 class Engine:
@@ -51,12 +72,18 @@ class Engine:
         self.delegations: dict[str, list[tuple[str, str]]] = {}  # zadania z odpowiedzi, jeszcze bez wątków
         self.reports: dict[str, list[tuple[str, str]]] = {}  # wyniki wątków czekające, aż główny czat skończy
         self._posting = threading.RLock()  # wynik wątku nie może wejść w środek rozpoczynanej tury
+        self.closing = False  # przerwanie przy zamykaniu to nie decyzja użytkownika
+        self._watch: Any = None  # pilnowanie godzin wznowienia
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, name="engine", daemon=True)
         self.thread.start()
 
     def bind(self, store: Store, media: Media) -> None:
         self.store, self.media = store, media
+        # Wiadomości z kolejki rozmów czekających na limit przeżywają zamknięcie. Bazę czytamy przed wzięciem blokady.
+        queued = {w["conversation_id"]: w["queue"] for w in store.waits() if w["queue"]}
+        with self._lock:
+            self.queue.update(queued)
 
     def _run(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -82,12 +109,19 @@ class Engine:
                 raise Busy(tr("engine.busy"))
             self._reserved.add(cid)
 
+    def _launch(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
+        def launch() -> None:
+            task = self.tasks[cid] = self.loop.create_task(self._generate(cid, parent, mid, model, held, auto))
+            task.add_done_callback(lambda _: self._release(cid, mid))
+        self.loop.call_soon_threadsafe(launch)
+
     def _start(self, cid: str, prepare: Callable[[], str]) -> dict:
         """Rezerwuje rozmowę, zapisuje dane wejściowe i dopiero potem rusza z siecią."""
         self._reserve(cid)
         try:
             with self._posting:
                 parent = prepare()
+                self.store.drop_wait(cid)  # nowe polecenie użytkownika zastępuje czekającą pracę
                 conv = self.store.conversation(cid)
                 model = conv["model"] or self.config["claude.model"]
                 reply = self.store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
@@ -95,11 +129,7 @@ class Engine:
             with self._lock:
                 self._reserved.discard(cid)
             raise
-
-        def launch() -> None:
-            task = self.tasks[cid] = self.loop.create_task(self._generate(cid, parent, reply["id"], model))
-            task.add_done_callback(lambda _: self._release(cid, reply["id"]))
-        self.loop.call_soon_threadsafe(launch)
+        self._launch(cid, parent, reply["id"], model)
         return reply
 
     def send(self, cid: str, text: str, attachments: list[str]) -> dict:
@@ -125,12 +155,110 @@ class Engine:
             raise ValueError(tr("engine.nothing_to_continue"))
         return self._start(cid, lambda: self.store.add_message(cid, "user", CONTINUE_PROMPT, leaf["id"], kind="continue")["id"])
 
+    # ---- czekanie na odnowienie limitu ------------------------------------------
+    def start_waiting(self) -> None:
+        """Pilnuje godzin wznowienia, także tych sprzed ponownego uruchomienia."""
+        async def watch() -> None:
+            while True:
+                try:
+                    self.wake()
+                except Exception:  # np. chwilowo zamknięta baza przy przywracaniu kopii
+                    log.exception("Nie sprawdzono czekających zadań")
+                await asyncio.sleep(WAIT_POLL)
+        self._watch = self.submit(watch())
+
+    def wake(self) -> None:
+        if self.closing:
+            return
+        now = time.time()
+        for w in self.store.waits():
+            if w["resume_at"] is not None and w["resume_at"] <= now and w["conversation_id"] not in self.active():
+                try:
+                    self._resume_held(w["conversation_id"], auto=True)
+                except Busy:
+                    pass
+                except Exception:
+                    log.exception("Nie wznowiono czekającej pracy")
+                    self.store.update_wait(w["conversation_id"], resume_at=None)
+                    self._wait_changed(w["conversation_id"])
+
+    def waiting(self, cid: str) -> dict | None:
+        """Stan czekania dla interfejsu; w trakcie wznowionej odpowiedzi go nie ma."""
+        w = self.store.wait(cid)
+        if not w or cid in self.active():
+            return None
+        return {"message": w["message_id"], "resume_at": w["resume_at"], "reason": w["reason"]}
+
+    def resume_now(self, cid: str) -> None:
+        if not self.store.wait(cid):
+            raise ValueError(tr("engine.nothing_waiting"))
+        self._resume_held(cid, auto=False)
+
+    def cancel_wait(self, cid: str) -> None:
+        """Koniec automatu; ręczne wznowienie zostaje."""
+        self.store.update_wait(cid, resume_at=None)
+        self._wait_changed(cid)
+
+    def drop_wait(self, cid: str) -> None:
+        self.store.drop_wait(cid)
+        self._wait_changed(cid)
+
+    def _wait_changed(self, cid: str) -> None:
+        self.emit("thread", {"conversation": cid})
+        if parent := self.store.conversation(cid)["thread_of"]:
+            self.emit("thread", {"conversation": parent})
+
+    def _resume_held(self, cid: str, auto: bool) -> None:
+        """Dopisuje ciąg dalszy do tej samej odpowiedzi, której zabrakło limitu."""
+        self._reserve(cid)
+        try:
+            with self._posting:
+                held = self.store.wait(cid)
+                if not held:
+                    raise ValueError(tr("engine.nothing_waiting"))
+                reply = self.store.message(held["message_id"])
+                # Model z przerwanej odpowiedzi: zmiana domyślnego nie może bez wiedzy użytkownika uruchomić płatnego API.
+                model = reply["model"] or self.config["claude.model"]
+                held["attempts"] += 1  # przed startem: liczy się także próba przerwana awarią
+                with self.store.tx():
+                    self.store.update_wait(cid, attempts=held["attempts"])
+                    self.store.update_message(reply["id"], status="streaming", error=None, stop_reason=None)
+        except BaseException:
+            with self._lock:
+                self._reserved.discard(cid)
+            raise
+        self._launch(cid, reply["parent_id"], reply["id"], model, held, auto)
+
+    def _hold(self, cid: str, mid: str, pid: str, result: dict, held: dict | None, tasks: list) -> None:
+        """Po każdej odpowiedzi: czekać, spróbować później czy zapomnieć."""
+        error = result.get("error") or {}
+        attempts = held["attempts"] if held else 0
+        now = time.time()
+        resume_at = reason = None
+        if result.get("status") == "error" and error.get("kind") == "rate_limit":
+            if pid == "plan":
+                if error.get("resets"):
+                    reason, resume_at = "limit", max(error["resets"] + RESET_MARGIN, now + 60 * min(attempts, 30))
+                else:
+                    reason, resume_at = "unknown", now + UNKNOWN_RESET
+            elif error.get("retry_after") and attempts < API_LIMIT_RETRIES:
+                reason, resume_at = "limit", now + max(error["retry_after"], 5)
+        elif held and result.get("status") == "error" and error.get("retryable") and attempts < RETRIES:
+            reason, resume_at = "retry", now + min(30 * 2 ** attempts, 1800)
+        if resume_at is not None:
+            with self._lock:
+                queue = list(self.queue.get(cid, []))
+            self.store.save_wait(cid, mid, resume_at, reason, attempts, tasks, queue)
+        elif held and not (self.closing and result.get("status") != "done"):
+            self.store.drop_wait(cid)
+
     # ---- kolejka i wtrącenia ---------------------------------------------------
     def queued(self, cid: str) -> list[dict]:
         with self._lock:
             return [dict(i) for i in self.queue.get(cid, [])]
 
     def _queue_changed(self, cid: str) -> None:
+        self.store.update_wait(cid, queue=self.queued(cid))  # bez czekania na limit nie ma czego zapisać
         self.emit("queue", {"conversation": cid, "items": self.queued(cid)})
 
     def enqueue(self, cid: str, text: str, attachments: list[str]) -> None:
@@ -237,6 +365,11 @@ class Engine:
             log.warning("Nie wszystkie zadania zakończyły się na czas")
 
     def shutdown(self) -> None:
+        if not self.thread.is_alive():
+            return
+        self.closing = True
+        if self._watch:
+            self._watch.cancel()
         self.stop_all()
         for p in self.providers.values():
             try:
@@ -255,8 +388,10 @@ class Engine:
         self.tasks.pop(cid, None)
         self.live.pop(mid, None)
         left = self.undelivered.pop(cid, {})
-        if self.store.message(mid)["status"] == "streaming":
-            self.store.update_message(mid, status="stopped")
+        if self.store.message(mid)["status"] == "streaming":  # zadanie nie zdążyło ruszyć
+            self.store.update_message(mid, status="interrupted" if self.closing else "stopped")
+            if not self.closing:
+                self.store.drop_wait(cid)
         reply = self.store.message(mid)
         with self._lock:
             self.inboxes.pop(cid, None)
@@ -340,16 +475,23 @@ class Engine:
                        effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],
                        fallback=self.config["claude.fallback"])
 
-    async def _generate(self, cid: str, parent: str, mid: str, model: str) -> None:
-        text: list[str] = []
-        thinking: list[str] = []
+    async def _generate(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
+        prior = self.store.message(mid) if held else {"text": "", "thinking": ""}
+        text: list[str] = [prior["text"]] if prior["text"] else []
+        thinking: list[str] = [prior["thinking"]] if prior["thinking"] else []
+        gap = {"text": bool(text), "thinking": bool(thinking)}  # ciąg dalszy zaczyna nowy akapit
         pending = {"text": "", "thinking": ""}
-        sent = {"text": 0, "thinking": 0}  # pozycje w jednostkach UTF-16, jak długość napisu w JavaScript
+        length = lambda part: len(part.encode("utf-16-le", "surrogatepass")) // 2
+        sent = {"text": length(prior["text"]), "thinking": length(prior["thinking"])}  # pozycje w jednostkach UTF-16, jak długość napisu w JavaScript
+        tasks = [tuple(t) for t in held["tasks"]] if held else []  # zlecenia sprzed przerwy
+        pid, delegator = "", None
         last_ui = last_save = time.monotonic()
         self.emit("generation", {"conversation": cid, "message": mid, "state": "started"})
 
         def add(kind: str, part: str) -> None:
             if part:
+                if gap[kind]:
+                    gap[kind], part = False, "\n\n" + part.lstrip("\n")
                 (text if kind == "text" else thinking).append(part)
                 pending[kind] += part
 
@@ -358,7 +500,7 @@ class Engine:
                 self.live[mid] = {"text": "".join(text), "thinking": "".join(thinking)}
                 self.emit("delta", {"conversation": cid, "message": mid, **pending, "at": dict(sent)})
                 for k, part in pending.items():
-                    sent[k] += len(part.encode("utf-16-le", "surrogatepass")) // 2
+                    sent[k] += length(part)
                 pending.update(text="", thinking="")
 
         async def ticker() -> None:  # końcówka porcji nie może czekać na następny token
@@ -373,7 +515,13 @@ class Engine:
             if pid == "anthropic":
                 await asyncio.to_thread(self.vault.get, pid)  # ewentualne okno odblokowania nie może wstrzymać pętli
             for attempt in range(2):
-                request = await asyncio.to_thread(self.build_request, cid, parent, model)
+                # Gdy przed przerwą coś powstało, model dostaje to razem z listą działań; inaczej zwykłe ponowienie.
+                resumed = bool(held) and bool(prior["text"] or ACTION.search(prior["thinking"]) or tasks)
+                request = await asyncio.to_thread(self.build_request, cid, mid if resumed else parent, model)
+                if resumed:
+                    request.turns.append(Turn("user", resume_prompt(prior["thinking"], tasks)))
+                if auto:  # pod nieobecność użytkownika nie robimy zrzutów jego ekranu
+                    request.system = request.system.replace(look.PROMPT, "").strip()
                 request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
                 if pid == "plan":
                     request.inbox = asyncio.Queue()
@@ -417,6 +565,8 @@ class Engine:
                         elif event.type == "tool":  # dziennik działań trafia do toku rozumowania, nie do treści odpowiedzi
                             add("thinking", f"\n\n⚙ `{event.text}`\n\n")
                             flush()
+                            # Od razu na dysk: po nagłym wyłączeniu wznowienie musi wiedzieć, co już ruszyło.
+                            self.store.update_message(mid, text="".join(text), thinking="".join(thinking))
                             self.emit("phase", {"conversation": cid, "message": mid, "text": f"tool:{event.text}"})
                         elif event.type in ("phase", "notice"):
                             self.emit(event.type, {"conversation": cid, "message": mid, "text": event.text})
@@ -430,8 +580,8 @@ class Engine:
                 if delegator:
                     add("text", delegator.rest())
                 if not watcher or not watcher.found:
-                    if delegator and delegator.tasks:
-                        self.delegations[mid] = delegator.tasks
+                    if found := tasks + (delegator.tasks if delegator else []):
+                        self.delegations[mid] = found
                         if not "".join(text).strip():
                             add("text", tr("engine.delegating"))
                     break
@@ -462,8 +612,14 @@ class Engine:
         finally:
             tick.cancel()
             flush()
+            if "status" not in result or self.closing and result["status"] == "stopped":
+                result["status"] = "interrupted"
+            if held and prior["text"] and result["status"] == "done":
+                result.update(blocks=None, prefix_hash=None)  # bloki mają tylko ciąg dalszy; historia bierze pełny tekst
             try:
-                self.store.update_message(mid, text="".join(text), thinking="".join(thinking), **(result if "status" in result else {"status": "interrupted"}))
+                with self.store.tx():  # stan odpowiedzi i czekanie zapisują się razem
+                    self.store.update_message(mid, text="".join(text), thinking="".join(thinking), **result)
+                    self._hold(cid, mid, pid, result, held, tasks + (delegator.tasks if delegator else []))
             except Exception:
                 log.exception("Nie zapisano końcowego stanu odpowiedzi")
 

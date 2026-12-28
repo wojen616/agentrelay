@@ -111,13 +111,13 @@ export class Chat {
     node.thinking = m.thinking;
     node.think.hidden = hideThinking(node.thinking);
     const threads = this.pane.threads.filter((t) => t.anchor_id === m.id);
-    const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id]);
+    const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id, this.pane.wait]);
     if (signature === node.signature) return;
     node.signature = signature;
     node.message = m;
     node.files.replaceChildren(...m.attachments.map((a) => attachmentCard(a)));
     const link = (t) => h("button.thread-link", { type: "button", onclick: () => emit("open-thread", { id: t.id }) },
-      t.active ? h("span.pulse") : icon(t.done ? "check" : "thread"), h("span.grow", t.title || tr("common.thread")), h("small", t.asking ? tr("thread.asking") : t.unread ? tr("thread.unread") : String(t.count)));
+      t.active ? h("span.pulse") : icon(t.done ? "check" : "thread"), h("span.grow", t.title || tr("common.thread")), h("small", t.asking ? tr("thread.asking") : t.waiting && !t.active ? tr("thread.waiting") : t.unread ? tr("thread.unread") : String(t.count)));
     const done = threads.filter((t) => t.done);
     const group = done.length ? h("details.thread-done", { open: node.doneOpen }, h("summary", icon("right"), tr("thread.done_group", { count: done.length })), h("div.thread-links", done.map(link))) : null;
     group?.addEventListener("toggle", () => { node.doneOpen = group.open; });
@@ -144,6 +144,9 @@ export class Chat {
       if (this.pane.ask?.message === id) parts.push(this.askCard(this.pane.ask));
       else if (this.phase?.startsWith("tool:")) parts.push(h("span.pulse"), h("span.activity", this.phase.slice(5)));
       else if (!node.text) parts.push(h("span.pulse"), this.phase === "look" ? tr("chat.looking") : this.phase === "thinking" ? tr("chat.thinking") : tr("chat.waiting"));
+    } else if (this.pane.wait?.message === id) {
+      if (m.error) parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message)));
+      parts.push(this.waitCard(this.pane.wait));
     } else if (m.error) {
       parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message, m.error.request_id && h("small", tr("chat.request_id", { id: m.error.request_id })))));
       if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", "claude") }, tr("chat.connection_settings")));
@@ -162,6 +165,14 @@ export class Chat {
       h("div.actions", answer(tr("ask.deny"), "deny"), answer(tr("ask.always"), "always"), answer(tr("ask.allow"), "allow", "primary")));
   }
 
+  /** Praca wstrzymana przez limit: kiedy ruszy sama i jak nią sterować. */
+  waitCard(w) {
+    const id = this.pane.id, button = (label, method, cls = "") => h("button.button.small", { type: "button", class: cls, onclick: act(() => call(method, { id })) }, label);
+    const key = !w.resume_at ? "wait.paused" : { limit: "wait.auto", unknown: "wait.unknown", retry: "wait.retry" }[w.reason];
+    return h("div.approval.limit-wait", { role: "status" }, h("span", tr(key, { when: w.resume_at ? time(w.resume_at) : "" })),
+      h("div.actions", w.resume_at ? button(tr("wait.cancel"), "chat.cancel_wait") : null, button(tr("wait.now"), "chat.resume_now", "primary")));
+  }
+
   drawTools(node, m, last) {
     const cid = this.pane.id, items = [];
     if (m.variants.length > 1) {
@@ -178,7 +189,7 @@ export class Chat {
           if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), tr("common.open_thread")));
         } else items.push(iconButton("retry", tr("chat.retry"), act(() => call("chat.retry", { id: cid, message: m.id }))));
         const unfinished = ["stopped", "interrupted", "error"].includes(m.status) || m.stop_reason === "max_tokens";
-        if (last && unfinished && m.text) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), tr("chat.continue")));
+        if (last && unfinished && m.text && this.pane.wait?.message !== m.id) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), tr("chat.continue")));
       }
       items.push(iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
         this.pane.main && { icon: "thread", label: tr("chat.reply_in_thread"), run: () => emit("new-thread", m.id) },

@@ -31,7 +31,20 @@ with open(os.path.join(here, "calls.jsonl"), "a") as f:
 last = message["content"][-1]["text"]
 out(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY" if "KLUCZ" in last else "none")
 limit = {"status": "rejected" if "LIMIT" in last else "allowed", "resetsAt": 1798424400, "unifiedWindows": {"five_hour": {"utilization": .44, "resetsAt": 1798424400}, "seven_day": {"utilization": .07, "resetsAt": 1798725600}}}
-if "LIMIT" in last:
+blocked = os.path.join(here, "limit.json")  # test „wyczerpuje” limit plikiem i usuwa go, gdy ma się odnowić
+if os.path.exists(blocked):
+    with open(blocked) as f:
+        spec = json.load(f)
+    if spec.get("partial"):  # limit kończy się w środku pracy: po tekście i rozpoczętym działaniu
+        ev = lambda **e: out(type="stream_event", event=e, parent_tool_use_id=None)
+        ev(type="content_block_start", index=0, content_block={"type": "text"})
+        ev(type="content_block_delta", index=0, delta={"type": "text_delta", "text": spec.get("text", "Zaczynam. ")})
+        out(type="assistant", parent_tool_use_id=None, message={"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "git commit"}}]})
+        if spec.get("hang"):
+            time.sleep(60)
+    out(type="rate_limit_event", rate_limit_info={"status": "rejected", "resetsAt": spec["resets"]})
+    out(type="result", is_error=True, api_error_status=429, result="limit")
+elif "LIMIT" in last:
     out(type="rate_limit_event", rate_limit_info=limit)
     out(type="result", is_error=True, api_error_status=429, result="limit")
 elif "LOGIN" in last:

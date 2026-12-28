@@ -52,9 +52,9 @@ class Event:
 
 
 class ProviderError(Exception):
-    def __init__(self, kind: str, message: str, *, retryable: bool = False, request_id: str | None = None, retry_after: float | None = None):
+    def __init__(self, kind: str, message: str, *, retryable: bool = False, request_id: str | None = None, retry_after: float | None = None, resets: float | None = None):
         super().__init__(message)
-        self.info = {"kind": kind, "message": message, "retryable": retryable, "request_id": request_id, "retry_after": retry_after}
+        self.info = {"kind": kind, "message": message, "retryable": retryable, "request_id": request_id, "retry_after": retry_after, "resets": resets}
 
 
 class Provider(ABC):

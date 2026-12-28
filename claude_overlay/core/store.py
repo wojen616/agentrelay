@@ -120,7 +120,8 @@ class Store:
 
     def threads(self, cid: str) -> list[dict]:
         """Wątki rozmowy od najstarszego; puste (bez wiadomości) się nie liczą."""
-        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,c.done,count(m.id) AS count FROM conversations c
+        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,c.done,count(m.id) AS count,
+            EXISTS(SELECT 1 FROM waits w WHERE w.conversation_id=c.id AND w.resume_at IS NOT NULL) AS waiting FROM conversations c
             JOIN messages m ON m.conversation_id=c.id AND m.kind!='continue' WHERE c.thread_of=? GROUP BY c.id ORDER BY c.created_at""", cid)
 
     def set_done(self, cid: str, done: bool) -> None:
@@ -241,6 +242,34 @@ class Store:
         with self.tx() as con:
             con.execute("UPDATE conversations SET leaf_id=? WHERE id=?", (leaf, cid))
 
+    # ---- czekanie na limit ---------------------------------------------------
+    def waits(self) -> list[dict]:
+        rows = self._all("SELECT * FROM waits ORDER BY resume_at")
+        for row in rows:
+            row.update(tasks=json.loads(row["tasks"]), queue=json.loads(row["queue"]))
+        return rows
+
+    def wait(self, cid: str) -> dict | None:
+        row = self._one("SELECT * FROM waits WHERE conversation_id=?", cid)
+        if row:
+            row.update(tasks=json.loads(row["tasks"]), queue=json.loads(row["queue"]))
+        return row
+
+    def save_wait(self, cid: str, mid: str, resume_at: float | None, reason: str, attempts: int, tasks: list, queue: list) -> None:
+        with self.tx() as con:
+            con.execute("INSERT OR REPLACE INTO waits VALUES(?,?,?,?,?,?,?)", (cid, mid, resume_at, reason, attempts, _dump(tasks), _dump(queue)))
+
+    def update_wait(self, cid: str, **changes: Any) -> None:
+        assert set(changes) <= {"resume_at", "attempts", "queue"}
+        values = [_dump(v) if k == "queue" else v for k, v in changes.items()]
+        with self.tx() as con:
+            con.execute(f"UPDATE waits SET {','.join(k + '=?' for k in changes)} WHERE conversation_id=?", values + [cid])
+
+    def drop_wait(self, cid: str | None = None) -> None:
+        """Bez `cid` usuwa wszystkie."""
+        with self.tx() as con:
+            con.execute("DELETE FROM waits" + (" WHERE conversation_id=?" if cid else ""), (cid,) if cid else ())
+
     # ---- wyszukiwanie --------------------------------------------------------
     def search(self, query: str, limit: int = 60) -> list[dict]:
         words = re.findall(r"\w+", db.fold(query))
@@ -334,6 +363,7 @@ class Store:
 
     def orphan_attachments(self, older_than: float) -> list[dict]:
         used = {a for d in self._all("SELECT attachments FROM drafts") for a in json.loads(d["attachments"])}
+        used |= {a for w in self.waits() for item in w["queue"] for a in item["attachments"]}
         rows = self._all("""SELECT * FROM attachments a WHERE created_at<? AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE attachment_id=a.id)
                             AND NOT EXISTS(SELECT 1 FROM project_files WHERE attachment_id=a.id)""", older_than)
         return [r for r in rows if r["id"] not in used]

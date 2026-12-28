@@ -75,7 +75,7 @@ def chat_open(app: App, id: str) -> dict:
     live, active = dict(app.engine.live), id in app.engine.active()
     messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in s.thread(id)]
     return {"conversation": s.conversation(id), "messages": messages, "active": active, "draft": s.draft(id), "usage": s.usage_total(id),
-            "ask": app.engine.pending(id), "queue": app.engine.queued(id), "threads": threads(app, id)}
+            "ask": app.engine.pending(id), "wait": app.engine.waiting(id), "queue": app.engine.queued(id), "threads": threads(app, id)}
 
 
 def threads(app: App, cid: str) -> list[dict]:
@@ -97,6 +97,8 @@ def thread_done(app: App, id: str, done: bool) -> None:
     if done and id in app.engine.active():
         raise ValueError(tr("api.thread_busy"))
     app.store.set_done(id, done)
+    if done:  # zakończony wątek nie powinien sam wrócić do pracy
+        app.engine.drop_wait(id)
     app.emit("thread", {"conversation": app.store.conversation(id)["thread_of"]})
 
 
@@ -175,6 +177,16 @@ def chat_continue(app: App, id: str) -> None:
 @rpc("chat.stop")
 def chat_stop(app: App, id: str) -> None:
     app.engine.stop(id)
+
+
+@rpc("chat.resume_now")
+def chat_resume_now(app: App, id: str) -> None:
+    app.engine.resume_now(id)
+
+
+@rpc("chat.cancel_wait")
+def chat_cancel_wait(app: App, id: str) -> None:
+    app.engine.cancel_wait(id)
 
 
 @rpc("chat.queue")

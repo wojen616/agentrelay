@@ -206,3 +206,9 @@ def unpack_backup(source: Path, target: Path) -> None:
             raise ValueError(tr("backup.unexpected"))
         z.extractall(target)
     db.check_file(target / "history.sqlite3")
+    con = sqlite3.connect(target / "history.sqlite3", isolation_level=None)
+    try:  # praca czekająca w chwili robienia kopii nie może po przywróceniu ruszyć sama
+        if con.execute("SELECT 1 FROM sqlite_master WHERE name='waits'").fetchone():
+            con.execute("DELETE FROM waits")
+    finally:
+        con.close()

@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -41,6 +42,8 @@ TOOLS_NOTE = ("Działasz w nakładce na pulpicie i masz dostęp do plików oraz 
               "Procesy uruchomione w tle kończą się razem z odpowiedzią.")
 DENIED = "Użytkownik nie zgodził się na to działanie. Nie ponawiaj go i nie obchodź odmowy."
 LINE_LIMIT = 64 * 1024 * 1024
+# Gdyby program nie przysłał `rate_limit_event`: wyczerpany limit planu widać po treści wyniku.
+LIMIT_TEXT = re.compile(r"usage limit reached(?:\|(\d+))?|hit your (?:[\w-]+ )?limit", re.IGNORECASE)
 
 
 def executable() -> str | None:
@@ -246,6 +249,8 @@ class ClaudeCodeProvider(Provider):
             except asyncio.TimeoutError:
                 raise ProviderError("timeout", tr("plan.timeout"), retryable=True) from None
             if not line:
+                if limit and limit.get("status") == "rejected":
+                    raise self.failure({}, limit)
                 raise ProviderError("network", tr("plan.no_answer"), retryable=True)
             try:
                 data = json.loads(line)
@@ -324,10 +329,13 @@ class ClaudeCodeProvider(Provider):
     @staticmethod
     def failure(data: dict, limit: dict | None) -> ProviderError:
         status, detail = data.get("api_error_status"), str(data.get("result") or "")[:300]
-        if status == 429 or limit and limit.get("status") == "rejected":
-            resets = (limit or {}).get("resetsAt")
+        rejected = bool(limit) and limit.get("status") == "rejected"
+        said = LIMIT_TEXT.search(detail)
+        if status == 429 or rejected or said:
+            # `resetsAt` przy przyjętym zapytaniu to koniec okna, nie blokady; wtedy godziny nie znamy.
+            resets = limit.get("resetsAt") if rejected else float(said[1]) if said and said[1] else None
             when = tr("plan.resets", when=time.strftime(tr("plan.resets_format"), time.localtime(resets))) if resets else ""
-            return ProviderError("rate_limit", tr("plan.limit_reached") + when, retryable=True)
+            return ProviderError("rate_limit", tr("plan.limit_reached") + when, retryable=True, resets=resets)
         if status in (401, 403) or "/login" in detail:
             return ProviderError("no_plan", tr("plan.not_logged_in"))
         if status == 404:
