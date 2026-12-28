@@ -53,7 +53,7 @@ export class Sidebar {
     this.tabs = h("div.tabs", { role: "tablist" });
     this.list = h("nav.history", { "aria-label": "Historia rozmów" });
     this.el = h("aside.sidebar",
-      h("div.sidebar-top", h("button.button.primary.grow", { type: "button", onclick: act(() => fresh({ project_id: this.project })) }, icon("plus"), "Nowa rozmowa"),
+      h("div.sidebar-top", h("button.button.primary.grow", { type: "button", onclick: act(() => this.newChat()) }, icon("plus"), "Nowa rozmowa"),
         iconButton("search", "Szukaj w historii", () => emit("search", {}))),
       this.tabs, this.list,
       h("div.sidebar-bottom", h("button.ghost.grow", { type: "button", onclick: () => emit("open-settings") }, icon("settings"), "Ustawienia")));
@@ -84,6 +84,7 @@ export class Sidebar {
       if (project) out.push(h("div.scope", iconButton("left", "Wszystkie rozmowy", () => { this.project = null; this.draw(); }), h("span.grow", project.name), iconButton("settings", "Edytuj projekt", act(() => editProject(project.id)))));
       else out.push(h("section", h("h3", h("span.grow", "Projekty"), iconButton("plus", "Nowy projekt", act(() => editProject()))),
         projects.map((p) => h("button.row", { type: "button", onclick: () => { this.project = p.id; this.draw(); } }, icon("project"), h("span.grow", p.name), h("small", String(p.chats))))));
+      if (project) out.push(this.projectActions(project, items));
       const pinned = items.filter((c) => c.pinned);
       if (pinned.length) out.push(this.section("Przypięte", pinned));
       items = items.filter((c) => !c.pinned);
@@ -97,6 +98,25 @@ export class Sidebar {
     for (const [name, list] of groups) out.push(this.section(name, list));
     if (!items.length && this.filter !== "all") out.push(h("p.muted", "Nic tu jeszcze nie ma."));
     return out;
+  }
+
+  async newChat() {
+    await fresh({ project_id: this.project });
+    emit("picked");
+    document.querySelector("main .composer textarea")?.focus();
+  }
+
+  /** Przyciski w widoku projektu i nowa rozmowa, której nie ma jeszcze w bazie. */
+  projectActions(project, items) {
+    const others = state.lists.conversations.filter((c) => c.project_id !== project.id);
+    const pending = !state.id && state.pending.project_id === project.id;
+    return h("section",
+      h("button.row", { type: "button", onclick: act(() => this.newChat()) }, icon("plus"), h("span.grow", "Nowa rozmowa w projekcie")),
+      others.length ? h("button.row", { type: "button", onclick: (e) => menu(e.currentTarget, others.slice(0, 20).map((c) => ({
+        label: c.title || "Nowa rozmowa", run: () => call("chat.update", { id: c.id, changes: { project_id: project.id } }) }))) },
+        icon("project"), h("span.grow", "Dodaj istniejącą rozmowę…")) : null,
+      pending ? h("div.row-wrap.current", h("button.row", { type: "button", onclick: act(() => this.newChat()) }, h("span.grow", "Nowa rozmowa (napisz wiadomość)"))) : null,
+      !items.length && !pending ? h("p.muted", "W tym projekcie nie ma jeszcze rozmów.") : null);
   }
 
   folder(f, items) {

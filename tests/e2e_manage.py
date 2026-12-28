@@ -54,8 +54,10 @@ def project():
     h.until(lambda: store.projects(), "projekt w bazie")
     h.until(lambda: store.projects()[0]["folder"] == str(OUT), "folder w bazie")
     click("Wiki", ".history button .grow")
-    click("Nowa rozmowa", ".sidebar button")
+    click("Nowa rozmowa w projekcie", ".sidebar button")
     h.wait_js("document.querySelector('.empty h1').textContent === 'Wiki'", "nowa rozmowa w projekcie")
+    h.wait_js("document.querySelector('.history').textContent.includes('napisz wiadomość')", "nowa rozmowa widoczna w projekcie")
+    h.picture("projekt-nowa")
     chat("pytanie projektowe")
     body = h.server.requests[-1]
     assert "Pisz krótko." in body["system"] and "Wersja 7." in body["system"]
