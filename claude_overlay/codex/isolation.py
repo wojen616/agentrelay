@@ -1,0 +1,114 @@
+"""Zadania z zapisem dostają osobne drzewo robocze Git; do plików użytkownika trafiają dopiero po przejrzeniu.
+
+Zmiany są nakładane jako łatka na katalog roboczy (bez commita). Plik z niezapisanymi w Git zmianami użytkownika
+nigdy nie jest nadpisywany: wtedy integracja odmawia i niczego nie rusza.
+"""
+from __future__ import annotations
+
+import fnmatch
+import shutil
+import subprocess
+from pathlib import Path
+
+from ..i18n import tr
+from .detect import environment
+
+# Bez hooków, zewnętrznych narzędzi diff i obserwatora plików: te polecenia mają tylko czytać i przenosić zmiany.
+SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false")
+
+
+class GitError(ValueError):
+    pass
+
+
+def git(folder: str | Path, *args: str, data: bytes | None = None, check: bool = True) -> subprocess.CompletedProcess:
+    done = subprocess.run(["git", "-C", str(folder), *SAFE, *args], input=data, capture_output=True, env=environment(), timeout=120,
+                          stdin=subprocess.DEVNULL if data is None else None)
+    if check and done.returncode:
+        raise GitError(tr("codex.git_failed", detail=done.stderr.decode("utf-8", "replace").strip()[:300]))
+    return done
+
+
+def repo_of(folder: str) -> str | None:
+    """Katalog główny repozytorium z co najmniej jednym commitem albo None."""
+    if not folder or not shutil.which("git") or not Path(folder).is_dir():
+        return None
+    top = git(folder, "rev-parse", "--show-toplevel", check=False)
+    if top.returncode or git(folder, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode:
+        return None
+    return top.stdout.decode().strip()
+
+
+def dirty(repo: str) -> set[str]:
+    """Pliki zmienione, dodane lub nieśledzone, których commit nie zawiera."""
+    raw = git(repo, "status", "--porcelain", "-z", "--untracked-files=all").stdout.decode("utf-8", "surrogateescape").split("\0")
+    out, items = set(), iter(raw)
+    for item in items:
+        if len(item) > 3:
+            out.add(item[3:])
+            if item[0] in "RC":
+                out.add(next(items, ""))
+    return out - {""}
+
+
+def create(repo: str, task: str, base_dir: Path) -> tuple[str, str, str]:
+    """Zwraca (drzewo robocze, gałąź, commit bazowy)."""
+    base_dir.mkdir(parents=True, exist_ok=True)
+    base_dir.chmod(0o700)
+    tree, branch = base_dir / task, f"codex/task-{task}"
+    if tree.exists():
+        remove(repo, str(tree), branch)
+    base = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    git(repo, "worktree", "add", "-q", "-b", branch, str(tree), base)
+    return str(tree), branch, base
+
+
+def changes(tree: str, base: str) -> dict:
+    """Wszystkie zmiany zadania względem commita bazowego, także nowe pliki."""
+    git(tree, "add", "-A")
+    args = ("diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv")
+    names = git(tree, *args, "--name-status", "-z", base).stdout.decode("utf-8", "surrogateescape").split("\0")
+    files = [{"path": path, "status": status} for status, path in zip(names[::2], names[1::2])]
+    return {"files": files, "patch": git(tree, *args, "--binary", base).stdout, "stat": git(tree, *args, "--shortstat", base).stdout.decode().strip()}
+
+
+def within(path: str, scope: list[str]) -> bool:
+    return any(path == s or path.startswith(s.rstrip("/") + "/") or fnmatch.fnmatch(path, s) for s in (x.removeprefix("./") for x in scope))
+
+
+def overlaps(a: list[str], b: list[str]) -> bool:
+    """Czy dwa zakresy plików mogą się nakładać. Pusty zakres oznacza całe repozytorium."""
+    return not a or not b or any(within(x.rstrip("/"), b) for x in a) or any(within(x.rstrip("/"), a) for x in b)
+
+
+def review(repo: str, tree: str, base: str, scope: list[str]) -> dict:
+    """Diff i przeszkody w integracji: konflikty z niezapisanymi zmianami i pliki spoza zakresu."""
+    found = changes(tree, base)
+    paths = [f["path"] for f in found["files"]]
+    conflicts = sorted(dirty(repo) & set(paths))
+    applies = not found["patch"] or git(repo, "apply", "--check", "--whitespace=nowarn", data=found["patch"], check=False).returncode == 0
+    return {"files": found["files"], "stat": found["stat"], "diff": found["patch"].decode("utf-8", "replace"), "conflicts": conflicts,
+            "applies": applies, "outside": [p for p in paths if scope and not within(p, scope)]}
+
+
+def apply(repo: str, tree: str, base: str, scope: list[str], allow_outside: bool = False) -> list[str]:
+    state = review(repo, tree, base, scope)
+    if state["conflicts"]:
+        raise GitError(tr("codex.conflict_dirty", files=", ".join(state["conflicts"][:8])))
+    if state["outside"] and not allow_outside:
+        raise GitError(tr("codex.conflict_scope", files=", ".join(state["outside"][:8])))
+    if not state["files"]:
+        raise GitError(tr("codex.no_changes"))
+    if not state["applies"]:
+        raise GitError(tr("codex.conflict_apply"))
+    git(repo, "apply", "--whitespace=nowarn", data=changes(tree, base)["patch"])
+    return [f["path"] for f in state["files"]]
+
+
+def remove(repo: str, tree: str, branch: str) -> None:
+    if tree:
+        git(repo, "worktree", "remove", "--force", tree, check=False)
+        shutil.rmtree(tree, ignore_errors=True)
+        git(repo, "worktree", "prune", check=False)
+    if branch.startswith("codex/task-"):
+        git(repo, "branch", "-D", branch, check=False)

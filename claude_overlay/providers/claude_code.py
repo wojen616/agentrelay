@@ -78,7 +78,9 @@ def describe(tool: str, args: dict) -> str:
 
 def label(tool: str, args: dict) -> str:
     """Jedna linia do podglądu na żywo i dziennika działań."""
-    what = next((str(args[k]) for k in ("command", "file_path", "notebook_path", "pattern", "url", "query") if args.get(k)), "")
+    if tool.startswith("mcp__"):
+        tool = tool.split("__")[-1].replace("_", " ")
+    what = next((str(args[k]) for k in ("title", "task_id", "command", "file_path", "notebook_path", "pattern", "url", "query") if args.get(k)), "")
     what = " ".join(what.replace("`", "'").split())
     return f"{tool}: {what[:200]}{'…' if len(what) > 200 else ''}" if what else tool
 
@@ -197,6 +199,9 @@ class ClaudeCodeProvider(Provider):
                 *(("--permission-mode", "manual", "--permission-prompts", "host", "--permission-prompt-tool", "stdio") if tools else ("--permission-prompts", "none")),
                 "--thinking-display", "summarized" if req.show_thinking else "omitted",
                 "--model", req.model, "--append-system-prompt" if tools else "--system-prompt", system]
+        if req.mcp:  # serwer typu `sdk` działa także w --safe-mode; o zgody w jego narzędziach pyta sama aplikacja
+            name = req.mcp.name
+            args += ["--mcp-config", json.dumps({"mcpServers": {name: {"type": "sdk", "name": name}}}), "--allowedTools", f"mcp__{name}"]
         return args + (["--effort", req.effort] if req.effort in EFFORTS else [])
 
     # ---- strumień ------------------------------------------------------------
@@ -210,6 +215,8 @@ class ClaudeCodeProvider(Provider):
         if not program:
             raise ProviderError("no_plan", tr("plan.not_installed"))
         payload = self.user_line(await asyncio.to_thread(self.content, request))
+        if request.mcp:
+            payload = json.dumps({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}}).encode() + b"\n" + payload
         tools = self.tools(request)
         folder = self.folder(tools, request.folder)
         process = await asyncio.create_subprocess_exec(
@@ -312,7 +319,10 @@ class ClaudeCodeProvider(Provider):
         ask, reply = data["request"], {"request_id": data["request_id"]}
         if ask.get("subtype") == "can_use_tool":
             allowed = request.approve is not None and await request.approve(ask["tool_name"], ask["input"])
-            reply |= {"subtype": "success", "response": {"behavior": "allow", "updatedInput": ask["input"]} if allowed else {"behavior": "deny", "message": DENIED}}
+            message = allowed if isinstance(allowed, str) else DENIED  # napis: odmowa z podanym powodem
+            reply |= {"subtype": "success", "response": {"behavior": "allow", "updatedInput": ask["input"]} if allowed is True else {"behavior": "deny", "message": message}}
+        elif ask.get("subtype") == "mcp_message" and request.mcp and ask.get("server_name") == request.mcp.name:
+            reply |= {"subtype": "success", "response": {"mcp_response": await request.mcp.handle(ask["message"])}}
         else:
             reply |= {"subtype": "error", "error": "Unsupported request"}
         try:

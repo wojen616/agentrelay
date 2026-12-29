@@ -15,6 +15,7 @@ Python 3.13 + PySide6 + Qt WebEngine + oficjalny SDK `anthropic`. Interfejs to m
 | `services/` | `engine`: generowanie w osobnym wątku asyncio; `api`: metody dostępne dla interfejsu |
 | `desktop/` | okna, KWin, skróty, screenshoty, kontroler, D-Bus, schowek, autostart, Steam |
 | `web/` | interfejs; `vendor/` zawiera marked, highlight.js, KaTeX i DOMPurify wraz z licencjami |
+| `codex/` | opcjonalny moduł OpenAI Codex (opis niżej) |
 | `app.py` | łączy moduły, obsługuje polecenia i zasobnik |
 
 **Nowy dostawca modeli**: klasa z `providers/base.py` (`stream`, `models`, `close`) dopisana do `registry.py`. Identyfikator modelu ma wtedy postać `dostawca:model`.
@@ -52,6 +53,32 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **„Kontynuuj”** to ukryta wiadomość użytkownika, bo obecne modele nie przyjmują zaczętej odpowiedzi asystenta. Z tego samego powodu nie ma „temperatury”; jej rolę pełni wysiłek (`effort`).
 
+## Moduł Codex (`claude_overlay/codex/`)
+
+| Plik | Rola |
+|---|---|
+| `detect` | znalezienie CLI, wersja, stan logowania, App Server; bez zapytań do modelu |
+| `client` | jeden proces `codex app-server`, JSON-RPC po stdio, wznawianie po awarii |
+| `runner` | jedna tura: sandbox, zatwierdzenia, strumień, zatrzymanie, błędy |
+| `chats` | rozmowy Chat i Prompt Workshop |
+| `tasks` | kolejka zleceń: zależności, priorytety, limit równoległych, limity konta, zgody, ponawianie |
+| `isolation` | drzewa robocze Git, diff, scalenie |
+| `permissions`, `context`, `usage`, `store` | autonomia, treść zlecenia, limity konta, tabele `codex_*` |
+| `bridge` | narzędzia dla Claude (MCP) |
+| `service`, `api` | cykl życia i metody dla interfejsu |
+
+**App Server zamiast `codex exec` i SDK.** To udokumentowany interfejs dla aplikacji (https://learn.chatgpt.com/docs/app-server): sesje, strumień, przerwanie tury, limity konta i prośby o zgodę w jednym połączeniu. `exec` nie daje zgód ani limitów, a SDK wymaga Node.
+
+**Uprawnienia daje protokół, nie prompt.** W rozmowach sandbox jest tylko do odczytu, zatwierdzanie `never`, a narzędzia poleceń wyłączone przez `features.*`. Zadania mają `read-only` albo `workspace-write` bez sieci; prośby o więcej trafiają do użytkownika, a nieobsłużone są odmową. Wyłączone są też łączniki, wtyczki, hooki i wieloagentowość.
+
+**Narzędzia dla Claude** to serwer MCP typu `sdk`, obsługiwany przez protokół sterujący `claude -p` po tym samym stdin/stdout. Działa z `--safe-mode`, więc izolacja Claude Code zostaje, a zwykłe serwery MCP użytkownika nadal się nie ładują.
+
+**Wyłączalność.** Wyłączony moduł nie uruchamia żadnego procesu Codexa, chowa przyciski i zwalnia skrót. Reszta aplikacji dostaje od niego tylko trzy punkty zaczepienia: `Engine.app_tools`, `Engine.reserved_by` i `Request.mcp`.
+
+**Jedno okno, dwa położenia.** Przypięcie przenosi ten sam `QWebEngineView` między oknami, więc strona i strumień zostają nietknięte.
+
+Schematy protokołu dla zainstalowanej wersji: `codex app-server generate-ts` i `generate-json-schema`. Po aktualizacji Codexa warto uruchomić testy i krótką rozmowę.
+
 ## Bezpieczeństwo
 
 - Strona nie ma dostępu do sieci (CSP i filtr żądań); z API łączy się tylko Python.
@@ -63,7 +90,7 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 ## Testy
 
-`tests/nested.sh` uruchamia prawdziwy KWin bez monitora, z osobnym D-Bus i katalogami. `fakeinput.py` wstrzykuje klawisze, mysz i dotyk przez kompozytor, więc skróty i fokus przechodzą zwykłą drogą. `mock_api.py` udaje Messages API razem z jego regułami walidacji.
+`tests/nested.sh` uruchamia prawdziwy KWin bez monitora, z osobnym D-Bus i katalogami. `fakeinput.py` wstrzykuje klawisze, mysz i dotyk przez kompozytor, więc skróty i fokus przechodzą zwykłą drogą. `mock_api.py` udaje Messages API razem z jego regułami walidacji. `fake_claude.py` i `fake_codex.py` udają oba programy; testy nigdy nie uruchamiają prawdziwych (`CLAUDE_OVERLAY_CLAUDE`, `CLAUDE_OVERLAY_CODEX`).
 
 ## Język interfejsu
 

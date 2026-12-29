@@ -13,7 +13,7 @@ from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor, QWebEngineUrlRequestJob,
                                      QWebEngineUrlScheme, QWebEngineUrlSchemeHandler)
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QMenu, QSplitter, QVBoxLayout, QWidget
 
 from .. import APP_NAME, paths
 from ..i18n import catalog, language, tr
@@ -24,8 +24,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 SCHEME = b"co"
-TITLES = {"overlay": f"{APP_NAME} — {tr('window.overlay')}", "full": f"{APP_NAME} — {tr('window.full')}"}
-SIZES = {"overlay": (460, 640), "mini": (560, 150), "full": (1180, 740)}
+TITLES = {"overlay": f"{APP_NAME} — {tr('window.overlay')}", "full": f"{APP_NAME} — {tr('window.full')}", "codex": f"{APP_NAME} — Codex"}
+SIZES = {"overlay": (460, 640), "mini": (560, 150), "full": (1180, 740), "codex": (940, 680), "codex_compact": (440, 620)}
+GEOMETRY = {"full": "window.geometry", "overlay": "overlay.geometry", "mini": "overlay.mini_geometry", "codex": "codex.geometry",
+            "codex_compact": "codex.compact_geometry"}
 
 
 def register_scheme() -> None:
@@ -192,12 +194,18 @@ class Window(QWidget):
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self.set_frameless(app.config["overlay.frameless"])
             self.setMinimumSize(320, 90)
+        elif role == "codex":
+            self.setMinimumSize(360, 420)
+            self.set_on_top(app.config["codex.always_on_top"])
         else:
             self.setMinimumSize(640, 480)
         self.view = View(profile, self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.view)
+        self.holder = QSplitter(self)  # pełne okno może przyjąć obok siebie widok Codexa
+        self.holder.setChildrenCollapsible(False)
+        self.holder.addWidget(self.view)
+        layout.addWidget(self.holder)
         self.bridge = Bridge(app)
         self.channel = QWebChannel(self)
         self.channel.registerObject("backend", self.bridge)
@@ -208,10 +216,16 @@ class Window(QWidget):
         self._crashes = 0
         self.load()
 
+    def set_on_top(self, on: bool) -> None:
+        """Bez KWin warstwę ustawia flaga okna; pod KWin robi to skrypt."""
+        if not self.app.kwin.available:
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on)
+
     def load(self) -> None:
         self.ready = False
         self.backlog: list[tuple[str, Any]] = []
-        self.view.setUrl(QUrl(f"co://app/index.html?view={self.role}"))
+        page = "codex.html" if self.role == "codex" else "index.html"
+        self.view.setUrl(QUrl(f"co://app/{page}?view={self.role}"))
 
     def set_frameless(self, on: bool) -> None:
         flags = Qt.WindowType.Window
@@ -229,7 +243,7 @@ class Window(QWidget):
 
     def send(self, name: str, payload: Any) -> None:
         if not self.ready:  # strona się ładuje: polecenia czekają, stan i tak pobierze sama
-            if name in ("new_chat", "harvest", "shot", "look", "search", "toast"):
+            if name in ("new_chat", "harvest", "shot", "look", "search", "toast", "codex_prefill", "claude_prefill", "codex_activity"):
                 self.backlog.append((name, payload))
             return
         self.bridge.event.emit(name, json.dumps(payload, ensure_ascii=False))
@@ -279,15 +293,21 @@ class Windows(QObject):
         return self.app.config["overlay.mode"]
 
     def geometry_key(self, role: str) -> str:
-        return "window.geometry" if role == "full" else "overlay.mini_geometry" if self.mode() == "mini" else "overlay.geometry"
+        return GEOMETRY[self.shape(role)]
+
+    def shape(self, role: str) -> str:
+        if role == "codex":
+            return "codex_compact" if self.app.config["codex.compact"] else "codex"
+        return self.mode() if role == "overlay" else "full"
 
     def kwin_state(self, role: str) -> str:
         c = self.app.config
         overlay = role == "overlay"
         activate, self._activate = self._activate == role, "" if self._activate == role else self._activate
-        size = SIZES[self.mode() if overlay else "full"]
-        return json.dumps({"above": overlay and c["overlay.always_on_top"], "skip": overlay, "place": True, "dock": overlay,
-                           "geometry": c[self.geometry_key(role)], "size": size, "activate": activate})
+        codex = role == "codex"
+        return json.dumps({"above": overlay and c["overlay.always_on_top"] or codex and c["codex.always_on_top"], "skip": overlay, "place": True,
+                           "dock": overlay, "geometry": c[self.geometry_key(role)], "size": SIZES[self.shape(role)], "activate": activate,
+                           "output": c["codex.monitor"] if codex else ""})
 
     def remember(self, role: str, geometry: list) -> None:
         if role in TITLES:
@@ -306,7 +326,12 @@ class Windows(QObject):
         return role in self.items and self.items[role].isVisible()
 
     def focused(self) -> Window | None:
-        return next((w for w in self.items.values() if w.isActiveWindow()), None) or next((w for w in self.items.values() if w.isVisible()), None)
+        """Okno Claude, do którego trafiają polecenia; okno Codexa się nie liczy."""
+        claude = [w for role, w in self.items.items() if role != "codex"]
+        return next((w for w in claude if w.isActiveWindow()), None) or next((w for w in claude if w.isVisible()), None)
+
+    def any_visible(self) -> bool:
+        return any(w.isVisible() for w in self.items.values())
 
     def any_active(self) -> bool:
         return any(w.isActiveWindow() for w in self.items.values()) or any(s.isActiveWindow() for s in self.app.desktop.shooter.selectors)
@@ -330,19 +355,87 @@ class Windows(QObject):
             self.app.kwin.refresh() or (w.raise_(), w.activateWindow())
         else:
             geometry = self.app.config[self.geometry_key(role)]
-            size = geometry[2:] if geometry else SIZES[self.mode() if role == "overlay" else "full"]
+            size = geometry[2:] if geometry else SIZES[self.shape(role)]
             if not w.isFullScreen():
                 w.resize(int(size[0]), int(size[1]))
             if role == "full" and (self.app.game_mode or self.app.config["window.fullscreen"]):
                 w.showFullScreen()
+            elif role == "codex" and self.app.game_mode:
+                w.showFullScreen()
             else:
                 if not self.app.kwin.available and geometry:
                     w.move(QPoint(int(geometry[0]), int(geometry[1])))
+                elif not geometry and role == "codex":
+                    self._place_on_monitor(w)
                 w.show()
             w.activateWindow()
         w.view.setFocus()
         w.send("shown", {"mode": self.mode()})
         return w
+
+    def _place_on_monitor(self, w: Window) -> None:
+        name = self.app.config["codex.monitor"]
+        screen = next((s for s in QGuiApplication.screens() if s.name() == name), None)
+        if screen and not self.app.kwin.available:
+            w.move(screen.availableGeometry().center() - w.rect().center())
+
+    # ---- okno Codexa: osobne albo przypięte do pełnego -----------------------
+    def docked(self) -> bool:
+        w = self.items.get("codex")
+        return bool(w) and w.view.parent() is not w.holder
+
+    def _dock(self, on: bool) -> None:
+        """Przenosi ten sam widok, więc strona, strumień i rozmowa zostają nietknięte."""
+        codex = self.get("codex")
+        if on == self.docked():
+            return
+        if on:
+            full = self.get("full")
+            full.holder.addWidget(codex.view)
+            full.holder.setSizes([max(640, full.width() - 460), 460])
+            codex.hide()
+        else:
+            codex.holder.addWidget(codex.view)
+        codex.view.show()
+
+    def show_codex(self) -> Window:
+        codex = self.get("codex")
+        self._dock(self.app.config["codex.docked"] and not self.app.game_mode)
+        if self.docked():
+            self.show("full")
+            codex.view.show()
+            codex.view.setFocus()
+            codex.send("shown", {})
+            return codex
+        return self.show("codex")
+
+    def toggle_codex(self) -> None:
+        codex = self.items.get("codex")
+        if codex and self.docked():
+            full = self.items["full"]
+            if full.isVisible() and full.isActiveWindow() and not codex.view.isHidden():
+                codex.view.hide()
+                return
+        elif codex and codex.isVisible() and codex.isActiveWindow() and not codex.isMinimized():
+            self.hide("codex")
+            return
+        if codex and codex.isMinimized():
+            codex.showNormal()
+        self.show_codex()
+
+    def close_codex(self) -> None:
+        if self.docked():
+            self.items["codex"].view.hide()
+        else:
+            self.hide("codex")
+
+    def minimize_codex(self) -> None:
+        w = self.items["full"] if self.docked() else self.items["codex"]
+        w.showMinimized()
+
+    def docked_focus(self) -> Window | None:
+        """Przypięty Codex z fokusem: kontroler steruje nim, a nie czatem obok."""
+        return self.items["codex"] if self.docked() and self.items["codex"].view.hasFocus() else None
 
     def hide(self, role: str) -> None:
         self._captured.discard(role)
@@ -393,6 +486,22 @@ class Windows(QObject):
         self._captured = set()
 
     def apply_settings(self, changed: set[str]) -> None:
+        codex = self.items.get("codex")
+        if codex and "codex.docked" in changed:
+            shown = codex.isVisible() or self.docked() and not codex.view.isHidden()
+            self._dock(self.app.config["codex.docked"] and not self.app.game_mode)
+            if shown:
+                self.show_codex()
+        if codex and "codex.always_on_top" in changed:
+            shown = codex.isVisible()
+            codex.set_on_top(self.app.config["codex.always_on_top"])
+            if shown:
+                codex.show()
+            self.app.kwin.refresh()
+        if codex and "codex.compact" in changed and not self.docked():
+            geometry = self.app.config[self.geometry_key("codex")]
+            codex.resize(*(int(v) for v in (geometry[2:] if geometry else SIZES[self.shape("codex")])))
+            self.app.kwin.refresh()
         w = self.items.get("overlay")
         if "overlay.mode" in changed and self.mini_open() and self.visible("full"):
             self.hide("overlay")  # tryb zmieniony w ustawieniach pełnego okna: zostajemy w nim
@@ -422,6 +531,8 @@ class Windows(QObject):
     def action(self, view: str, action: str, value: Any) -> Any:
         w = self.items[view]
         handle = w.windowHandle()
+        if view == "codex" and self.docked() and action in ("move", "resize", "height", "fullscreen"):
+            return None
         if action == "ready":
             w.set_ready()
         elif action == "move":

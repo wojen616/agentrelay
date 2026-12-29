@@ -375,6 +375,9 @@ class Store:
     def orphan_attachments(self, older_than: float) -> list[dict]:
         used = {a for d in self._all("SELECT attachments FROM drafts") for a in json.loads(d["attachments"])}
         used |= {a for w in self.waits() for item in w["queue"] for a in item["attachments"]}
+        # Załączniki rozmów z Codexem: w wiadomościach i w szkicach.
+        used |= {a for m in self._all("SELECT attachments FROM codex_messages") for a in json.loads(m["attachments"])}
+        used |= {a for c in self._all("SELECT draft FROM codex_chats") for a in json.loads(c["draft"]).get("attachments", [])}
         rows = self._all("""SELECT * FROM attachments a WHERE created_at<? AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE attachment_id=a.id)
                             AND NOT EXISTS(SELECT 1 FROM project_files WHERE attachment_id=a.id)""", older_than)
         return [r for r in rows if r["id"] not in used]

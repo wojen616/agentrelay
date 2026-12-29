@@ -62,6 +62,7 @@ const pages = {
     numeric("limits.image_edge", tr("set.image_edge"), 512, 8000, tr("set.image_edge_hint")),
   ]],
   access: [tr("set.access"), () => access()],
+  codex: ["Codex", () => codexPage()],
   data: [tr("set.data"), () => [dataPage()]],
   gamepad: [tr("set.gamepad"), () => [
     toggle("gamepad.enabled", tr("set.gamepad_on")), gamepads(),
@@ -116,7 +117,7 @@ function shortcuts() {
         can_global && h("label.inline", h("input", { type: "checkbox", checked: global, onchange: act(async (e) => { await save({ "shortcuts.global": { ...setting("shortcuts.global"), [id]: e.target.checked } }); draw(); }) }), tr("keys.global")), capture);
     }),
     row(tr("keys.defaults"), button(tr("keys.restore"), async () => {
-      await save({ "shortcuts.keys": { toggle: "Ctrl+Space", new: "Ctrl+Shift+Space", screenshot: "Ctrl+Shift+S", look: "Ctrl+Alt+Space", clipboard: "Ctrl+Shift+V", search: "Ctrl+Shift+F", send: "Ctrl+Return", hide: "Escape" } });
+      await save({ "shortcuts.keys": { toggle: "Ctrl+Space", new: "Ctrl+Shift+Space", screenshot: "Ctrl+Shift+S", look: "Ctrl+Alt+S", codex: "Ctrl+Alt+Space", clipboard: "Ctrl+Shift+V", search: "Ctrl+Shift+F", send: "Ctrl+Return", hide: "Escape" } });
       draw();
     })),
   ]);
@@ -188,6 +189,53 @@ function dataPage() {
   ]);
 }
 
+function codexPage() {
+  const c = state.codex ?? {}, info = c.info ?? {};
+  const active = c.active;
+  const version = info.installed ? `${info.version || "?"} · ${info.path}` : tr("codex.not_found");
+  const auth = !info.installed ? tr("codex.na") : info.auth === "ready" ? tr(`codex.auth_${info.method === "api_key" ? "key" : "ready"}`) : info.auth === "logged_out" ? tr("codex.auth_out") : tr("codex.na");
+  const models = [["", tr("codex.default")], ...(c.models ?? []).map((m) => [m.id, m.name])];
+  const efforts = [...new Set((c.models ?? []).flatMap((m) => m.efforts))];
+  const monitors = later(call("app.diagnostics"), (d) => pick("codex.monitor", tr("codex.monitor"),
+    [["", tr("codex.active_monitor")], ...String(d[tr("diag.monitors")]).split(", ").map((x) => [x.split(" ")[0], x])]));
+  return [
+    toggle("codex.enabled", tr("codex.enable"), tr("codex.enable_hint")),
+    row(active ? tr("codex.working") : tr("codex.unavailable"), button(tr("conn.check"), async () => { state.codex = await call("codex.refresh"); draw(); }),
+      `${version} · ${auth}${info.missing?.length ? ` · ${tr("codex.missing", { list: info.missing.join(", ") })}` : ""}`),
+    !info.installed && h("p.muted", tr("codex.install_hint")),
+    info.installed && info.auth !== "ready" && h("p.muted", tr("codex.login_hint")),
+    info.bad_path && h("p.problem", icon("info"), tr("codex.bad_path")),
+    toggle("codex.autodetect", tr("codex.autodetect")),
+    row(tr("codex.program"), h("span.inline", button(tr("access.choose"), async () => { await call("codex.pick_program"); draw(); }),
+      setting("codex.path") && button(tr("set.restore_defaults"), async () => { await call("codex.pick_program", { reset: true }); draw(); })), setting("codex.path") || tr("codex.auto_path")),
+    heading(tr("set.generation")),
+    pick("codex.model", tr("set.default_model"), models),
+    pick("codex.effort", tr("set.default_effort"), [["", tr("codex.default")], ...efforts.map((e) => [e, e])]),
+    pick("codex.mode", tr("codex.default_mode"), [["chat", "Chat"], ["workshop", "Prompt Workshop"], ["worker", "Worker"]]),
+    row(tr("codex.workdir"), h("span.inline", button(tr("access.choose"), async () => { await call("codex.pick_folder"); draw(); }),
+      setting("codex.workdir") && button(tr("set.restore_defaults"), async () => { await call("codex.pick_folder", { reset: true }); draw(); })), setting("codex.workdir") || tr("codex.no_workdir")),
+    heading(tr("codex.window")),
+    row(tr("codex.shortcut"), button(tr("set.shortcuts"), () => openSettings("shortcuts")), setting("shortcuts.keys").codex),
+    monitors,
+    toggle("codex.always_on_top", tr("header.on_top")),
+    toggle("codex.docked", tr("codex.dock")),
+    heading(tr("codex.limits")),
+    toggle("codex.refresh", tr("codex.auto_refresh")),
+    numeric("codex.refresh_seconds", tr("codex.refresh_seconds"), 20, 3600),
+    toggle("codex.notify", tr("codex.notifications")),
+    numeric("codex.warn_percent", tr("codex.warn_percent"), 10, 99),
+    numeric("codex.reserve_percent", tr("codex.reserve"), 0, 90, tr("codex.reserve_hint")),
+    heading(tr("codex.delegation")),
+    toggle("codex.delegation", tr("codex.delegation_on"), tr("codex.delegation_hint")),
+    pick("codex.autonomy", tr("codex.autonomy"), [["manual", tr("codex.manual")], ["semi", tr("codex.semi")], ["autonomous", tr("codex.autonomous")]], tr(`codex.autonomy_hint_${setting("codex.autonomy")}`)),
+    numeric("codex.workers", tr("codex.workers"), 1, 4),
+    numeric("codex.task_timeout", tr("codex.timeout"), 60, 14400),
+    pick("codex.context", tr("codex.context_policy"), [["minimal", tr("codex.context_minimal")], ["project", tr("codex.context_project")]], tr("codex.context_hint")),
+    pick("codex.isolation", tr("codex.isolation"), [["worktree", tr("codex.isolation_worktree")], ["shared", tr("codex.isolation_shared")]], tr("codex.isolation_hint")),
+    toggle("codex.git", tr("codex.git"), tr("codex.git_hint")),
+  ];
+}
+
 const PAD_LABELS = { south: "A", east: "B", west: "X", north: "Y", l1: "LB / L1", r1: "RB / R1", l2: "LT / L2", r2: "RT / R2", start: tr("pad.start"), select: tr("pad.select"), l3: tr("pad.l3"), r3: tr("pad.r3") };
 const PAD_ACTIONS = Object.fromEntries(["confirm", "back", "send", "keyboard", "new", "screenshot", "look", "sidebar", "context", "settings", "stop", "prev_chat", "next_chat", "page_up", "page_down", "compose", "none"].map((id) => [id, tr(`pad.${id}`)]));
 const padMap = () => Object.entries(PAD_LABELS).map(([id, label]) => row(label, select(setting("gamepad.map")[id], state.pad_actions.map((a) => [a, PAD_ACTIONS[a]]), act((v) => save({ "gamepad.map": { ...setting("gamepad.map"), [id]: v } })))));
@@ -220,3 +268,5 @@ export function openSettings(target) {
 }
 on("key-ready", () => { if (current && page === "claude" && document.activeElement?.type !== "password") draw(); });
 on("gamepads", () => { if (current && page === "gamepad") draw(); });
+on("codex-changed", () => { if (current && page === "codex") draw(); });
+on("settings-ready", () => { if (current && page === "codex") draw(); });

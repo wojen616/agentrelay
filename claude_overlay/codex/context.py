@@ -1,0 +1,49 @@
+"""Kontekst przekazywany Codexowi: tylko to, czego wymaga zadanie, i zawsze do wglądu przed wysłaniem.
+
+Historii rozmów nie przesyłamy automatycznie. Plików nie wklejamy: Codex czyta je sam w katalogu zadania.
+"""
+from __future__ import annotations
+
+KINDS = {"analyze": "Analiza", "review": "Code review", "consult": "Konsultacja", "plan": "Planowanie",
+         "implement": "Implementacja", "test": "Testy", "docs": "Dokumentacja", "debug": "Analiza błędu"}
+FIELDS = (("goal", "Cel"), ("description", "Opis"), ("context", "Kontekst od zlecającego"), ("constraints", "Ograniczenia"),
+          ("criteria", "Kryteria ukończenia"), ("output", "Oczekiwany format wyniku"))
+ACCESS = {"read": "Tylko odczyt: nie zmieniaj plików.",
+          "test": "Możesz uruchamiać testy i polecenia w katalogu roboczym. Nie zmieniaj kodu źródłowego.",
+          "write": "Możesz zmieniać pliki wyłącznie w katalogu roboczym. Nie commituj i nie wypychaj zmian."}
+LIMIT = 12_000  # znaków na jedną sekcję kontekstu projektu
+
+
+def clip(text: str, limit: int = LIMIT) -> str:
+    return text if len(text) <= limit else text[:limit] + "\n[…obcięte]"
+
+
+def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str, str]], policy: str, isolated: bool = False) -> str:
+    """Pełna treść, którą dostaje Codex. `policy`: minimal (samo zlecenie) albo project (także instrukcje projektu)."""
+    operation = spec.get("operation", "read")
+    parts = [f"# Zadanie: {title}", f"Rodzaj: {KINDS.get(spec.get('kind', ''), 'Zadanie')}. {ACCESS[operation]}"]
+    if isolated:
+        parts.append("Pracujesz w osobnym drzewie roboczym Git z ostatniego commita. Niezatwierdzonych zmian użytkownika tu nie ma.")
+    for key, label in FIELDS:
+        if value := str(spec.get(key) or "").strip():
+            parts.append(f"## {label}\n{value}")
+    if files := spec.get("files"):
+        parts.append("## Zakres plików\nPracuj tylko w tych ścieżkach (względem katalogu repozytorium):\n" + "\n".join(f"- {f}" for f in files))
+    if policy == "project" and project:
+        for key, label in (("instructions", "Instrukcje projektu"), ("context", "Ustalenia i decyzje projektu")):
+            if value := (project.get(key) or "").strip():
+                parts.append(f"## {label}\n{clip(value)}")
+    if policy == "project" and reports:
+        parts.append("## Wcześniejsze zadania w tym katalogu\n" + "\n".join(f"- {name}: {clip(summary, 600)}" for name, summary in reports))
+    parts.append("Zakończ wynikiem w wymaganym formacie. Pisz w języku zlecenia. Jeśli czegoś nie dało się sprawdzić, napisz to wprost "
+                 "i nie przedstawiaj przypuszczeń jako wyników.")
+    return "\n\n".join(parts)
+
+
+# Ustrukturyzowany wynik (`outputSchema` tury), żeby Claude dostawał dane, a nie zrzut sesji.
+_TEXT, _LIST = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
+SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "properties": {"summary": _TEXT, "report": _TEXT, "findings": _LIST, "tests": _LIST, "errors": _LIST, "next_steps": _LIST},
+    "required": ["summary", "report", "findings", "tests", "errors", "next_steps"],
+}

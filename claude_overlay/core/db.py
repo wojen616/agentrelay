@@ -84,6 +84,37 @@ CREATE TABLE waits(
 """, """
 -- Dlaczego wątek czeka na użytkownika (pytanie, błąd, limit, przerwanie); pusty: nie czeka.
 ALTER TABLE conversations ADD COLUMN attention TEXT NOT NULL DEFAULT '';
+""", """
+-- Moduł Codex ma własną historię; z rozmowami Claude łączy ją tylko projekt i opcjonalne odnośniki.
+-- kind: chat | workshop | task (sesja robocza zadania). thread_id: identyfikator sesji po stronie Codexa.
+CREATE TABLE codex_chats(
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'chat', thread_id TEXT, title TEXT NOT NULL DEFAULT '',
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  cwd TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0, draft TEXT NOT NULL DEFAULT '{}', prompt TEXT NOT NULL DEFAULT '',
+  tokens TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE codex_messages(
+  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES codex_chats(id) ON DELETE CASCADE,
+  turn_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', thinking TEXT NOT NULL DEFAULT '',
+  ops TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'done', error TEXT, model TEXT, effort TEXT,
+  usage TEXT, attachments TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL);
+CREATE INDEX codex_messages_chat ON codex_messages(chat_id, created_at);
+-- Wersje gotowych promptów (template=0) i zapisane szablony (template=1).
+CREATE TABLE codex_prompts(
+  id TEXT PRIMARY KEY, chat_id TEXT REFERENCES codex_chats(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, template INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+-- Zadania delegowane. spec: treść zlecenia (JSON), result: ustrukturyzowany wynik, sent: dokładnie to, co dostał Codex.
+CREATE TABLE codex_tasks(
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, spec TEXT NOT NULL, status TEXT NOT NULL,
+  source TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0,
+  conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+  chat_id TEXT REFERENCES codex_chats(id) ON DELETE SET NULL,
+  stage TEXT NOT NULL DEFAULT '', sent TEXT NOT NULL DEFAULT '', result TEXT, error TEXT,
+  repo TEXT NOT NULL DEFAULT '', worktree TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
+  base TEXT NOT NULL DEFAULT '', integration TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+  usage TEXT, attempts INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0, resume_at REAL,
+  created_at REAL NOT NULL, started_at REAL, finished_at REAL);
+CREATE INDEX codex_tasks_status ON codex_tasks(status);
 """]
 
 

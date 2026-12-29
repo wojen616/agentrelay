@@ -32,6 +32,7 @@ class Shortcuts(QObject):
         super().__init__()
         self.config, self.bus = config, bus
         self.state: dict[str, dict] = {}
+        self.disabled: set[str] = set()  # skróty modułów, które teraz nie działają
         self.backend = "none"
         self._session: str | None = None
         if bus and bus.has(ACCEL[0]):
@@ -67,7 +68,7 @@ class Shortcuts(QObject):
             if not can_global:
                 continue
             seq = QKeySequence(keys[action], QKeySequence.SequenceFormat.PortableText)
-            want = enabled[action] and not seq.isEmpty()
+            want = enabled[action] and not seq.isEmpty() and action not in self.disabled
             entry = self.state[action] = {"active": False, "conflict": ""}
             if self.backend != "kglobalaccel":
                 continue
@@ -127,7 +128,7 @@ class Shortcuts(QObject):
             self._session = results["session_handle"][1]
             keys, enabled = self.config["shortcuts.keys"], self.config["shortcuts.global"]
             wanted = [(a, {"description": ("s", SHORTCUTS[a][1]), "preferred_trigger": ("s", self._portal_trigger(keys[a]))})
-                      for a in SHORTCUTS if SHORTCUTS[a][3] and enabled[a] and keys[a]]
+                      for a in SHORTCUTS if SHORTCUTS[a][3] and enabled[a] and keys[a] and a not in self.disabled]
             self.bus.call(*PORTAL, "BindShortcuts", "oa(sa{sv})sa{sv}", self._session, wanted, "", {"handle_token": ("s", self._token + "b")})
         elif code == 0 and "shortcuts" in results:
             for action, _ in results["shortcuts"][1]:

@@ -17,6 +17,8 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import APP_ID, APP_NAME, __version__, paths
 from .config import Config
+from .codex import api as codex_api  # noqa: F401  (rejestruje metody modułu dla interfejsu)
+from .codex.service import CodexService
 from .core import transfer
 from .core.media import Media
 from .core.secrets import Vault
@@ -70,6 +72,11 @@ class App(QObject):
         self.shortcuts = Shortcuts(self.config, bus)
         self.shortcuts.triggered.connect(self.trigger)
         self.command.connect(self.trigger)
+        self.codex = CodexService(self)
+        self.shortcuts.disabled = {"codex"}  # skrót Codexa rejestrujemy dopiero, gdy moduł działa
+        self.engine.app_tools = self.codex.claude_tools
+        self.engine.reserved_by = self.codex.tasks.reserved
+        self.shot_target = ""  # okno, które poprosiło o zrzut, jeśli to nie Claude
         self.gamepads = Gamepads(self.config.__getitem__, self.windows.any_active)
         self.gamepads.button.connect(self._pad)
         self.gamepads.scroll.connect(lambda v: self._to_active("pad_scroll", {"value": v}))
@@ -97,6 +104,7 @@ class App(QObject):
         if command == "hidden":
             QTimer.singleShot(1500, lambda: self.windows.get("overlay"))  # pierwsze Ctrl+Space ma być natychmiastowe
         self.engine.start_waiting()
+        self.codex.start()
         QTimer.singleShot(8000, lambda: self.background(self._housekeeping))
         self.background(self._refresh_models)
 
@@ -109,6 +117,7 @@ class App(QObject):
         menu = QMenu()
         for text, action in ((tr("tray.show"), "show"), (tr("tray.full"), "full"), (tr("common.new_chat"), "new"), (tr("common.look"), "look"), (tr("common.shot_to_claude"), "screenshot")):
             menu.addAction(text, lambda a=action: self.trigger(a))
+        menu.addAction("Codex", lambda: self.trigger("codex"))
         menu.addSeparator()
         menu.addAction(tr("common.quit"), self.quit)
         self.tray = QSystemTrayIcon(self.icon, self)
@@ -145,6 +154,8 @@ class App(QObject):
             target = self._target()
             # W Wayland schowek widzi tylko okno z fokusem, więc czekamy, aż KWin go nada.
             self._when_active(target, lambda: self._send(target, "harvest", self.desktop.read_clipboard()))
+        elif action == "codex":
+            w.toggle_codex()
         elif action == "search":
             self._send(self._target(prefer="full"), "search", {})
         elif action == "quit":
@@ -170,8 +181,36 @@ class App(QObject):
             QTimer.singleShot(40, lambda: self._when_active(window, fn, tries - 1))
 
     def show_shot(self, attachment: dict) -> None:
+        target, self.shot_target = self.shot_target, ""
+        if target == "codex":
+            self.show_codex()
+            self._send(self.windows.get("codex"), "shot", attachment)
+            return
         window = self.windows.ensure_visible()
         self._send(window, "shot", attachment)
+
+    # ---- Codex ---------------------------------------------------------------
+    def show_codex(self, prefill: dict | None = None) -> None:
+        window = self.windows.show_codex()
+        if prefill:
+            window.send("codex_prefill", prefill)
+
+    def send_to_claude(self, payload: dict) -> None:
+        current = self.windows.focused()  # otwarte już okno Claude ma pierwszeństwo przed nową nakładką
+        window = self.windows.show(current.role) if current and current.isVisible() else self._target()
+        self._send(window, "claude_prefill", payload)
+
+    def codex_note(self, text: str, task: str | None) -> None:
+        self.emit("codex_note", {"text": text, "task": task})
+
+    def codex_changed(self) -> None:
+        """Skrót Codexa istnieje tylko przy działającym module. Bezpieczne z każdego wątku."""
+        def apply(_) -> None:
+            disabled = set() if self.codex.active_module else {"codex"}
+            if disabled != self.shortcuts.disabled:
+                self.shortcuts.disabled = disabled
+                self.shortcuts.apply()
+        self._done.emit(apply, None)
 
     def grab_screen(self) -> dict:
         """Zrzut ekranu jako gotowy załącznik. Czeka na wynik, więc nie wolno wołać z wątku głównego."""
@@ -193,8 +232,9 @@ class App(QObject):
             self._to_active("pad", {"button": button})
 
     def _to_active(self, name: str, payload: dict) -> None:
-        for w in self.windows.items.values():
-            if w.isActiveWindow():
+        docked = self.windows.docked_focus()
+        for w in ([docked] if docked else self.windows.items.values()):
+            if docked or w.isActiveWindow():
                 w.send(name, payload)
 
     # ---- zdarzenia i zadania w tle -------------------------------------------
@@ -209,6 +249,9 @@ class App(QObject):
             if not noticed and self.tray and not self.windows.any_active():
                 self._notified = None
                 self.tray.showMessage(APP_NAME, tr("note.ask_tray", tool=payload["tool"]), self.icon)
+        elif name == "codex_note" and self.tray and not self.windows.any_active() and self.config["codex.notify"]:
+            self._notified = None
+            self.tray.showMessage("Codex", payload["text"], self.icon)
         elif name == "generation" and payload["state"] == "finished":
             self._thread_finished(payload["conversation"], payload["message"])
         for w in self.windows.items.values():
@@ -321,9 +364,10 @@ class App(QObject):
             self.gamepads.start()
         self.windows.apply_settings(changed)
         self.emit("settings", self.config.all())
+        self.codex.settings_changed(changed)
 
     def _require_idle(self) -> None:
-        if self.engine.active():
+        if self.engine.active() or self.codex.busy():
             raise ValueError(tr("app.stop_first"))
 
     def restore_backup(self, source: Path) -> None:
@@ -363,6 +407,7 @@ class App(QObject):
 
     def _reloaded(self) -> None:
         self.current = self.store.last_conversation()
+        self.codex.db.recover()
         for w in self.windows.items.values():
             w.load()
 
@@ -376,6 +421,7 @@ class App(QObject):
             tr("diag.shortcuts"): {"kglobalaccel": "KGlobalAccel", "portal": tr("diag.portal"), "none": tr("diag.shortcuts_none")}[self.shortcuts.backend],
             tr("diag.shots"): self.desktop.shooter.capture.backend, tr("diag.tray"): tr("diag.yes" if self.tray_available else "diag.no"),
             "Claude Code": tr("diag.claude_ready", plan=self.plan["type"] or "?") if self.plan["ready"] else tr("diag.claude_logged_out" if self.plan["installed"] else "diag.not_found"),
+            "Codex": f"{self.codex.info['version'] or tr('diag.not_found')} · {self.codex.info['path']}" if self.codex.info["installed"] else tr("diag.not_found"),
             tr("diag.vault"): tr("diag.vault_ok" if self.vault.persistent else "diag.vault_missing"),
             tr("diag.pads"): ", ".join(self.gamepads.names()) or tr("diag.none"), tr("diag.keyboard"): tr("diag.yes" if integration.steam_running() else "diag.steam_down"),
             tr("diag.monitors"): ", ".join(f"{s.name()} {s.geometry().width()}×{s.geometry().height()} @{s.devicePixelRatio():g}x" for s in QGuiApplication.screens()),
@@ -389,6 +435,7 @@ class App(QObject):
         self.gamepads.stop()
         self.shortcuts.close()
         self.kwin.close()
+        self.codex.shutdown()  # przed silnikiem: korzysta z jego pętli
         self.engine.shutdown()
         self.pool.shutdown(wait=True, cancel_futures=True)
         self.store.close()

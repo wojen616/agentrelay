@@ -25,6 +25,8 @@ jobs=(
   "one plan '-t 40' tests/e2e_plan.py"
   "one kolejka '-t 90' tests/e2e_queue.py"
   "one watki '-t 90' tests/e2e_threads.py"
+  "one codex '-t 150' tests/e2e_codex.py"
+  "one codex-monitory '-n 2 -t 90' tests/e2e_codex_monitors.py"
   "one ekran '-t 50' tests/e2e_look.py"
   "one jezyk-pl '-t 50' tests/e2e_lang.py pl"
   "one jezyk-en '-t 50' tests/e2e_lang.py en"

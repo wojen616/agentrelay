@@ -3,6 +3,7 @@ import { act, h, iconButton, menu, toast, topLayer } from "./dom.js";
 import { Chat } from "./chat.js";
 import { Composer } from "./composer.js";
 import { Context } from "./context.js";
+import { headerButtons, menuItems as codexMenu } from "./codexLink.js";
 import { matches } from "./keys.js";
 import { back, setup } from "./nav.js";
 import { call, connect, emit, on } from "./rpc.js";
@@ -100,7 +101,7 @@ function buildFull() {
     e.target.addEventListener("pointerup", (u) => { e.target.removeEventListener("pointermove", go); save({ [`appearance.${key}_width`]: size(u.clientX) }); }, { once: true });
   } });
   app.replaceChildren(sidebar.el, divider("sidebar", 1),
-    h("main", h("header.bar", iconButton("sidebar", tr("header.history"), togglePanel("sidebar")), title, h("span.grow"), threads,
+    h("main", h("header.bar", iconButton("sidebar", tr("header.history"), togglePanel("sidebar")), title, h("span.grow"), headerButtons(false), threads,
       !boot.game_mode && iconButton("shrink", tr("header.to_overlay"), act(() => windowAction("overlay"))),
       iconButton("expand", tr("header.fullscreen"), act(() => windowAction("fullscreen"))), iconButton("panel", tr("common.context"), togglePanel("context"))),
     chat.el, composer.el), divider("context", -1), context.el, panel.el, column.el);
@@ -113,13 +114,13 @@ function buildOverlay() {
   root.dataset.mode = mini ? "mini" : "overlay";
   const grips = ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => h("div.grip", { class: edge, onpointerdown: (e) => { e.preventDefault(); windowAction("resize", edge); } }));
   const header = h("header.bar", { onpointerdown: drag },
-    title, h("span.grow"), threads, iconButton("plus", tr("common.new_chat"), act(async () => { await fresh(); focusInput(); })),
+    title, h("span.grow"), !mini && headerButtons(true), threads, iconButton("plus", tr("common.new_chat"), act(async () => { await fresh(); focusInput(); })),
     iconButton("search", tr("common.search_history"), () => emit("search", {}), "find"), pin,
     iconButton(mini ? "down" : "mini", mini ? tr("header.expand") : tr("header.mini"), act(() => windowAction("mode", mini ? "overlay" : "mini"))),
     iconButton("expand", tr("header.full"), act(() => windowAction("full"))),
     iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
       ...state.lists.conversations.slice(0, 6).map((c) => ({ label: c.title, checked: c.id === state.id, run: () => open(c.id) })), "-",
-      { icon: "settings", label: tr("common.settings"), run: () => openSettings() }])),
+      ...codexMenu(), { icon: "settings", label: tr("common.settings"), run: () => openSettings() }])),
     iconButton("close", tr("header.hide"), act(() => windowAction("hide"))));
   if (mini) panel.close(); // w trybie mini nie ma miejsca na wątek
   app.replaceChildren(h("div.stage", h("main", header, ...(mini ? [start.el, composer.el, chat.el] : [chat.el, composer.el])), panel.el), column.el, ...grips);
@@ -195,6 +196,17 @@ on("toast", ({ text, kind }) => toast(text, kind));
 on("mode", () => { if (view === "overlay") { buildOverlay(); chat.toBottom(); focusInput(); } });
 on("new_chat", act(async () => { await fresh(); focusInput(); }));
 on("shot", (a) => addShot(a, writer(), composer));
+// Z Codexa: tekst ląduje w edytorze do sprawdzenia; wysyłamy tylko, gdy użytkownik wybrał uruchomienie.
+on("claude_prefill", act(async (p) => {
+  await settled;
+  if (p.settings) return openSettings(p.settings);
+  if (p.new) await fresh();
+  const to = p.new ? composer : writer();
+  if (p.text) to.insert(to.input.value ? `\n\n${p.text}` : p.text);
+  if (p.attachments?.length) to.add(p.attachments);
+  to.focus();
+  if (p.run) await to.submit();
+}));
 on("harvest", (data) => act(() => writer().harvest(data))());
 on("look", act(async (a) => { await settled; writer().add([a]); writer().focus(); }));
 on("drag", ({ on }) => root.classList.toggle("dropping", on));

@@ -1,0 +1,248 @@
+"""Fasada modułu Codex: wykrycie, proces App Server, rozmowy, zadania, limity i powiadomienia."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .. import paths
+from ..i18n import tr
+from . import detect, permissions, usage
+from .bridge import Bridge
+from .chats import Chats
+from .client import AppServer, CodexError
+from .runner import Runner, failure
+from .store import UNFINISHED, CodexStore
+from .tasks import Tasks
+
+if TYPE_CHECKING:
+    from ..app import App
+
+log = logging.getLogger(__name__)
+ACTIVE_SETTINGS = {"codex.enabled", "codex.path", "codex.autodetect"}
+
+
+class CodexService:
+    now = staticmethod(time.time)
+
+    def __init__(self, app: App):
+        self.app, self.config = app, app.config
+        self.info: dict[str, Any] = {"installed": False, "path": "", "version": "", "auth": "unknown", "method": "", "app_server": False,
+                                     "resume": False, "missing": [], "problem": "", "bad_path": False, "checked": False}
+        self.models: list[dict] = []
+        self.usage_data = usage.empty()
+        self.account: dict = {}
+        self.warnings = usage.Warnings()
+        self.client = AppServer(lambda: self.info["path"] or None, self._notification)
+        self.runner = Runner(self.client)
+        self.chats = Chats(self)
+        self.tasks = Tasks(self)
+        self.closing = False
+        self._lock = threading.Lock()
+        self._poll: Any = None
+
+    @property
+    def db(self) -> CodexStore:
+        return CodexStore(self.app.store)  # baza bywa otwierana na nowo (kopia, przeniesienie danych)
+
+    @property
+    def active_module(self) -> bool:
+        """Włączony, znaleziony, zalogowany i z App Serverem."""
+        i = self.info
+        return bool(self.config["codex.enabled"] and i["installed"] and i["auth"] == "ready" and i["app_server"])
+
+    def require_active(self) -> None:
+        if self.active_module:
+            return
+        key = "disabled" if not self.config["codex.enabled"] else "err_missing" if not self.info["installed"] else \
+            "err_auth" if self.info["auth"] != "ready" else "err_no_server"
+        raise ValueError(tr(f"codex.{key}"))
+
+    # ---- cykl życia -----------------------------------------------------------
+    def start(self) -> None:
+        self.db.recover()
+
+        async def poll() -> None:
+            await self.redetect()
+            self.tasks.start()
+            while True:
+                await asyncio.sleep(float(self.config["codex.refresh_seconds"]))
+                wanted = self.app.windows.any_visible() or self.tasks.running or self.db.tasks(UNFINISHED, 1)
+                if self.active_module and self.config["codex.refresh"] and wanted:
+                    await self.refresh_usage()
+        self._poll = self.app.engine.submit(poll())
+
+    async def redetect(self) -> None:
+        """Wyłączony moduł niczego nie uruchamia, nawet `codex --version`."""
+        if not self.config["codex.enabled"]:
+            await self.client.close()
+            self.models, self.usage_data = [], usage.empty()
+        else:
+            info = await asyncio.to_thread(detect.detect, self.config["codex.path"], self.config["codex.autodetect"])
+            if info["path"] != self.info["path"]:
+                await self.client.close()
+            self.info = {**info, "checked": True}
+            if self.active_module:
+                await self.refresh_models()
+                await self.refresh_usage()
+        self.app.codex_changed()
+        self.emit_state()
+
+    def settings_changed(self, changed: set[str]) -> None:
+        if changed & ACTIVE_SETTINGS:
+            if not self.config["codex.enabled"]:
+                for tid in list(self.tasks.running):
+                    self.tasks.cancel(tid)
+                for cid in self.chats.active():
+                    self.chats.stop(cid)
+            self.app.engine.submit(self.redetect())
+        elif any(k.startswith("codex.") for k in changed):
+            self.tasks.kick()
+            self.emit_state()
+
+    def shutdown(self) -> None:
+        if self.closing:
+            return
+        self.closing = True
+        if self._poll:
+            self._poll.cancel()
+
+        async def stop() -> None:
+            await self.tasks.shutdown()
+            await self.chats.shutdown()
+            await self.client.close()
+        try:
+            self.app.engine.submit(stop()).result(12)
+        except Exception:
+            log.warning("Codex nie zakończył się na czas")
+
+    # ---- modele i limity ------------------------------------------------------
+    async def refresh_models(self) -> None:
+        try:
+            data = (await self.client.request("model/list", {}))["data"]
+        except (CodexError, KeyError) as exc:
+            log.info("Lista modeli Codexa niedostępna (%s)", type(exc).__name__)
+            return
+        self.models = [{"id": m["model"], "name": m.get("displayName") or m["model"], "default": m.get("isDefault", False),
+                        "efforts": [e["reasoningEffort"] for e in m.get("supportedReasoningEfforts") or []],
+                        "default_effort": m.get("defaultReasoningEffort") or "", "images": "image" in (m.get("inputModalities") or [])}
+                       for m in data if not m.get("hidden")]
+
+    async def refresh_usage(self) -> None:
+        if not self.active_module:
+            return
+        try:
+            account = (await self.client.request("account/read", {})).get("account") or {}
+            self.account = {"type": account.get("type", ""), "plan": account.get("planType", "")}  # bez adresu i identyfikatorów
+            if self.account["type"] != "chatgpt":  # klucz API i inni dostawcy nie mają limitów subskrypcji
+                self.usage_data = {**usage.empty(), "problem": "no_subscription", "updated": time.time()}
+            else:
+                self.usage_data = usage.parse(await self.client.request("account/rateLimits/read"))
+        except CodexError as exc:
+            self.usage_data = {**self.usage_data, "problem": failure(exc)["message"]}
+        self._usage_changed()
+
+    def _notification(self, method: str, params: dict) -> None:
+        if method == "account/rateLimits/updated":
+            self.usage_data = usage.merge(self.usage_data, params)
+            self._usage_changed()
+
+    def _usage_changed(self) -> None:
+        self.emit("codex_usage", self.usage_data)
+        if self.config["codex.notify"]:
+            for w in self.warnings.check(self.usage_data, self.config["codex.warn_percent"]):
+                self.notify(tr("codex.note_limit", used=round(w["used"])))
+        self.tasks.kick()
+
+    # ---- zdarzenia ------------------------------------------------------------
+    def emit(self, name: str, payload: Any, role: str = "") -> None:
+        self.app.emit(name, payload, role)
+
+    def emit_state(self) -> None:
+        self.emit("codex_state", self.state())
+
+    def emit_lists(self) -> None:
+        self.emit("codex_lists", {})
+
+    def emit_chat(self, cid: str) -> None:
+        self.emit("codex_chat", {"chat": cid})
+
+    def emit_tasks(self, tid: str | None = None) -> None:
+        if not self.closing:
+            self.emit("codex_tasks", {"task": tid, **self.counts()})
+
+    def notify(self, text: str, task: str | None = None) -> None:
+        self.app.codex_note(text, task)
+
+    def unfinished(self) -> list[dict]:
+        return self.db.tasks(UNFINISHED, 50)
+
+    def counts(self) -> dict:
+        tasks = self.db.tasks((*UNFINISHED, "completed"), 200)
+        of = lambda status: sum(t["status"] == status for t in tasks)
+        return {"running": of("running"), "queued": of("queued") + of("rate_limited"), "approval": of("approval"),
+                "review": sum(t["integration"] == "pending" for t in tasks), "paused": self.tasks.paused}
+
+    def state(self) -> dict:
+        return {"enabled": self.config["codex.enabled"], "active": self.active_module, "info": self.info, "account": self.account,
+                "models": self.models, "usage": self.usage_data, **self.counts()}
+
+    # ---- powiązanie z Claude ----------------------------------------------------
+    def claude_tools(self, conversation: str, ask) -> Bridge | None:
+        if not (self.active_module and self.config["codex.delegation"]):
+            return None
+        return Bridge(self, conversation, ask)
+
+    def task_finished(self, task: dict) -> None:
+        """Wynik zlecenia z rozmowy Claude trafia do niej jako wiadomość. Nie uruchamia to żadnej odpowiedzi."""
+        cid = task["conversation_id"]
+        if not cid or task["delivered"] or task["status"] == "cancelled" or self.closing:
+            return
+        body = (task["result"] or {}).get("summary") or (task["error"] or {}).get("message") or ""
+        parts = [tr(f"codex.report_{'done' if task['status'] == 'completed' else 'failed'}", title=task["title"], id=task["id"]), body]
+        if task["integration"] == "pending":
+            parts.append(tr("codex.report_pending"))
+        engine = self.app.engine
+        with engine._posting:
+            engine.reports.setdefault(cid, []).append((task["id"], "\n\n".join(p for p in parts if p), "codex"))
+        self.db.update_task(task["id"], delivered=1)
+        try:
+            engine._post_reports(cid)
+        except KeyError:  # rozmowę usunięto
+            engine.reports.pop(cid, None)
+
+    def fetched(self, task: dict) -> None:
+        """Claude sam odebrał wynik, więc nie dopisujemy go drugi raz."""
+        cid = task["conversation_id"]
+        if cid:
+            engine = self.app.engine
+            with engine._posting:
+                engine.reports[cid] = [r for r in engine.reports.get(cid, []) if not (r[0] == task["id"] and r[2] == "codex")]
+        self.db.update_task(task["id"], delivered=1)
+
+    def integrated(self, tid: str) -> None:
+        self.db.update_task(tid, integration="applied")
+        self.tasks._drop_tree(self.db.task(tid))
+        self.emit_tasks(tid)
+
+    def claude_writes_in(self, repo: str) -> bool:
+        """Czy któraś trwająca odpowiedź Claude może teraz pisać w tym repozytorium."""
+        if self.config["tools.mode"] == "off":
+            return False
+        store = self.app.store
+        for cid in self.app.engine.active():
+            project = store.conversation(cid)["project_id"]
+            folder = (store.project(project)["folder"] if project else "") or self.config["tools.folder"] or str(Path.home())
+            if permissions.inside(folder, [repo]) or permissions.inside(repo, [folder]):
+                return True
+        return False
+
+    def busy(self) -> bool:
+        return bool(self.chats.active() or self.tasks.running)
+
+    @staticmethod
+    def worktrees_dir() -> Path:
+        return paths.private_dir(paths.state_dir()) / "codex-worktrees"

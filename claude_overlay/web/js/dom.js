@@ -11,6 +11,7 @@ const PATHS = {
   copy: "M9 9h10v10H9zM5 15V5h10", retry: "M19 12a7 7 0 1 1-2-5M19 4v4h-4", expand: "M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5", mini: "M4 9h16v6H4zM7 12h6",
   shrink: "M4 5h16v14H4zM12 12h8", left: "M14.5 6l-6 6 6 6", right: "M9.5 6l6 6-6 6", down: "M6 9.5l6 6 6-6", check: "M5 12.5l4.5 4.5L19 7.5", file: "M7 4h7l4 4v12H7zM14 4v4h4", play: "M8 5.5l10 6.5-10 6.5z",
   thread: "M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12h5",
+  codex: "M12 3 20 7.5v9L12 21l-8-4.5v-9zM8.5 9.5l3 2.5-3 2.5M13 15h3", activity: "M3 12h4l2.5-6 4 12 2.5-6h5", dock: "M4 5h16v14H4zM14 5v14M7 10l3 2-3 2",
   branch: "M7 4v10M7 14a3 3 0 0 0 3 3h4M7 4h.01M17 17h.01", project: "M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z", download: "M12 4v11M7 11l5 5 5-5M5 20h14", info: "M12 11v6M12 7.5h.01M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17Z",
 };
 

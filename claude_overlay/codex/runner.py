@@ -1,0 +1,263 @@
+"""Jedna tura Codexa: start lub wznowienie sesji, strumień zdarzeń, zatrzymanie i błędy.
+
+Uprawnienia narzuca sandbox i polityka zatwierdzeń przekazane serwerowi, nie instrukcja dla modelu.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+from ..i18n import tr
+from .client import REFUSALS, AppServer, CodexError
+
+# Funkcje, których nie dajemy nigdzie: łączniki i wtyczki mogłyby wysyłać dane na zewnątrz, a pozostałe
+# działają poza sandboxem albo pozwalałyby Codexowi samemu zlecać pracę dalej.
+ALWAYS_OFF = ("multi_agent", "multi_agent_v2", "apps", "plugins", "hooks", "computer_use", "browser_use", "browser_use_external",
+              "in_app_browser", "image_generation", "goals")
+NO_COMMANDS = ("shell_tool", "unified_exec", "shell_snapshot")
+LIMIT_ERRORS = ("usageLimitExceeded", "rateLimitExceeded")
+FLUSH = 0.06
+
+
+@dataclass
+class Policy:
+    """operation: none (rozmowa: bez poleceń i zapisu), read, test, write."""
+    operation: str = "none"
+    cwd: str = ""
+    model: str = ""
+    effort: str = ""
+    developer: str = ""
+    schema: dict | None = None
+    approve: Callable[[str, str], Awaitable[bool]] | None = None  # (rodzaj, opis) → zgoda użytkownika
+
+    def sandbox_mode(self) -> str:
+        return "workspace-write" if self.operation in ("test", "write") else "read-only"
+
+    def sandbox_policy(self) -> dict:
+        if self.sandbox_mode() == "read-only":
+            return {"type": "readOnly", "networkAccess": False}
+        return {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False, "excludeTmpdirEnvVar": False, "excludeSlashTmp": False}
+
+    def approval(self) -> str:
+        return "never" if self.operation == "none" or not self.approve else "on-request"
+
+    def config(self) -> dict[str, Any]:
+        off = ALWAYS_OFF + (NO_COMMANDS if self.operation == "none" else ())
+        return {f"features.{name}": False for name in off}
+
+    def thread_params(self) -> dict[str, Any]:
+        params = {"cwd": self.cwd, "approvalPolicy": self.approval(), "sandbox": self.sandbox_mode(), "config": self.config(),
+                  "developerInstructions": self.developer or None, "approvalsReviewer": "user"}
+        return {**params, "model": self.model} if self.model else params
+
+    def signature(self) -> str:
+        return json.dumps([self.cwd, self.operation, self.developer], ensure_ascii=False)
+
+
+@dataclass
+class State:
+    """Bieżący stan odpowiedzi; to samo trafia do bazy i na ekran."""
+    thread_id: str = ""
+    turn_id: str = ""
+    texts: dict[str, str] = field(default_factory=dict)
+    thoughts: dict[str, str] = field(default_factory=dict)
+    ops: dict[str, dict] = field(default_factory=dict)
+    tokens: dict | None = None
+    usage: dict | None = None
+    model: str = ""
+    stage: str = "wait"
+    status: str = "streaming"
+    error: dict | None = None
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(t for t in self.texts.values() if t)
+
+    @property
+    def thinking(self) -> str:
+        return "\n\n".join(t for t in self.thoughts.values() if t)
+
+    def snapshot(self) -> dict:
+        return {"text": self.text, "thinking": self.thinking, "ops": list(self.ops.values()), "stage": self.stage}
+
+
+def operation_of(item: dict) -> dict | None:
+    kind = item.get("type")
+    if kind == "commandExecution":
+        return {"type": "command", "label": item.get("command") or "", "status": item.get("status"), "exit": item.get("exitCode"),
+                "output": (item.get("aggregatedOutput") or "")[-4000:]}
+    if kind == "fileChange":
+        changes = item.get("changes") or []
+        return {"type": "file", "label": ", ".join(c.get("path", "") for c in changes), "status": item.get("status"),
+                "output": "\n".join(c.get("diff", "") for c in changes)[:8000]}
+    if kind == "webSearch":
+        return {"type": "search", "label": item.get("query") or "", "status": "completed"}
+    if kind == "mcpToolCall":
+        return {"type": "tool", "label": f"{item.get('server')}: {item.get('tool')}", "status": item.get("status")}
+    return None
+
+
+def describe_error(error: dict | None) -> dict:
+    """Błąd tury w postaci, którą rozumie reszta aplikacji."""
+    error = error or {}
+    info = error.get("codexErrorInfo")
+    name = info if isinstance(info, str) else next(iter(info or {}), "")
+    detail = str(error.get("message") or name)[:400]
+    if name in LIMIT_ERRORS or name.endswith("SpendLimitExceeded"):
+        return {"kind": "rate_limit", "message": tr("codex.err_limit"), "retryable": True}
+    if name == "unauthorized":
+        return {"kind": "auth", "message": tr("codex.err_auth")}
+    if name == "serverOverloaded":
+        return {"kind": "overloaded", "message": tr("codex.err_overloaded"), "retryable": True}
+    if name == "contextWindowExceeded":
+        return {"kind": "context", "message": tr("codex.err_context")}
+    return {"kind": name or "error", "message": tr("codex.err_other", detail=detail), "retryable": True}
+
+
+def failure(exc: CodexError) -> dict:
+    key = {"not_installed": "codex.err_missing", "start": "codex.err_start", "closed": "codex.err_closed", "timeout": "codex.err_timeout"}.get(exc.kind)
+    return {"kind": exc.kind, "message": tr(key) if key else tr("codex.err_other", detail=str(exc)[:400]), "retryable": exc.kind != "not_installed"}
+
+
+class Runner:
+    def __init__(self, client: AppServer):
+        self.client = client
+        self.loaded: dict[str, str] = {}  # sesje załadowane w bieżącym procesie i z jakimi uprawnieniami
+        self._generation = -1
+
+    async def open_thread(self, thread_id: str | None, policy: Policy) -> tuple[str, bool]:
+        """Zwraca (threadId, czy to nowa sesja). Sesja, której Codex nie ma, zaczyna się od nowa."""
+        await self.client.start()
+        if self._generation != self.client.restarts:  # nowy proces nie ma załadowanych sesji
+            self.loaded.clear()
+            self._generation = self.client.restarts
+        if thread_id:
+            if self.loaded.get(thread_id) == policy.signature():
+                return thread_id, False
+            try:
+                if thread_id in self.loaded:
+                    await self.client.request("thread/unsubscribe", {"threadId": thread_id})
+                await self.client.request("thread/resume", {"threadId": thread_id, "excludeTurns": True, **policy.thread_params()})
+                self.loaded[thread_id] = policy.signature()
+                return thread_id, False
+            except CodexError as exc:
+                if exc.kind != "request":
+                    raise
+        started = await self.client.request("thread/start", policy.thread_params())
+        thread_id = started["thread"]["id"]
+        self.loaded[thread_id] = policy.signature()
+        return thread_id, True
+
+    async def run(self, state: State, items: list[dict], policy: Policy, changed: Callable[[State], None]) -> State:
+        """Prowadzi turę do końca. Anulowanie zadania asyncio przerywa ją po stronie Codexa."""
+        queue = self.client.subscribe(state.thread_id, lambda method, params: self._ask(state, policy, changed, method, params))
+        try:
+            params = {"threadId": state.thread_id, "input": items, "cwd": policy.cwd, "approvalPolicy": policy.approval(),
+                      "sandboxPolicy": policy.sandbox_policy(), "summary": "auto"}
+            if policy.model:
+                params["model"] = policy.model
+            if policy.effort:
+                params["effort"] = policy.effort
+            if policy.schema:
+                params["outputSchema"] = policy.schema
+            started = await self.client.request("turn/start", params)
+            state.turn_id = started["turn"]["id"]
+            last = 0.0
+            while True:
+                try:
+                    method, data = await asyncio.wait_for(queue.get(), FLUSH)
+                except asyncio.TimeoutError:
+                    method, data = "", {}
+                if method == "closed":
+                    raise CodexError("closed", "closed")
+                if method and self._apply(state, method, data):
+                    break
+                now = time.monotonic()
+                if now - last >= FLUSH:
+                    changed(state)
+                    last = now
+        except asyncio.CancelledError:
+            state.status = "stopped"
+            if state.turn_id:
+                try:
+                    await asyncio.wait_for(self.client.request("turn/interrupt", {"threadId": state.thread_id, "turnId": state.turn_id}), 5)
+                except (CodexError, asyncio.TimeoutError, asyncio.CancelledError):
+                    pass
+            raise
+        except CodexError as exc:
+            state.status, state.error = "error", failure(exc)
+        finally:
+            self.client.unsubscribe(state.thread_id)
+            for op in state.ops.values():
+                if op.get("status") == "inProgress":
+                    op["status"] = "interrupted"
+        changed(state)
+        return state
+
+    def _apply(self, state: State, method: str, data: dict) -> bool:
+        """Zwraca True, gdy tura się skończyła."""
+        if (turn := data.get("turnId")) and turn != state.turn_id:
+            return False
+        if method == "item/agentMessage/delta":
+            state.stage = "text"
+            state.texts[data["itemId"]] = state.texts.get(data["itemId"], "") + data["delta"]
+        elif method == "item/reasoning/summaryTextDelta":
+            state.stage = "thinking"
+            key = f"{data['itemId']}:{data.get('summaryIndex', 0)}"
+            state.thoughts[key] = state.thoughts.get(key, "") + data["delta"]
+        elif method in ("item/started", "item/completed"):
+            item = data.get("item") or {}
+            if op := operation_of(item):
+                state.ops[item["id"]] = op
+                state.stage = f"op:{op['label'][:160]}" if method == "item/started" else "wait"
+            elif item.get("type") == "agentMessage" and method == "item/completed":
+                state.texts[item["id"]] = item.get("text") or state.texts.get(item["id"], "")
+        elif method == "turn/plan/updated":
+            step = next((s["step"] for s in data.get("plan") or [] if s.get("status") == "inProgress"), "")
+            if step:
+                state.stage = f"op:{step[:160]}"
+        elif method == "thread/tokenUsage/updated":
+            usage = data.get("tokenUsage") or {}
+            last, total = usage.get("last") or {}, usage.get("total") or {}
+            state.tokens = {"context_used": last.get("totalTokens"), "context_window": usage.get("modelContextWindow"), "total": total}
+            state.usage = last
+        elif method == "model/rerouted":
+            state.model = data.get("toModel") or state.model
+        elif method == "error" and data.get("willRetry"):
+            state.stage = "retry"
+        elif method == "turn/completed":
+            turn = data.get("turn") or {}
+            if turn.get("id") != state.turn_id:
+                return False
+            status = turn.get("status")
+            state.status = {"completed": "done", "interrupted": "stopped"}.get(status, "error")
+            if state.status == "error":
+                state.error = describe_error(turn.get("error"))
+            return True
+        return False
+
+    async def _ask(self, state: State, policy: Policy, changed: Callable, method: str, params: dict) -> dict:
+        """Prośba o wyjście poza przyznane uprawnienia. Bez wyraźnej zgody użytkownika zawsze odmowa."""
+        refusal = REFUSALS[method]
+        if not policy.approve or policy.operation == "none" or method not in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+            return refusal
+        if method == "item/commandExecution/requestApproval":
+            network = params.get("networkApprovalContext")
+            what = params.get("command") or (f"{network.get('protocol')}://{network.get('host')}" if network else "")
+            kind = "codex_command"
+        else:
+            op = state.ops.get(params.get("itemId"), {})
+            what = "\n".join(x for x in (params.get("grantRoot"), op.get("label"), op.get("output")) if x)
+            kind = "codex_files"
+        detail = "\n".join(x for x in (params.get("reason"), params.get("cwd"), what) if x)
+        previous, state.stage = state.stage, "approval"
+        changed(state)
+        try:
+            allowed = await policy.approve(kind, detail)
+        finally:
+            state.stage = previous
+            changed(state)
+        return {"decision": "accept"} if allowed else refusal

@@ -16,6 +16,10 @@ if sys.argv[1:3] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": os.environ.get("FAKE_AUTH", "claude.ai"), "subscriptionType": "pro"}))
     sys.exit()
 first = json.loads(sys.stdin.readline())
+tools_offered = first.get("request", {}).get("subtype") == "initialize" and "--mcp-config" in sys.argv
+if tools_offered:  # z narzędziami aplikacji rozmowa zaczyna się od powitania
+    out(type="control_response", response={"subtype": "success", "request_id": first["request_id"], "response": {}})
+    first = json.loads(sys.stdin.readline())
 if first["type"] == "control_request":  # pytanie o limity planu, bez udziału modelu
     ask = json.loads(sys.stdin.readline())
     limit = lambda kind, group, percent, resets, scope=None: {"kind": kind, "group": group, "percent": percent, "resets_at": resets, "scope": scope}
@@ -62,6 +66,13 @@ elif "PADNIJ" not in last:
         answer = json.loads(sys.stdin.readline())["response"]
         assert answer["request_id"] == "r1"
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": answer["response"]["behavior"] + " "})
+    if tools_offered and "NARZEDZIA:" in last:  # wywołania narzędzi aplikacji: NARZEDZIA:[["nazwa", {...}], ...]
+        for n, (name, arguments) in enumerate(json.loads(last.split("NARZEDZIA:", 1)[1].split("\n")[0])):
+            out(type="control_request", request_id=f"m{n}", request={"subtype": "mcp_message", "server_name": "codex",
+                "message": {"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments}}})
+            answer = json.loads(sys.stdin.readline())["response"]["response"]["mcp_response"]["result"]
+            with open(os.path.join(here, "tools.jsonl"), "a") as f:
+                f.write(json.dumps(answer) + "\n")
     if "WTRAC" in last:  # przyjęcie wtrącenia w trakcie tury albo, przy "POZNO", po wyniku
         extra = json.loads(sys.stdin.readline())
         if "POZNO" in last:

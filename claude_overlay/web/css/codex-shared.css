@@ -1,0 +1,23 @@
+/* Wskaźniki Codexa widoczne w obu oknach. */
+.usage-badge { display: inline-flex; align-items: center; gap: .35rem; min-height: var(--control); padding: 0 .5rem; border-radius: 8px; font-size: .84em; color: var(--soft); white-space: nowrap; }
+.usage-badge:hover { background: rgb(var(--raised)); }
+.dot { display: inline-block; width: .6rem; height: .6rem; flex: none; border-radius: 50%; background: var(--faint); }
+.dot.on, .level-green .dot { background: #63c174; }
+.dot.off { background: var(--faint); }
+.level-yellow .dot { background: #e3c94a; }
+.level-orange .dot { background: #e8893a; }
+.level-red .dot { background: #e5534b; }
+.level-gray .dot { background: var(--faint); }
+.meter { height: .5rem; border-radius: 1rem; background: rgb(var(--line)); overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--faint); }
+.level-green .meter span { background: #63c174; }
+.level-yellow .meter span { background: #e3c94a; }
+.level-orange .meter span { background: #e8893a; }
+.level-red .meter span { background: #e5534b; }
+.limit { display: grid; gap: .25rem; }
+.with-counter { position: relative; }
+.counter { position: absolute; top: 2px; right: 0; min-width: 1.05rem; padding: 0 .2rem; border-radius: 1rem; background: var(--accent); color: var(--on-accent); font-size: .68rem; font-weight: 700; line-height: 1.05rem; text-align: center; }
+.counter.attention { background: #e8893a; color: #1d1608; }
+.codex-header { display: inline-flex; align-items: center; gap: 2px; }
+.codex-button .state { position: absolute; right: 3px; bottom: 3px; display: flex; }
+.codex-button .state .dot { width: .5rem; height: .5rem; }

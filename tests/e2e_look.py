@@ -105,7 +105,7 @@ def shortcut():
         if hidden:
             h.app.windows.hide("overlay")
             h.until(lambda: not h.window("nakładka"), "ukryta")
-        h.input.key("ctrl+alt+space")
+        h.input.key("ctrl+alt+s")
         wait("document.querySelectorAll('.composer .attachment:not(.loading)').length === 1", "załącznik w edytorze")
         h.until(lambda: h.window("nakładka"), "nakładka na wierzchu")
         assert not js("!!document.querySelector('.dialog')")

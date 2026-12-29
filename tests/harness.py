@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parent)]
 assert os.environ.get("WAYLAND_DISPLAY", "").startswith("wl-co-"), "Uruchamiaj przez tests/nested.sh"
 os.environ.setdefault("CLAUDE_OVERLAY_CLAUDE", "/brak")  # testy nie zużywają prawdziwego planu
+os.environ.setdefault("CLAUDE_OVERLAY_CODEX", "/brak")  # ani prawdziwego Codexa
 os.environ.setdefault("CLAUDE_OVERLAY_LANG", "pl")  # scenariusze sprawdzają polskie napisy; e2e_lang ustawia własny
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-good-test-key"  # atrapa dla lokalnego serwera
 

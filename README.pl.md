@@ -90,6 +90,47 @@ Po zatrzymaniu lub błędzie kolejka czeka na „Wyślij”. Kolejka znika po za
 
 Przy modelach z planu kółko obok przycisku modelu pokazuje, ile bieżącej 5-godzinnej sesji już wykorzystano. Kliknięcie (albo **Ustawienia → Użycie**) otwiera limity sesji i tygodniowe, czasy resetu i dodatkowe użycie. To te same dane co `/usage` w Claude Code, a ich pobranie nie zużywa tokenów. Anthropic podaje procenty, nie liczbę tokenów.
 
+## Codex (opcjonalnie)
+
+Gdy w systemie jest zainstalowany i zalogowany OpenAI Codex CLI (`codex login`), aplikacja dodaje drugiego, niezależnego asystenta. Niczego nie instaluje, nie wymaga osobnego klucza API i nie czyta poświadczeń Codexa; rozmawia z `codex app-server`. Wyłącznik: **Ustawienia → Codex**.
+
+### Okno Codexa
+
+Otwiera je Ctrl+Alt+Space, przycisk w nagłówku, zasobnik albo `claude-overlay --codex`. Ma własną historię, wyszukiwarkę, wznawianie i import sesji Codexa, załączniki (obrazy i pliki tekstowe, bez PDF), zatrzymywanie, edycję wiadomości, wybór modelu i poziomu rozumowania. Można je przypiąć do pełnego okna albo trzymać osobno, także na drugim monitorze; przypięcie nie przerywa odpowiedzi.
+
+- **Chat**: rozmowa. Codex nie ma tu narzędzia do poleceń ani zapisu.
+- **Prompt Workshop**: rozmowa zamieniana w gotowy prompt, z osobnym edytorem, wersjami i szablonami. „Send to Claude” tylko wpisuje tekst w pole Claude; uruchomienie trzeba wybrać osobno.
+- **Worker**: zadanie w osobnej sesji, z uprawnieniami: tylko odczyt, odczyt i testy albo zmiany w plikach.
+
+### Claude zleca pracę Codexowi
+
+Przy modelach z planu Claude dostaje narzędzia `codex_*`: stan i limity, zlecenie, status, wynik, lista, anulowanie, podgląd i scalenie zmian. Zadanie biegnie obok, a wynik wraca do rozmowy jako wiadomość; sam nie uruchamia żadnej odpowiedzi. Codex nie ma narzędzia do zlecania czegokolwiek, więc nie powstaje pętla. Przez klucz API Claude tych narzędzi nie dostaje.
+
+Autonomia (Ustawienia → Codex):
+
+| Poziom | Co startuje bez pytania |
+|---|---|
+| Ręczny | nic |
+| Półautomatyczny (domyślny) | zadania tylko do odczytu w folderze projektu lub wskazanym przez Ciebie, konsultacje bez plików |
+| Autonomiczny | także testy i zmiany w tych folderach |
+
+Prośba Codexa o wyjście poza przyznane uprawnienia zawsze trafia do Ciebie. Trybu pełnego dostępu dla Codexa nie ma.
+
+### Panel „Aktywność agentów”
+
+Pokazuje, co robi Claude, co robi Codex, co czeka w kolejce i na zgodę. Zadanie można rozwinąć (dokładna treść wysłana do Codexa, działania, wynik), anulować, ponowić, przejrzeć diff, scalić albo odrzucić.
+
+### Ograniczenia
+
+- Sandbox Codexa blokuje sieć i zapis poza folderem zadania **z wyjątkiem `/tmp`**, który Codex zostawia otwarty.
+- Zadanie z zapisem w izolacji wymaga repozytorium Git i startuje od ostatniego commita: nie widzi niezapisanych zmian (dostaje ich listę).
+- Scalenie odmawia, gdy te pliki masz zmienione poza Gitem, gdy zmiany wychodzą poza zakres albo się nie nakładają. Aplikacja nie commituje.
+- Rezerwacja plików blokuje narzędziom Claude `Edit` i `Write` zapis w zarezerwowanych plikach, ale nie obejmuje poleceń powłoki.
+- Limity to tylko to, co zwraca Codex; brakujące wartości są jako N/A.
+- Treść wysłana do Codexa i pliki, które czyta, trafiają do OpenAI.
+- Sesje z aplikacji widać też w historii samego Codexa.
+- W trybie gry okno Codexa jest pełnoekranowe i nie da się go przypiąć; skrótu globalnego tam nie ma.
+
 ## Skróty
 
 | Skrót | Działanie | Zasięg |
@@ -97,7 +138,8 @@ Przy modelach z planu kółko obok przycisku modelu pokazuje, ile bieżącej 5-g
 | Ctrl+Space | pokaż/ukryj nakładkę | cały system |
 | Ctrl+Shift+Space | nowa rozmowa | cały system |
 | Ctrl+Shift+S | screenshot | cały system |
-| Ctrl+Alt+Space | pokaż Claude ekran: zrzut od razu w wiadomości | cały system |
+| Ctrl+Alt+S | pokaż Claude ekran: zrzut od razu w wiadomości | cały system |
+| Ctrl+Alt+Space | pokaż/ukryj okno Codexa (tylko gdy Codex działa) | cały system |
 | Ctrl+Shift+V | dodaj zawartość schowka | okno aplikacji |
 | Ctrl+Shift+F | szukaj w historii | okno aplikacji |
 | Enter, Ctrl+Enter | wyślij | okno aplikacji |
@@ -105,13 +147,13 @@ Przy modelach z planu kółko obok przycisku modelu pokazuje, ile bieżącej 5-g
 
 `Ctrl+Shift+V` i `Ctrl+Shift+F` domyślnie nie są globalne, bo zabrałyby wklejanie terminalom i szukanie edytorom. Przełącznik „globalny” jest przy każdym z nich w **Ustawienia → Skróty**; tam też zmienisz kombinacje. Konflikt z innym programem jest zgłaszany, a cudzy skrót nie jest przejmowany.
 
-Z terminala lub własnego skrótu: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --full | --quit`.
+Z terminala lub własnego skrótu: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --codex | --full | --quit`.
 
 ### Claude widzi ekran
 
 - **Poproś zdaniem**, np. „zobacz na ekran, co tu robić?”. Claude poprosi aplikację o zrzut i dopiero wtedy odpowie. Wyłącznik: Ustawienia → Claude.
 - **Ikona oka** przy polu wiadomości dołącza świeży zrzut do każdej wiadomości, aż ją wyłączysz lub zamkniesz aplikację.
-- **Ctrl+Alt+Space** robi zrzut i otwiera nakładkę z gotowym załącznikiem.
+- **Ctrl+Alt+S** robi zrzut i otwiera nakładkę z gotowym załącznikiem. Wcześniej był to Ctrl+Alt+Space, który teraz otwiera Codexa.
 
 To pojedyncze zdjęcia. Nakładka chowa się na czas zrzutu, ale trafia na niego wszystko inne, co widać, także czat i powiadomienia. Zrzut trafia do Anthropic i zostaje w historii rozmowy. Przy kilku monitorach aplikacja bierze ten z nakładką, a gdy nakładka jest ukryta, wszystkie.
 

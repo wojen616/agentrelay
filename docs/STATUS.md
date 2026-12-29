@@ -36,6 +36,37 @@
 | 16 | Kontroler | częściowo | zdarzenia evdev przez symulowane urządzenie; bez fizycznego pada |
 | 17 | Po restarcie systemu | częściowo | nowa sesja KWin z wpisem autostartu; bez restartu komputera |
 
+## Moduł Codex (2026-12-29, Codex CLI 0.180.0, Claude Code 2.1.358)
+
+„Na żywo” to krótkie zapytania do prawdziwych programów z osobnymi katalogami danych; „atrapa” to `fake_codex.py` i `fake_claude.py`, także w prawdziwym KWin.
+
+| # | Scenariusz | Stan |
+|---|---|---|
+| 1 | Wykrycie zainstalowanego Codexa | na żywo |
+| 2 | Aplikacja bez Codexa | atrapa (brak programu) |
+| 3 | Brak uwierzytelnienia | atrapa |
+| 4 | Rozmowa i jej wznowienie | na żywo |
+| 5 | Streaming | na żywo (zatrzymanie) i atrapa (okno) |
+| 6 | Załączniki | obraz na żywo; plik tekstowy, schowek, screenshot i przeciąganie na atrapie |
+| 7 | Odczyt limitów | na żywo |
+| 8 | Przypinanie i odpinanie | atrapa w KWin |
+| 9 | Przenoszenie między monitorami | atrapa w KWin, dwa wirtualne ekrany |
+| 10 | Prompt w Prompt Workshop | na żywo i atrapa (okno) |
+| 11 | Przekazanie prompta do Claude | atrapa |
+| 12 | Delegowanie przez Claude | na żywo (konsultacja) i atrapa |
+| 13 | Równoległa praca Claude i Codexa | atrapa |
+| 14 | Rozmowa w trakcie zadania | atrapa |
+| 15 | Przekazanie wyniku do Claude | na żywo i atrapa |
+| 16 | Izolacja zmian | na żywo |
+| 17 | Wykrywanie konfliktów | atrapa i prawdziwy Git |
+| 18 | Anulowanie zadania | atrapa |
+| 19 | Wyczerpany limit | atrapa |
+| 20 | Awaria procesu | atrapa |
+| 21 | Wyłączenie modułu | atrapa |
+| 22 | Dotychczasowe funkcje | komplet testów `tests/run_all.sh` |
+
+Nie sprawdzono: prawdziwego trybu gry, fizycznego pada i dotyku w oknie Codexa, klawiatury ekranowej, X11 dla okna Codexa, prośby o zgodę w trakcie pracy z prawdziwym Codexem (tylko atrapa).
+
 Ponadto przetestowano: 1280×800, 1080p, 1440p i 4K, dotyk symulowany, instalację, aktualizację i odinstalowanie.
 
 ## Ograniczenia systemu

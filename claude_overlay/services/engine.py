@@ -77,6 +77,10 @@ class Engine:
         self._posting = threading.RLock()  # wynik wątku nie może wejść w środek rozpoczynanej tury
         self.closing = False  # przerwanie przy zamykaniu to nie decyzja użytkownika
         self._watch: Any = None  # pilnowanie godzin wznowienia
+        self.stages: dict[str, str] = {}  # co teraz robi każda odpowiedź (panel agentów)
+        self.started: dict[str, float] = {}
+        self.app_tools: Callable[[str, Callable], Any] | None = None  # (rozmowa, pytanie o zgodę) → serwer narzędzi aplikacji
+        self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self._run, name="engine", daemon=True)
         self.thread.start()
@@ -148,7 +152,7 @@ class Engine:
 
     def retry(self, cid: str, mid: str) -> dict:
         original = self._own(cid, mid, "assistant")
-        if original["kind"] in ("report", "relay"):
+        if original["kind"] in ("report", "relay", "codex"):
             raise ValueError(tr("engine.no_retry_report"))
         return self._start(cid, lambda: original["parent_id"])
 
@@ -329,10 +333,17 @@ class Engine:
                 task.cancel()
         self.loop.call_soon_threadsafe(cancel)
 
-    async def _approve(self, cid: str, mid: str, tool: str, args: dict) -> bool:
+    async def _approve(self, cid: str, mid: str, tool: str, args: dict) -> bool | str:
+        if self.reserved_by and tool in ("Edit", "Write", "NotebookEdit"):
+            if owner := self.reserved_by(str(args.get("file_path") or args.get("notebook_path") or "")):
+                return f"Ten plik jest zarezerwowany przez działające zadanie Codexa „{owner}”. Poczekaj na jego wynik albo je anuluj."
         if self.config["tools.mode"] == "full" or cid in self.trusted:
             return True
-        ask = {"conversation": cid, "message": mid, "id": uuid.uuid4().hex, "tool": tool, "detail": describe(tool, args)}
+        return await self._ask(cid, mid, tool, describe(tool, args))
+
+    async def _ask(self, cid: str, mid: str, tool: str, detail: str) -> bool:
+        """Pytanie do użytkownika w rozmowie; nie podlega trybowi „bez pytania”."""
+        ask = {"conversation": cid, "message": mid, "id": uuid.uuid4().hex, "tool": tool, "detail": detail}
         future = self.loop.create_future()
         self.asks[cid] = ask, future
         self.emit("ask", ask)
@@ -393,6 +404,8 @@ class Engine:
         """Biegnie zawsze, także gdy zadanie anulowano, zanim zdążyło wystartować."""
         self.tasks.pop(cid, None)
         self.live.pop(mid, None)
+        self.stages.pop(cid, None)
+        self.started.pop(cid, None)
         left = self.undelivered.pop(cid, {})
         if self.store.message(mid)["status"] == "streaming":  # zadanie nie zdążyło ruszyć
             self.store.update_message(mid, status="interrupted" if self.closing else "stopped")
@@ -538,6 +551,7 @@ class Engine:
         tasks = [tuple(t) for t in held["tasks"]] if held else []  # zlecenia sprzed przerwy
         pid, delegator = "", None
         last_ui = last_save = time.monotonic()
+        self.started[cid], self.stages[cid] = time.time(), "wait"
         self.emit("generation", {"conversation": cid, "message": mid, "state": "started"})
 
         def add(kind: str, part: str) -> None:
@@ -575,6 +589,8 @@ class Engine:
                 if auto:  # pod nieobecność użytkownika nie robimy zrzutów jego ekranu
                     request.system = request.system.replace(look.PROMPT, "").strip()
                 request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
+                if pid == "plan" and self.app_tools:
+                    request.mcp = self.app_tools(cid, lambda tool, detail: self._ask(cid, mid, tool, detail))
                 if pid == "plan":
                     request.inbox = asyncio.Queue()
                     for item in self.undelivered.get(cid, {}).items():  # po ponowieniu z powodu zrzutu ekranu
@@ -620,8 +636,11 @@ class Engine:
                             flush()
                             # Od razu na dysk: po nagłym wyłączeniu wznowienie musi wiedzieć, co już ruszyło.
                             self.store.update_message(mid, text="".join(text), thinking="".join(thinking))
+                            self.stages[cid] = f"tool:{event.text}"
                             self.emit("phase", {"conversation": cid, "message": mid, "text": f"tool:{event.text}"})
                         elif event.type in ("phase", "notice"):
+                            if event.type == "phase":
+                                self.stages[cid] = event.text
                             self.emit(event.type, {"conversation": cid, "message": mid, "text": event.text})
                         elif event.type == "final":
                             d = event.data

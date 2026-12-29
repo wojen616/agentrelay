@@ -41,6 +41,7 @@ class Request:
     approve: Callable[[str, dict], Awaitable[bool]] | None = None  # zgoda użytkownika na użycie narzędzia
     inbox: Any = None  # asyncio.Queue z wtrąceniami (uuid, tekst); obsługuje je tylko plan
     folder: str = ""  # folder projektu; pusty = folder roboczy z ustawień
+    mcp: Any = None  # narzędzia aplikacji dla modelu (serwer MCP `sdk`): `name` i `handle(wiadomość)`; obsługuje je tylko plan
 
 
 @dataclass

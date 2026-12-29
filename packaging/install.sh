@@ -87,6 +87,9 @@ rm -rf "$root/app.old"
 for r in "$root"/runtime-*; do [ "$r" = "$runtime" ] || rm -rf "$r"; done
 
 py() { PYTHONPATH=$root/app "$root/runtime/venv/bin/python" -c "from claude_overlay.desktop import integration as i; $1"; }
+# Codex jest opcjonalny: tylko informujemy, niczego nie instalujemy ani nie logujemy.
+codex=$(PYTHONPATH=$root/app "$root/runtime/venv/bin/python" -c "from claude_overlay.codex import detect; print(detect.executable() or '')" || true)
+if [ -n "$codex" ]; then say "$(t sh.codex_found "path=$codex")"; else say "$(t sh.codex_missing)"; fi
 [ -z "$desktop" ] || { ln -sfn "$data/applications/claude-overlay.desktop" "$(xdg-user-dir DESKTOP)/claude-overlay.desktop"; say "$(t sh.desktop_added)"; }
 [ -z "$autostart" ] || { py "i.set_autostart(True)"; say "$(t sh.autostart_on)"; }
 [ -z "$steam" ] || { py "i.add_to_steam()" 2>/dev/null && say "$(t sh.steam_added)" || say "$(t sh.steam_failed)"; }

@@ -38,6 +38,10 @@ def _geometry(v: Any) -> bool:
     return v is None or (isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) for n in v) and v[2] >= 200 and v[3] >= 80)
 
 
+def _path(v: Any) -> bool:
+    return v == "" or (isinstance(v, str) and v.startswith("/"))
+
+
 def valid_base_url(v: Any) -> bool:
     """Klucz API wolno wysłać tylko po HTTPS albo do własnego komputera."""
     if v == "":
@@ -56,7 +60,8 @@ SHORTCUTS = {
     "toggle": ("Ctrl+Space", tr("shortcut.toggle"), True, True),
     "new": ("Ctrl+Shift+Space", tr("shortcut.new"), True, True),
     "screenshot": ("Ctrl+Shift+S", tr("shortcut.screenshot"), True, True),
-    "look": ("Ctrl+Alt+Space", tr("shortcut.look"), True, True),
+    "look": ("Ctrl+Alt+S", tr("shortcut.look"), True, True),
+    "codex": ("Ctrl+Alt+Space", tr("shortcut.codex"), True, True),
     "clipboard": ("Ctrl+Shift+V", tr("shortcut.clipboard"), False, True),
     "search": ("Ctrl+Shift+F", tr("shortcut.search"), False, True),
     "send": ("Ctrl+Return", tr("shortcut.send"), False, False),
@@ -121,6 +126,32 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "gamepad.repeat_ms": (140, _num(60, 500)),
     "gamepad.scroll_speed": (1.0, _num(0.2, 4.0)),
     "gamepad.auto_keyboard": (True, _bool),
+    "codex.enabled": (True, _bool),
+    "codex.autodetect": (True, _bool),
+    "codex.path": ("", _path),  # ścieżki ustawia tylko natywny dialog, nigdy strona
+    "codex.workdir": ("", _path),
+    "codex.model": ("", _str(120)),  # pusty: domyślny model Codexa
+    "codex.effort": ("", _str(30)),
+    "codex.mode": ("chat", _choice("chat", "workshop", "worker")),
+    "codex.monitor": ("", _str(100)),
+    "codex.always_on_top": (False, _bool),
+    "codex.docked": (False, _bool),
+    "codex.compact": (False, _bool),
+    "codex.sidebar": (True, _bool),
+    "codex.geometry": (None, _geometry),
+    "codex.compact_geometry": (None, _geometry),
+    "codex.refresh": (True, _bool),
+    "codex.refresh_seconds": (60, _num(20, 3600)),
+    "codex.notify": (True, _bool),
+    "codex.warn_percent": (80, _num(10, 99)),
+    "codex.reserve_percent": (20, _num(0, 90)),
+    "codex.workers": (1, _num(1, 4)),
+    "codex.autonomy": ("semi", _choice("manual", "semi", "autonomous")),
+    "codex.delegation": (True, _bool),  # czy Claude w ogóle dostaje narzędzia Codexa
+    "codex.context": ("project", _choice("minimal", "project")),
+    "codex.isolation": ("worktree", _choice("worktree", "shared")),
+    "codex.git": (True, _bool),
+    "codex.task_timeout": (1200, _num(60, 14400)),
 }
 
 

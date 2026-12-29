@@ -17,6 +17,7 @@ function place(w, s) {
     let g = s.geometry, out = null;
     if (g) out = outputs().find(o => contains(o.geometry, g[0] + g[2] / 2, g[1] + g[3] / 2)) || null;
     if (g && outputs().length && !out) g = null; // monitor odłączony: wracamy na aktywny ekran
+    if (!g && s.output) out = outputs().find(o => o.name === s.output) || null; // monitor wybrany w ustawieniach
     const a = area(out || workspace.activeScreen, w);
     const width = Math.min(g ? g[2] : s.size[0], a.width), height = Math.min(g ? g[3] : s.size[1], a.height);
     let x = g ? g[0] : a.x + (s.dock ? a.width - width - 24 : (a.width - width) / 2);

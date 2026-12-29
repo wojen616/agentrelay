@@ -1,0 +1,70 @@
+/* Okno Codexa: te same kontrolki co w Claude, inny akcent, żeby nie dało się ich pomylić. */
+:root:has(.codex-page) { --accent: #5fd0c0; --on-accent: #06211e; }
+:root[data-theme="light"]:has(.codex-page) { --accent: #0f766b; --on-accent: #fff; }
+.codex-page #app { flex-direction: column; }
+.codex-shell { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
+.codex-shell > .bar { border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); flex-wrap: wrap; }
+.codex-shell .brand { display: flex; align-items: center; gap: .4rem; padding: 0 .4rem; color: var(--accent); }
+.codex-shell .brand img { width: 1.4rem; height: 1.4rem; }
+.codex-columns { display: flex; flex: 1; min-height: 0; }
+.codex-columns > main { min-width: 0; }
+.codex-columns .sidebar { width: min(var(--sidebar), 34vw); border-right: 1px solid rgb(var(--line)); }
+.codex-columns .sidebar-top input { width: 100%; }
+.no-sidebar .codex-columns .sidebar { display: none; }
+.compact .codex-columns .sidebar, .compact .codex-columns .workshop, .compact .codex-shell .brand b, .compact .codex-shell .title { display: none; }
+.codex-notice { padding: .7rem 1rem; border-bottom: 1px solid rgb(var(--line)); background: rgb(var(--panel)); display: grid; gap: .4rem; }
+.composer-head { display: flex; align-items: center; gap: .4rem; }
+.composer .modes { flex: none; }
+.composer .modes .tab { flex: none; padding: 0 .7rem; }
+.composer.collapsed .composer-body { display: none; }
+.composer.collapsed .collapse .icon { transform: rotate(180deg); }
+.composer-body { display: contents; }
+.codex-shell .composer-bar { flex-wrap: wrap; }
+/* Wąsko (przypięty, tryb kompaktowy, 800 px): boczne panele nie mogą zabrać miejsca rozmowie. */
+@media (max-width: 600px) { .codex-columns .sidebar { width: 9.5rem; } .codex-shell .brand b { display: none; } }
+@media (max-width: 800px) { .codex-columns:has(.workshop:not([hidden])) > .sidebar { display: none; } .codex-columns .workshop { width: 46%; } }
+/* Przypięty panel: rozmowa i edytor prompta jeden pod drugim, oba na całą szerokość. */
+@media (max-width: 520px) {
+  .codex-columns:has(.workshop:not([hidden])) { flex-direction: column; }
+  .codex-columns:has(.workshop:not([hidden])) > main { flex: 1 1 0; min-height: 0; overflow: hidden; }
+  .codex-columns .workshop { width: auto; height: 46%; border-left: 0; border-top: 1px solid rgb(var(--line)); }
+  .prompt-editor { min-height: 5rem; flex: none; height: 6rem; }
+  .workshop .actions { flex-direction: row; flex-wrap: wrap; }
+}
+.worker-bar { display: flex; flex-wrap: wrap; gap: .4rem; padding: .3rem 0; }
+.composer .folder span { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+.workshop { width: min(420px, 40vw); flex: none; display: flex; flex-direction: column; gap: .5rem; padding: 8px; border-left: 1px solid rgb(var(--line)); background: rgb(var(--panel)); overflow-y: auto; }
+.workshop .actions { justify-content: flex-start; }
+.prompt-editor { flex: 1; min-height: 12rem; font-family: var(--mono); font-size: .88em; }
+.message .ops, .task-detail .ops { display: grid; gap: 2px; }
+.op summary { display: flex; align-items: center; gap: .5rem; min-height: 1.9rem; cursor: pointer; }
+.op code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.op.failed code { color: var(--danger); }
+.op pre, pre.sent, pre.diff { margin: .3rem 0; padding: .6rem; max-height: 18rem; overflow: auto; border-radius: 8px; background: rgb(var(--code)); font: .82em/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+pre.diff { max-height: 55vh; white-space: pre; overflow-wrap: normal; }
+.diff .add { color: var(--good); }
+.diff .del { color: var(--danger); }
+.diff .hunk { color: var(--accent); }
+.diff .head { font-weight: 700; }
+ul.files { margin: 0; padding-left: 1.2rem; font: .85em var(--mono); }
+
+/* zadania i panel agentów (także w oknie Claude) */
+.task-row { display: grid; gap: .1rem; width: 100%; min-height: var(--control); padding: .4rem .55rem; border-radius: 8px; text-align: left; border: 1px solid transparent; }
+button.task-row:hover { background: rgb(var(--raised) / .7); }
+.task-row.current { background: rgb(var(--raised)); border-color: rgb(var(--line)); }
+.task-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .93em; }
+.task-row .meta { display: flex; align-items: center; gap: .35rem; min-width: 0; font-size: .76rem; color: var(--faint); }
+.task-row .meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-row .meta.path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.task-row .meta.bad { color: var(--danger); }
+.status-dot { width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--faint); }
+.task-row.running .status-dot { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.task-row.completed .status-dot { background: var(--good); }
+.task-row.failed .status-dot, .task-row.blocked .status-dot { background: var(--danger); }
+.task-row.approval .status-dot, .task-row.rate_limited .status-dot { background: #e0a458; }
+.task-detail { display: grid; gap: .55rem; min-width: 0; -webkit-user-select: text; user-select: text; }
+.task-detail h2 { font-size: 1.05rem; }
+.dashboard .dialog-body { align-content: start; }
+.dashboard .dialog-body > * { flex: none; } /* przy długiej liście wiersze nie mogą się ściskać */
+.dashboard h3, .dialog-body h3 { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.inline-form .field { flex: 1; }

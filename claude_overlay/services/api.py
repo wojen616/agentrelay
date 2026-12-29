@@ -37,7 +37,7 @@ def boot(app: App, view: str) -> dict:
     return {"version": __version__, "view": view, "settings": app.config.all(), "models": app.models, "efforts": EFFORTS,
             "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "pad_actions": PAD_ACTIONS,
             "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
-            "game_mode": app.game_mode, "eye": app.eye, "lists": lists(app)}
+            "game_mode": app.game_mode, "eye": app.eye, "lists": lists(app), "codex": app.codex.state()}
 
 
 @rpc("app.lists")
@@ -385,7 +385,7 @@ def keyboard_show(app: App) -> bool:
 # ---- ustawienia --------------------------------------------------------------
 @rpc("settings.set", gui=True)
 def settings_set(app: App, values: dict) -> dict:
-    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder")}
+    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir")}
     app.config.update(values)
     app.settings_changed(set(values))
     return app.config.all()

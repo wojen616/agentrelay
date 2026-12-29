@@ -105,6 +105,23 @@ After a stop or an error the queue waits for you. It is not kept after the app q
 
 For plan models, the ring next to the model button shows how much of the current 5-hour session is used. Click it, or open **Settings → Usage**, to see the session and weekly limits, their reset times and extra usage. It reads the same data as `/usage` in Claude Code and costs no tokens. Anthropic reports percentages, not token counts.
 
+## Codex (optional)
+
+If OpenAI Codex CLI is installed and signed in (`codex login`), the app adds a second, independent assistant. Nothing is installed for you, no extra API key is needed, and everything can be turned off in **Settings → Codex**. The app never reads Codex credentials; it talks to `codex app-server`.
+
+- **Its own window** (`Ctrl+Alt+Space`, the header button, or `claude-overlay --codex`): history, search, resuming and importing Codex sessions, attachments (images and text files, not PDF), stop, edit, model and reasoning effort. Dock it to the full window or keep it separate.
+- **Chat** and **Prompt Workshop** cannot change files or run commands. The workshop turns a conversation into a prompt for Claude; sending it only fills Claude's message box unless you choose to run it.
+- **Worker**: tasks run in separate sessions, read-only, with tests, or with file changes. File changes are made in a separate Git worktree, outside your project, until you review the diff and apply it. The app never commits.
+- **Claude can delegate** (plan models only): it gets tools to hand work to Codex and collect the result. With the default semi-automatic autonomy, read-only tasks start on their own and anything that runs tests or changes files waits for your approval.
+- **Limits**: the window and the Claude header show what Codex reports (windows, reset times, plan, credits). Missing values show as N/A.
+
+Things to know:
+
+- Codex's sandbox blocks network access and writes outside the task folder, **except `/tmp`**, which Codex leaves writable.
+- A worktree starts from the last commit, so the task does not see your uncommitted changes. It is told which files those are.
+- Text you send to Codex, and the files it reads, go to OpenAI. The delegation form shows the exact text beforehand.
+- Sessions created here appear in Codex's own history (`codex resume`).
+
 ## Shortcuts
 
 | Shortcut | Action | Works |
@@ -112,7 +129,8 @@ For plan models, the ring next to the model button shows how much of the current
 | `Ctrl+Space` | show or hide the overlay | everywhere |
 | `Ctrl+Shift+Space` | new chat | everywhere |
 | `Ctrl+Shift+S` | screenshot: select an area, or press Enter for the whole screen | everywhere |
-| `Ctrl+Alt+Space` | show Claude the screen: the screenshot goes straight into your message | everywhere |
+| `Ctrl+Alt+S` | show Claude the screen: the screenshot goes straight into your message | everywhere |
+| `Ctrl+Alt+Space` | show or hide the Codex window (only when Codex is available) | everywhere |
 | `Ctrl+Shift+V` | add clipboard contents | in the app |
 | `Ctrl+Shift+F` | search history | in the app |
 | `Enter` or `Ctrl+Enter` | send | in the app |
@@ -120,13 +138,13 @@ For plan models, the ring next to the model button shows how much of the current
 
 Change them in **Settings → Shortcuts**, which also reports conflicts with other programs.
 
-From a terminal or your own key binding: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --full | --quit`.
+From a terminal or your own key binding: `claude-overlay --toggle | --mini | --new | --screenshot | --look | --codex | --full | --quit`.
 
 ## Letting Claude see the screen
 
 - **Ask in plain words.** Claude requests a screenshot, the app takes it, and Claude answers. You can turn this off in **Settings → Claude**.
 - **Eye icon** next to the text box: attaches a fresh screenshot to every new message until you turn it off or quit the app.
-- **`Ctrl+Alt+Space`**: takes a screenshot and opens the overlay with it attached.
+- **`Ctrl+Alt+S`**: takes a screenshot and opens the overlay with it attached. It used to be `Ctrl+Alt+Space`, which now opens Codex.
 
 These are single pictures, not a live view, and Claude cannot click anything. The overlay hides while the picture is taken, but everything else on the screen is captured, including game chat and notifications. The screenshot is sent to Anthropic and stays in your chat history.
 
@@ -144,6 +162,8 @@ packaging/uninstall.sh             # remove the app, keep chats and settings
 packaging/uninstall.sh --purge     # also delete chats, settings and the API key
 ```
 
+`--purge` also removes unapplied Codex worktrees; run `git worktree prune` in projects that had them, and delete leftover `codex/task-*` branches if you do not need them.
+
 ## Troubleshooting
 
 - **The shortcut does nothing**: Settings → Shortcuts shows whether it is active and what else uses it.
@@ -154,7 +174,7 @@ packaging/uninstall.sh --purge     # also delete chats, settings and the API key
 
 ## Project status
 
-Not yet tested: the paid Anthropic API with a real key (only a local stand-in server), a physical Steam Deck, gamepad or touchscreen (simulated only), the Steam on-screen keyboard, the "Add to Steam" feature, and real Game Mode.
+Not yet tested: the paid Anthropic API with a real key (only a local stand-in server), a physical Steam Deck, gamepad or touchscreen (simulated only), the Steam on-screen keyboard, the "Add to Steam" feature, real Game Mode, and Codex with a real gamepad, touchscreen or second physical monitor.
 
 Details, in Polish: [feature status](docs/STATUS.md) and [architecture](docs/ARCHITEKTURA.md).
 

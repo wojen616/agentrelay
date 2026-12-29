@@ -9,7 +9,7 @@ import sys
 from . import APP_ID, APP_NAME, __version__
 from .i18n import tr
 
-COMMANDS = ("toggle", "show", "mini", "full", "new", "screenshot", "look", "clipboard", "search", "hidden", "quit")
+COMMANDS = ("toggle", "show", "mini", "full", "new", "screenshot", "look", "clipboard", "search", "codex", "hidden", "quit")
 
 
 def main() -> int:

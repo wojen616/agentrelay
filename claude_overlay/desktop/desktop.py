@@ -110,9 +110,10 @@ class Desktop(QObject):
         QGuiApplication.clipboard().setText(text)
 
     # ---- screenshoty ---------------------------------------------------------
-    def take_screenshot(self, mode: str) -> None:
+    def take_screenshot(self, mode: str, target: str = "") -> None:
         if self.shooter.busy:
             return
+        self.app.shot_target = target  # które okno dostanie załącznik; pusty: okno Claude
         self._restore = self.app.windows.hide_for_capture()
         # Czas na zamknięcie okien i animację KWin, żeby nakładka nie trafiła na zrzut.
         self.shooter.take(mode, 350 if self._restore else 0)
