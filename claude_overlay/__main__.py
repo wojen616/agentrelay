@@ -20,7 +20,7 @@ def main() -> int:
     parser.add_argument("--verbose", action="store_true", help=tr("cli.verbose"))
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args()
-    command = args.command or "full"
+    command = args.command or "launch"
 
     from . import logs
     logs.setup(args.verbose)

@@ -123,10 +123,13 @@ class App(QObject):
     # ---- polecenia (skróty, wiersz poleceń, zasobnik) --------------------------
     def trigger(self, action: str) -> None:
         w = self.windows
+        full_first = self.game_mode and not w.mini_open()
         if action == "toggle":
-            w.show("full") if self.game_mode else w.toggle()
+            w.show("full") if full_first else w.toggle()
         elif action == "show":
-            w.show("full" if self.game_mode else "overlay")
+            w.show("full" if full_first else "overlay")
+        elif action == "launch":  # ponowne uruchomienie bez parametrów nie przełącza z mini
+            w.show("overlay") if w.mini_open() else self.trigger("full")
         elif action == "mini":
             w.set_mode("mini")
         elif action == "full":
@@ -153,6 +156,8 @@ class App(QObject):
         focused = self.windows.focused()
         if focused and focused.isActiveWindow():
             return focused
+        if self.windows.mini_open():  # skróty i powiadomienia trafiają do mini, nie otwierają pełnego okna
+            return self.windows.show("overlay")
         return self.windows.show("full" if self.game_mode else prefer)
 
     def _send(self, window, name: str, payload: dict) -> None:

@@ -272,6 +272,7 @@ class Windows(QObject):
         self.items: dict[str, Window] = {}
         self._activate = ""  # rola, która przy następnym pytaniu KWin ma dostać fokus
         self._quiet = False
+        self._captured: set[str] = set()  # okna schowane tylko na czas zrzutu ekranu
 
     # ---- stan dla KWin (wołane z wątku D-Bus, tylko odczyt) -------------------
     def mode(self) -> str:
@@ -310,7 +311,19 @@ class Windows(QObject):
     def any_active(self) -> bool:
         return any(w.isActiveWindow() for w in self.items.values()) or any(s.isActiveWindow() for s in self.app.desktop.shooter.selectors)
 
+    def mini_open(self) -> bool:
+        """Czy użytkownik ma otwarte mini (także chwilowo schowane do zrzutu ekranu)."""
+        return self.mode() == "mini" and (self.visible("overlay") or "overlay" in self._captured)
+
+    def _exclude(self, role: str) -> None:
+        """Mini i pełne okno pokazują tę samą rozmowę, więc pokazanie jednego zamyka drugie."""
+        if role == "full" and self.mini_open():
+            self.hide("overlay")
+        elif role == "overlay" and self.mode() == "mini":
+            self.hide("full")
+
     def show(self, role: str) -> Window:
+        self._exclude(role)
         w = self.get(role)
         self._activate = role
         if w.isVisible():
@@ -332,6 +345,7 @@ class Windows(QObject):
         return w
 
     def hide(self, role: str) -> None:
+        self._captured.discard(role)
         if role in self.items:
             self.items[role].hide()
 
@@ -368,15 +382,20 @@ class Windows(QObject):
         roles = [r for r in self.items if self.visible(r)]
         for r in roles:
             self.hide(r)
+        self._captured = set(roles)
         return roles
 
     def restore_after_capture(self, roles: list[str]) -> None:
         self._quiet = False
         for r in roles:
-            self.show(r)
+            if r in self._captured:  # w międzyczasie użytkownik mógł przełączyć tryb
+                self.show(r)
+        self._captured = set()
 
     def apply_settings(self, changed: set[str]) -> None:
         w = self.items.get("overlay")
+        if "overlay.mode" in changed and self.mini_open() and self.visible("full"):
+            self.hide("overlay")  # tryb zmieniony w ustawieniach pełnego okna: zostajemy w nim
         if w and changed & {"overlay.frameless", "overlay.always_on_top"}:
             shown = w.isVisible()
             if "overlay.frameless" in changed or not self.app.kwin.available:

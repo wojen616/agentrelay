@@ -113,6 +113,23 @@ def mini():
     h.wait_js("document.documentElement.dataset.mode === 'overlay'")
 
 
+def mini_excludes_full():
+    open_overlay()
+    h.app.windows.set_mode("mini")
+    h.app.trigger("full")
+    h.ready("full")
+    h.until(lambda: h.window("pulpit") and not h.window("nakładka"), "pełne okno zamyka mini")
+    h.input.key("ctrl+space")
+    h.until(lambda: h.window("nakładka") and not h.window("pulpit"), "mini zamyka pełne okno")
+    for action in ("launch", "search", "new", "show"):
+        h.app.trigger(action)
+        h.spin(.4)
+        assert h.window("nakładka") and not h.window("pulpit"), action
+    h.input.key("esc")
+    h.app.windows.set_mode("overlay")
+    h.wait_js("document.documentElement.dataset.mode === 'overlay'")
+
+
 def pin_off():
     open_overlay()
     h.app.config.set("overlay.always_on_top", False)
