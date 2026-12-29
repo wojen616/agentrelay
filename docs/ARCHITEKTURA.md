@@ -60,12 +60,16 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 | `detect` | znalezienie CLI, wersja, stan logowania, App Server; bez zapytań do modelu |
 | `client` | jeden proces `codex app-server`, JSON-RPC po stdio, wznawianie po awarii |
 | `runner` | jedna tura: sandbox, zatwierdzenia, strumień, zatrzymanie, błędy |
-| `chats` | rozmowy Chat i Prompt Workshop |
+| `engine`, `provider` | rozmowy Chat i Prompt Workshop na wspólnym silniku (`services/engine.py`) |
 | `tasks` | kolejka zleceń: zależności, priorytety, limit równoległych, limity konta, zgody, ponawianie |
 | `isolation` | drzewa robocze Git, diff, scalenie |
-| `permissions`, `context`, `usage`, `store` | autonomia, treść zlecenia, limity konta, tabele `codex_*` |
+| `permissions`, `context`, `usage`, `store` | autonomia, treść zlecenia, limity konta, zadania i prompty (tabele `codex_*`) |
 | `bridge` | narzędzia dla Claude (MCP) |
 | `service`, `api` | cykl życia i metody dla interfejsu |
+
+**Jedne komponenty, dwie historie.** Rozmowy obu modułów leżą w tych samych tabelach, rozdzielone kolumną `module`; `Store.view("codex")` widzi tylko swoje (foldery też). Projekty i załączniki są wspólne. Metody `chat.*`, `thread.*`, `folder.*`, `draft.*` i kilka innych rejestruje `shared()` w `services/api.py` także z przedrostkiem `codex.`, a strona Codexa dodaje go sama (`web/js/rpc.js`). Okno Codexa składa się z tych samych komponentów co Claude (historia, czat, wątki, kontekst, edytor, układ w `layout.js`); własne są tylko podklasy `codex*.js`. Teksty, które mówią o Claude, mają warianty `codex~klucz` w `strings.json`.
+
+**Sesje Codexa a drzewo rozmowy.** Każda odpowiedź pamięta sesję i turę. Ciąg dalszy z końca sesji ją wznawia (`thread/resume`); edycja, ponowienie, duplikat i wątek rozgałęziają ją od tej tury (`thread/fork` z `lastTurnId`), więc wcześniejsze warianty zostają. Wtrącenie to `turn/steer`. Przy aktualizacji bazy dawne tabele rozmów Codexa przenoszą się do wspólnych, a przed migracją powstaje `backups/before-update-v*.zip`.
 
 **App Server zamiast `codex exec` i SDK.** To udokumentowany interfejs dla aplikacji (https://learn.chatgpt.com/docs/app-server): sesje, strumień, przerwanie tury, limity konta i prośby o zgodę w jednym połączeniu. `exec` nie daje zgód ani limitów, a SDK wymaga Node.
 

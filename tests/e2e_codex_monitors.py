@@ -37,13 +37,14 @@ def drag_to_second_monitor_while_streaming():
     h.js("(document.querySelector('.composer textarea').focus(), document.execCommand('insertText', false, 'WOLNO'))", "codex")
     h.spin(.2)
     h.js("document.querySelector('.composer .send').click()", "codex")
-    h.until(lambda: h.app.codex.chats.active(), "generowanie")
+    h.until(lambda: h.app.codex.engine.active(), "generowanie")
     x, y, w, _ = frame()
     h.input.drag(x + w // 2, y + 12, second() + 640, y + 12)
     h.until(lambda: frame() and frame()[0] >= second(), f"okno na drugim ekranie: {frame()}")
-    assert h.app.codex.chats.active(), "przeniesienie przerwało odpowiedź"
-    h.until(lambda: not h.app.codex.chats.active(), "koniec odpowiedzi", 40)
-    assert h.app.codex.db.messages(h.app.codex.db.chats()[0]["id"])[-1]["status"] == "done"
+    assert h.app.codex.engine.active(), "przeniesienie przerwało odpowiedź"
+    h.until(lambda: not h.app.codex.engine.active(), "koniec odpowiedzi", 40)
+    chats = h.app.store.view("codex")
+    assert chats.thread(chats.conversations()[0]["id"])[-1]["status"] == "done"
 
 
 def position_is_remembered():

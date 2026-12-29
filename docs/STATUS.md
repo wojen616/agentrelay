@@ -65,6 +65,8 @@
 | 21 | Wyłączenie modułu | atrapa |
 | 22 | Dotychczasowe funkcje | komplet testów `tests/run_all.sh` |
 
+Wspólny interfejs projektów (2026-12-29): wznowienie, rozgałęzienie (`thread/fork`) i wtrącenie (`turn/steer`) sprawdzone na żywo; migracja sprawdzona na kopii prawdziwej bazy; projekty, menu, wątki, wyszukiwanie i pamięć stanu w oknie Codexa na atrapie w KWin. Import sesji i czekanie na limit w rozmowie sprawdzone tylko na atrapie.
+
 Nie sprawdzono: prawdziwego trybu gry, fizycznego pada i dotyku w oknie Codexa, klawiatury ekranowej, X11 dla okna Codexa, prośby o zgodę w trakcie pracy z prawdziwym Codexem (tylko atrapa).
 
 Ponadto przetestowano: 1280×800, 1080p, 1440p i 4K, dotyk symulowany, instalację, aktualizację i odinstalowanie.

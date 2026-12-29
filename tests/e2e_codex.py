@@ -82,12 +82,79 @@ def dock_and_undock_keep_the_stream():
     h.spin(.2)
     h.picture("codex-przypiety")
     assert codex("[...document.querySelectorAll('.message.assistant')].pop().textContent.length") > before, "strumień stanął"
-    assert h.app.codex.chats.active(), "generowanie przerwane"
+    assert h.app.codex.engine.active(), "generowanie przerwane"
     codex("document.querySelector('header [title*=\"Odepnij\"]').click()")
     h.until(lambda: not h.app.windows.docked() and h.window("Codex"), "odpięcie")
     codex("document.querySelector('.composer .send').click()")
-    h.until(lambda: not h.app.codex.chats.active(), "zatrzymanie")
+    h.until(lambda: not h.app.codex.engine.active(), "zatrzymanie")
     tell("document.querySelector('.message.assistant:last-child .status')?.textContent.includes('Zatrzymano')", "status")
+
+
+def projects_work_like_in_claude():
+    h.app.show_codex()
+    h.until(lambda: h.window("Codex"), "okno")
+    store = h.app.store.view("codex")
+    codex("[...document.querySelectorAll('.modes .tab')].find(t => t.textContent === 'Chat').click()")
+    codex("document.querySelector('.sidebar [aria-label=\"Nowy projekt\"]').click()")
+    tell("document.querySelector('.dialog .form input')", "okno projektu")
+    codex("(document.querySelector('.dialog .form input').value = 'Gra', document.querySelector('.dialog .form [type=submit]').click())")
+    h.until(lambda: h.app.store.projects(), "projekt zapisany")
+    project = h.app.store.projects()[0]["id"]
+    tell("[...document.querySelectorAll('.sidebar .row')].some(r => r.textContent.includes('Gra'))", "projekt na liście")
+    codex("[...document.querySelectorAll('.sidebar .row')].find(r => r.textContent.includes('Gra')).click()")
+    tell("document.querySelector('.sidebar .actions-block')", "widok projektu")
+    h.until(lambda: h.app.config["codex.history"]["project"] == project, "zapamiętany projekt")
+    codex("document.querySelector('.actions-block .button').click()")
+    tell("document.querySelector('.empty h1')?.textContent === 'Gra'", "nowa rozmowa w projekcie")
+    say("codex", "w projekcie")
+    tell("document.querySelector('.message.assistant')?.textContent.includes('codex2')", "odpowiedź w projekcie")
+    h.until(lambda: store.projects()[0]["chats"] == 1, "rozmowa przypisana")
+    assert h.app.store.projects()[0]["chats"] == 0, "Claude nie widzi rozmowy Codexa"
+    h.picture("codex-projekt")
+
+    # menu kontekstowe jak w Claude
+    codex("document.querySelector('.history .row-wrap.current > .icon-button').click()")
+    h.wait_js("['Przypnij', 'Przenieś do folderu…', 'Przypisz do projektu…', 'Duplikuj rozmowę', 'Eksportuj…', 'Archiwizuj'].every(t => document.querySelector('.menu').textContent.includes(t))", "pełne menu", "codex")
+    h.input.key("esc")
+    h.spin(.2)
+    # panel kontekstu i wątek obok rozmowy
+    codex("document.querySelector('header [aria-label=\"Kontekst rozmowy\"]').click()")
+    tell("document.querySelector('.context .project-card')", "kontekst z projektem")
+    h.picture("codex-kontekst")
+    codex("document.querySelector('header [aria-label=\"Kontekst rozmowy\"]').click()")
+    codex("document.querySelector('.message.assistant [aria-label=\"Więcej\"]').click()")
+    codex("[...document.querySelectorAll('.menu-item')].find(b => b.textContent.includes('Odpowiedz w wątku')).click()")
+    tell("document.documentElement.classList.contains('with-side')", "panel wątku")
+    codex("(document.querySelector('.side textarea').focus(), document.execCommand('insertText', false, 'w wątku'))")
+    h.spin(.15)
+    codex("document.querySelector('.side .send').click()")
+    tell("document.querySelector('.side .message.assistant')?.textContent.includes('codex2')", "odpowiedź w wątku")
+    h.picture("codex-watek")
+    codex("document.querySelector('.side [aria-label=\"Zamknij wątek (Esc)\"]').click()")
+    # wyszukiwanie tylko w historii Codexa
+    codex("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'k', ctrlKey: true}))")
+    codex("document.querySelector('.sidebar [aria-label=\"Szukaj w historii\"]').click()")
+    tell("document.querySelector('.dialog input[type=search]')", "szukanie")
+    codex("(document.querySelector('.dialog input[type=search]').value = 'projekcie', document.querySelector('.dialog input[type=search]').dispatchEvent(new Event('input')))")
+    tell("document.querySelectorAll('.dialog .result').length === 1", "wynik szukania")
+    h.input.key("esc")
+    h.spin(.2)
+    # po odtworzeniu okna wracają: zakładka, projekt i rozmowa
+    codex("[...document.querySelectorAll('.sidebar .tab')].find(t => t.textContent === 'Ulubione').click()")
+    h.until(lambda: h.app.config["codex.history"]["filter"] == "favorite", "zapamiętana zakładka")
+    codex("[...document.querySelectorAll('.sidebar .tab')].find(t => t.textContent === 'Wszystkie').click()")
+    h.until(lambda: h.app.config["codex.history"]["filter"] == "all", "zakładka wraca")
+    h.app.windows.hide("codex")
+    h.until(lambda: not h.window("Codex"), "ukrycie przed odtworzeniem")
+    h.app.windows.items.pop("codex").deleteLater()
+    h.spin(.5)
+    h.app.show_codex()
+    h.ready("codex")
+    tell("document.querySelector('.sidebar .scope')?.textContent.includes('Gra')", "otwarty projekt po powrocie")
+    tell("document.querySelector('.message.user')?.textContent.includes('w projekcie')", "ostatnia rozmowa po powrocie")
+    codex("document.querySelector('.scope .icon-button').click()")
+    h.until(lambda: h.app.config["codex.history"]["project"] is None, "wyjście z projektu")
+    codex("document.querySelector('header [aria-label=\"Nowa rozmowa\"]').click()")
 
 
 def workshop_hands_prompt_to_claude():
@@ -164,7 +231,9 @@ def screenshot_and_clipboard_attachments():
     codex("document.querySelector('header [aria-label=\"Nowa rozmowa\"]').click()")
     codex("document.querySelector('.composer [aria-label=\"Screenshot\"], .composer [title=\"Screenshot\"], .composer [title=\"Zrzut ekranu\"]').click()")
     codex("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Bieżący monitor').click()")
-    tell("document.querySelectorAll('.composer .attachment').length === 1", "zrzut w Codexie", 20)
+    tell("document.querySelector('.dialog .shots img')", "podgląd zrzutu", 20)  # to samo okno co w Claude
+    codex("document.querySelector('.dialog .button.primary').click()")
+    tell("document.querySelectorAll('.composer .attachment').length === 1", "zrzut w Codexie")
     image = QImage(60, 40, QImage.Format.Format_RGB32)
     image.fill(QColor("#22aa55"))
     QGuiApplication.clipboard().setImage(image)

@@ -31,31 +31,87 @@ def rpc(name: str, gui: bool = False):
     return wrap
 
 
+MODES = ("chat", "workshop")  # tryby rozmowy Codexa; Claude ma tylko „chat”
+
+
+class Scope:
+    """Na czym działają wspólne metody: historia, silnik i okna jednego modułu (Claude albo Codex)."""
+
+    def __init__(self, app: App, module: str = "claude"):
+        self.app, self.module, self.claude = app, module, module == "claude"
+
+    @property
+    def store(self):
+        return self.app.store if self.claude else self.app.codex.engine.store
+
+    @property
+    def engine(self):
+        return self.app.engine if self.claude else self.app.codex.engine
+
+    def emit(self, name: str, payload: Any) -> None:
+        self.app.emit(name, payload, "" if self.claude else "codex")
+
+    @property
+    def current(self) -> str | None:
+        return self.app.current if self.claude else self.app.codex.current
+
+    @current.setter
+    def current(self, value: str | None) -> None:
+        if self.claude:
+            self.app.current = value
+        else:
+            self.app.codex.current = value
+
+    @property
+    def eye(self) -> bool:
+        return self.app.eye if self.claude else self.app.codex.eye
+
+    @eye.setter
+    def eye(self, on: bool) -> None:
+        if self.claude:
+            self.app.eye = on
+        else:  # osobno: włączenie w jednym module nie może wysyłać ekranu drugiemu dostawcy
+            self.app.codex.eye = on
+
+    def draft_key(self, key: str) -> str:
+        """Szkic nowej rozmowy i nowego wątku jest osobny w każdym module."""
+        return f"codex:{key}" if not self.claude and (key == "new" or key.startswith("side:")) else key
+
+
+def shared(name: str, gui: bool = False):
+    """Rejestruje metodę dla obu modułów: `name` dla Claude i `codex.name` dla Codexa."""
+    def wrap(fn: Callable) -> Callable:
+        METHODS[name] = (lambda app, **args: fn(Scope(app), **args), gui)
+        METHODS[f"codex.{name}"] = (lambda app, **args: fn(Scope(app, "codex"), **args), gui)
+        return fn
+    return wrap
+
+
 # ---- stan --------------------------------------------------------------------
 @rpc("app.boot")
 def boot(app: App, view: str) -> dict:
     return {"version": __version__, "view": view, "settings": app.config.all(), "models": app.models, "efforts": EFFORTS,
             "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "pad_actions": PAD_ACTIONS,
             "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
-            "game_mode": app.game_mode, "eye": app.eye, "lists": lists(app), "codex": app.codex.state()}
+            "game_mode": app.game_mode, "eye": app.eye, "lists": lists(Scope(app)), "codex": app.codex.state()}
 
 
-@rpc("app.lists")
-def lists(app: App) -> dict:
-    s = app.store
-    return {"conversations": s.conversations(), "folders": s.folders(), "projects": s.projects()}
+@shared("app.lists")
+def lists(s: Scope) -> dict:
+    store = s.store
+    return {"conversations": store.conversations(), "folders": store.folders(), "projects": store.projects()}
 
 
-@rpc("app.current")
-def get_current(app: App) -> str | None:
-    return app.current
+@shared("app.current")
+def get_current(s: Scope) -> str | None:
+    return s.current
 
 
-@rpc("app.set_current")
-def set_current(app: App, id: str | None) -> None:
+@shared("app.set_current")
+def set_current(s: Scope, id: str | None) -> None:
     if id:
-        app.store.mark_opened(id)
-    app.current = id
+        s.store.mark_opened(id)
+    s.current = id
 
 
 @rpc("app.diagnostics", gui=True)
@@ -69,197 +125,204 @@ def quit_app(app: App) -> None:
 
 
 # ---- rozmowy -----------------------------------------------------------------
-@rpc("chat.open")
-def chat_open(app: App, id: str) -> dict:
-    s = app.store
-    live, active = dict(app.engine.live), id in app.engine.active()
-    messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in s.thread(id)]
-    return {"conversation": s.conversation(id), "messages": messages, "active": active, "draft": s.draft(id), "usage": s.usage_total(id),
-            "ask": app.engine.pending(id), "wait": app.engine.waiting(id), "queue": app.engine.queued(id), "threads": threads(app, id)}
+@shared("chat.open")
+def chat_open(s: Scope, id: str) -> dict:
+    store = s.store
+    live, active = dict(s.engine.live), id in s.engine.active()
+    messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in store.thread(id)]
+    return {"conversation": store.conversation(id), "messages": messages, "active": active, "draft": store.draft(id), "usage": store.usage_total(id),
+            "ask": s.engine.pending(id), "wait": s.engine.waiting(id), "queue": s.engine.queued(id), "threads": threads(s, id)}
 
 
-def threads(app: App, cid: str) -> list[dict]:
-    active = set(app.engine.active())
+def threads(s: Scope, cid: str) -> list[dict]:
+    active = set(s.engine.active())
     out = []
-    for t in app.store.threads(cid):
-        asking = bool(app.engine.pending(t["id"]))
+    for t in s.store.threads(cid):
+        asking = bool(s.engine.pending(t["id"]))
         attention = "ask" if asking else "" if t["id"] in active else t["attention"]
-        out.append({**t, "active": t["id"] in active, "asking": asking, "attention": attention, "unread": t["id"] in app.unread})
+        out.append({**t, "active": t["id"] in active, "asking": asking, "attention": attention, "unread": t["id"] in s.app.unread})
     return out
 
 
-@rpc("thread.viewing", gui=True)
-def thread_viewing(app: App, view: str, id: str | None = None) -> None:
-    app.viewing[view] = id
-    if id in app.unread:
-        app.unread.discard(id)
-        parent = app.store.conversation(id)["thread_of"]
-        app.emit("thread", {"conversation": parent})
+@shared("thread.viewing", gui=True)
+def thread_viewing(s: Scope, view: str, id: str | None = None) -> None:
+    s.app.viewing[view] = id
+    if id in s.app.unread:
+        s.app.unread.discard(id)
+        parent = s.store.conversation(id)["thread_of"]
+        s.emit("thread", {"conversation": parent})
 
 
-@rpc("thread.done")
-def thread_done(app: App, id: str, done: bool) -> None:
-    if done and id in app.engine.active():
+@shared("thread.done")
+def thread_done(s: Scope, id: str, done: bool) -> None:
+    if done and id in s.engine.active():
         raise ValueError(tr("api.thread_busy"))
-    app.store.set_done(id, done)
+    s.store.set_done(id, done)
     if done:  # zakończony wątek nie powinien sam wrócić do pracy
-        app.engine.drop_wait(id)
-    app.emit("thread", {"conversation": app.store.conversation(id)["thread_of"]})
+        s.engine.drop_wait(id)
+    s.emit("thread", {"conversation": s.store.conversation(id)["thread_of"]})
 
 
-@rpc("chat.archived")
-def chat_archived(app: App) -> list:
-    return app.store.conversations(archived=True)
+@shared("chat.archived")
+def chat_archived(s: Scope) -> list:
+    return s.store.conversations(archived=True)
 
 
-@rpc("chat.update")
-def chat_update(app: App, id: str, changes: dict) -> dict:
-    conv = app.store.update_conversation(id, changes)
-    app.emit("lists", {})
-    app.emit("conversation", conv)
+@shared("chat.update")
+def chat_update(s: Scope, id: str, changes: dict) -> dict:
+    if changes.get("mode") not in (None, *MODES):
+        raise ValueError(tr("common.unknown_mode"))
+    conv = s.store.update_conversation(id, changes)
+    s.emit("lists", {})
+    s.emit("conversation", conv)
     return conv
 
 
-@rpc("chat.delete")
-def chat_delete(app: App, id: str) -> None:
-    family = [id, *(t["id"] for t in app.store.threads(id))]
-    if set(family) & set(app.engine.active()):
+@shared("chat.delete")
+def chat_delete(s: Scope, id: str) -> None:
+    family = [id, *(t["id"] for t in s.store.threads(id))]
+    if set(family) & set(s.engine.active()):
         raise ValueError(tr("api.stop_chat_first"))
-    app.store.delete_conversation(id)
+    s.store.delete_conversation(id)
     for cid in family:
-        app.engine.queue.pop(cid, None)
-        app.unread.discard(cid)
-    if app.current == id:
-        app.current = None
-    app.emit("deleted", {"id": id})
-    app.emit("lists", {})
+        s.engine.queue.pop(cid, None)
+        s.app.unread.discard(cid)
+    if s.current == id:
+        s.current = None
+    s.emit("deleted", {"id": id})
+    s.emit("lists", {})
 
 
-@rpc("chat.duplicate")
-def chat_duplicate(app: App, id: str, upto: str | None = None) -> dict:
-    conv = app.store.duplicate_conversation(id, upto)
-    app.emit("lists", {})
+@shared("chat.duplicate")
+def chat_duplicate(s: Scope, id: str, upto: str | None = None) -> dict:
+    conv = s.store.duplicate_conversation(id, upto)
+    s.emit("lists", {})
     return conv
 
 
-@rpc("chat.search")
-def chat_search(app: App, query: str) -> list:
-    return app.store.search(query)
+@shared("chat.search")
+def chat_search(s: Scope, query: str) -> list:
+    return s.store.search(query)
 
 
-@rpc("chat.send")
-def chat_send(app: App, id: str | None, text: str, attachments: list, options: dict | None = None) -> dict:
+@shared("chat.send")
+def chat_send(s: Scope, id: str | None, text: str, attachments: list, options: dict | None = None) -> dict:
     options = options or {}
     if not text.strip() and not attachments:
         raise ValueError(tr("common.empty_message"))
     parent = options.get("thread_of")
-    cid = id or app.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
-                                              thread_of=parent, anchor_id=options.get("anchor_id"))["id"]
-    reply = app.engine.send(cid, text, attachments)
-    app.store.save_draft(id or (f"side:{parent}" if parent else "new"), "", [])
-    if not app.store.conversation(cid)["thread_of"]:  # wątek nie zastępuje rozmowy widocznej w oknie
-        app.current = cid
-    app.emit("lists", {})
+    mode = options.get("mode") or "chat"
+    if mode not in MODES:
+        raise ValueError(tr("common.unknown_mode"))
+    if not id and not s.claude:
+        s.app.codex.require_active()  # bez tego zostałaby pusta rozmowa
+    cid = id or s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
+                                            thread_of=parent, anchor_id=options.get("anchor_id"), mode=mode)["id"]
+    reply = s.engine.send(cid, text, attachments)
+    s.store.save_draft(id or s.draft_key(f"side:{parent}" if parent else "new"), "", [])
+    if not s.store.conversation(cid)["thread_of"]:  # wątek nie zastępuje rozmowy widocznej w oknie
+        s.current = cid
+    s.emit("lists", {})
     return {"conversation": cid, "message": reply["id"]}
 
 
-@rpc("chat.edit")
-def chat_edit(app: App, id: str, message: str, text: str, attachments: list) -> None:
-    app.engine.edit(id, message, text, attachments)
-    app.emit("lists", {})
+@shared("chat.edit")
+def chat_edit(s: Scope, id: str, message: str, text: str, attachments: list) -> None:
+    s.engine.edit(id, message, text, attachments)
+    s.emit("lists", {})
 
 
-@rpc("chat.retry")
-def chat_retry(app: App, id: str, message: str) -> None:
-    app.engine.retry(id, message)
+@shared("chat.retry")
+def chat_retry(s: Scope, id: str, message: str) -> None:
+    s.engine.retry(id, message)
 
 
-@rpc("chat.continue")
-def chat_continue(app: App, id: str) -> None:
-    app.engine.resume(id)
+@shared("chat.continue")
+def chat_continue(s: Scope, id: str) -> None:
+    s.engine.resume(id)
 
 
-@rpc("chat.stop")
-def chat_stop(app: App, id: str) -> None:
-    app.engine.stop(id)
+@shared("chat.stop")
+def chat_stop(s: Scope, id: str) -> None:
+    s.engine.stop(id)
 
 
-@rpc("chat.resume_now")
-def chat_resume_now(app: App, id: str) -> None:
-    app.engine.resume_now(id)
+@shared("chat.resume_now")
+def chat_resume_now(s: Scope, id: str) -> None:
+    s.engine.resume_now(id)
 
 
-@rpc("chat.cancel_wait")
-def chat_cancel_wait(app: App, id: str) -> None:
-    app.engine.cancel_wait(id)
+@shared("chat.cancel_wait")
+def chat_cancel_wait(s: Scope, id: str) -> None:
+    s.engine.cancel_wait(id)
 
 
-@rpc("chat.queue")
-def chat_queue(app: App, id: str, text: str, attachments: list) -> None:
-    app.engine.enqueue(id, text, attachments)
-    app.store.save_draft(id, "", [])
+@shared("chat.queue")
+def chat_queue(s: Scope, id: str, text: str, attachments: list) -> None:
+    s.engine.enqueue(id, text, attachments)
+    s.store.save_draft(id, "", [])
 
 
-@rpc("chat.interject")
-def chat_interject(app: App, id: str, text: str) -> None:
-    if not app.engine.interject(id, text):
-        app.engine.enqueue(id, text, [])
-    app.store.save_draft(id, "", [])
+@shared("chat.interject")
+def chat_interject(s: Scope, id: str, text: str) -> None:
+    if not s.engine.interject(id, text):
+        s.engine.enqueue(id, text, [])
+    s.store.save_draft(id, "", [])
 
 
-@rpc("chat.unqueue")
-def chat_unqueue(app: App, id: str, item: str) -> dict | None:
-    found = app.engine.unqueue(id, item)
-    return found and {"text": found["text"], "attachments": [app.store.attachment(a) for a in found["attachments"]]}
+@shared("chat.unqueue")
+def chat_unqueue(s: Scope, id: str, item: str) -> dict | None:
+    found = s.engine.unqueue(id, item)
+    return found and {"text": found["text"], "attachments": [s.store.attachment(a) for a in found["attachments"]]}
 
 
-@rpc("chat.interject_queued")
-def chat_interject_queued(app: App, id: str, item: str) -> None:
-    found = app.engine.unqueue(id, item)
-    if found and not app.engine.interject(id, found["text"]):
-        app.engine.enqueue(id, found["text"], found["attachments"])
+@shared("chat.interject_queued")
+def chat_interject_queued(s: Scope, id: str, item: str) -> None:
+    found = s.engine.unqueue(id, item)
+    if found and not s.engine.interject(id, found["text"]):
+        s.engine.enqueue(id, found["text"], found["attachments"])
 
 
-@rpc("chat.resume_queue")
-def chat_resume_queue(app: App, id: str) -> None:
-    app.engine.dispatch(id)
+@shared("chat.resume_queue")
+def chat_resume_queue(s: Scope, id: str) -> None:
+    s.engine.dispatch(id)
 
 
-@rpc("chat.answer")
-def chat_answer(app: App, id: str, ask: str, decision: str) -> None:
-    app.engine.answer(id, ask, decision)
+@shared("chat.answer")
+def chat_answer(s: Scope, id: str, ask: str, decision: str) -> None:
+    s.engine.answer(id, ask, decision)
 
 
-@rpc("chat.variant")
-def chat_variant(app: App, id: str, message: str) -> None:
-    if id in app.engine.active():
+@shared("chat.variant")
+def chat_variant(s: Scope, id: str, message: str) -> None:
+    if id in s.engine.active():
         raise ValueError(tr("api.wait_generation"))
-    app.store.select_variant(id, message)
-    app.emit("thread", {"conversation": id})
+    s.store.select_variant(id, message)
+    s.emit("thread", {"conversation": id})
 
 
-@rpc("draft.save")
-def draft_save(app: App, key: str, text: str, attachments: list) -> None:
-    app.store.save_draft(key, text, attachments)
+@shared("draft.save")
+def draft_save(s: Scope, key: str, text: str, attachments: list) -> None:
+    s.store.save_draft(s.draft_key(key), text, attachments)
 
 
-@rpc("draft.get")
-def draft_get(app: App, key: str) -> dict:
-    return app.store.draft(key)
+@shared("draft.get")
+def draft_get(s: Scope, key: str) -> dict:
+    return s.store.draft(s.draft_key(key))
 
 
 # ---- foldery i projekty ------------------------------------------------------
-@rpc("folder.save")
-def folder_save(app: App, name: str, id: str | None = None) -> dict:
-    row = app.store.save_folder(name, id)
-    app.emit("lists", {})
+@shared("folder.save")
+def folder_save(s: Scope, name: str, id: str | None = None) -> dict:
+    row = s.store.save_folder(name, id)
+    s.emit("lists", {})
     return row
 
 
-@rpc("folder.delete")
-def folder_delete(app: App, id: str) -> None:
-    app.store.delete_folder(id)
-    app.emit("lists", {})
+@shared("folder.delete")
+def folder_delete(s: Scope, id: str) -> None:
+    s.store.delete_folder(id)
+    s.emit("lists", {})
 
 
 @rpc("project.get")
@@ -348,11 +411,11 @@ def clipboard_write(app: App, text: str) -> None:
 
 
 # ---- screenshoty -------------------------------------------------------------
-@rpc("shot.take", gui=True)
-def shot_take(app: App, mode: str = "region") -> None:
+@shared("shot.take", gui=True)
+def shot_take(s: Scope, mode: str = "region") -> None:
     if mode not in ("region", "screen", "all"):
         raise ValueError(tr("common.unknown_mode"))
-    app.desktop.take_screenshot(mode)
+    s.app.desktop.take_screenshot(mode, "" if s.claude else "codex")
 
 
 @rpc("screen.grab")
@@ -360,15 +423,15 @@ def screen_grab(app: App) -> dict:
     return app.grab_screen()
 
 
-@rpc("screen.look", gui=True)
-def screen_look(app: App) -> None:
-    app.trigger("look")
+@shared("screen.look", gui=True)
+def screen_look(s: Scope) -> None:
+    s.app.trigger("look" if s.claude else "look_codex")
 
 
-@rpc("screen.eye")
-def screen_eye(app: App, on: bool) -> None:
-    app.eye = bool(on)
-    app.emit("eye", {"on": app.eye})
+@shared("screen.eye")
+def screen_eye(s: Scope, on: bool) -> None:
+    s.eye = bool(on)
+    s.emit("eye", {"on": s.eye})
 
 
 # ---- okna --------------------------------------------------------------------
@@ -479,22 +542,23 @@ def data_info(app: App) -> dict:
             "backups": [{"name": b.name, "size": b.stat().st_size} for b in backups]}
 
 
-@rpc("data.export_pick", gui=True)
-def export_pick(app: App, format: str, id: str | None = None) -> str | None:
+@shared("data.export_pick", gui=True)
+def export_pick(s: Scope, format: str, id: str | None = None) -> str | None:
     if format not in ("md", "txt", "json"):
         raise ValueError(tr("api.unknown_format"))
-    title = app.store.conversation(id)["title"] if id else f"claude-overlay-{datetime.now():%Y-%m-%d}"
-    return app.desktop.pick_save(f"{transfer.safe_name(title)}.{format}")
+    title = s.store.conversation(id)["title"] if id else f"claude-overlay-{datetime.now():%Y-%m-%d}"
+    return s.app.desktop.pick_save(f"{transfer.safe_name(title)}.{format}")
 
 
-@rpc("data.export")
-def export(app: App, token: str, format: str, id: str | None = None) -> str:
-    target = Path(app.desktop.take_paths(token)[0])
-    if format == "json":
-        ids = [id] if id else [c["id"] for flag in (False, True) for c in app.store.conversations(flag)]
-        content = transfer.export_json(app.store, app.media, ids)
+@shared("data.export")
+def export(s: Scope, token: str, format: str, id: str | None = None) -> str:
+    target = Path(s.app.desktop.take_paths(token)[0])
+    if format == "json":  # „eksportuj wszystko” obejmuje oba moduły
+        stores = [s.store] if id else [s.app.store, s.app.store.view("codex")]
+        ids = [id] if id else [c["id"] for store in stores for flag in (False, True) for c in store.conversations(flag)]
+        content = transfer.export_json(s.store, s.app.media, ids)
     elif id:
-        content = transfer.export_text(app.store, id, format == "md")
+        content = transfer.export_text(s.store, id, format == "md")
     else:
         raise ValueError(tr("api.export_all_json"))
     target.write_text(content, "utf-8")

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import tempfile
 import unicodedata
+import zipfile
 from pathlib import Path
 
 from ..i18n import tr
@@ -115,6 +117,49 @@ CREATE TABLE codex_tasks(
   usage TEXT, attempts INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0, resume_at REAL,
   created_at REAL NOT NULL, started_at REAL, finished_at REAL);
 CREATE INDEX codex_tasks_status ON codex_tasks(status);
+""", """
+-- Codex dostaje te same rozmowy co Claude (drzewo wariantów, wątki, foldery, archiwum, szukanie); rozdziela je kolumna `module`.
+ALTER TABLE conversations ADD COLUMN module TEXT NOT NULL DEFAULT 'claude';
+-- Tylko Codex: katalog roboczy wybrany dla rozmowy, tryb (chat | workshop), prompt z warsztatu i zużycie kontekstu sesji.
+ALTER TABLE conversations ADD COLUMN cwd TEXT NOT NULL DEFAULT '';
+ALTER TABLE conversations ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat';
+ALTER TABLE conversations ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
+ALTER TABLE conversations ADD COLUMN tokens TEXT;
+CREATE INDEX conversations_module ON conversations(module, updated_at DESC);
+-- Sesja i tura Codexa, w których powstała odpowiedź: z nich wznawiamy lub rozgałęziamy rozmowę.
+ALTER TABLE messages ADD COLUMN session TEXT;
+ALTER TABLE messages ADD COLUMN turn_id TEXT;
+CREATE INDEX messages_session ON messages(session) WHERE session IS NOT NULL;
+ALTER TABLE folders ADD COLUMN module TEXT NOT NULL DEFAULT 'claude';
+
+INSERT INTO conversations(id,title,project_id,model,params,pinned,created_at,updated_at,opened_at,module,cwd,mode,prompt,tokens)
+  SELECT id,title,project_id,NULLIF(model,''),CASE WHEN effort!='' THEN json_object('effort',effort) ELSE '{}' END,pinned,created_at,updated_at,
+         updated_at,'codex',cwd,kind,prompt,tokens FROM codex_chats WHERE kind!='task';
+INSERT INTO messages(id,conversation_id,parent_id,role,text,thinking,status,error,model,usage,created_at,session,turn_id)
+  SELECT m.id,m.chat_id,LAG(m.id) OVER (PARTITION BY m.chat_id ORDER BY m.created_at,m.rowid),m.role,m.text,m.thinking,m.status,m.error,NULLIF(m.model,''),
+         CASE WHEN m.usage IS NOT NULL THEN json_object(
+           'input_tokens',max(0,coalesce(json_extract(m.usage,'$.inputTokens'),0)-coalesce(json_extract(m.usage,'$.cachedInputTokens'),0)),
+           'cache_read_input_tokens',coalesce(json_extract(m.usage,'$.cachedInputTokens'),0),
+           'output_tokens',coalesce(json_extract(m.usage,'$.outputTokens'),0)) END,
+         m.created_at,CASE WHEN m.role='assistant' AND m.turn_id IS NOT NULL THEN c.thread_id END,m.turn_id
+  FROM codex_messages m JOIN codex_chats c ON c.id=m.chat_id WHERE c.kind!='task' ORDER BY m.created_at,m.rowid;
+UPDATE conversations SET leaf_id=(SELECT id FROM messages m WHERE m.conversation_id=conversations.id ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1)
+  WHERE module='codex';
+INSERT INTO message_attachments
+  SELECT m.id,j.value,j.key FROM codex_messages m JOIN codex_chats c ON c.id=m.chat_id, json_each(m.attachments) j
+  WHERE c.kind!='task' AND j.value IN (SELECT id FROM attachments);
+INSERT OR REPLACE INTO drafts
+  SELECT id,coalesce(json_extract(draft,'$.text'),''),coalesce(json_extract(draft,'$.attachments'),'[]'),updated_at FROM codex_chats
+  WHERE kind!='task' AND draft NOT IN ('{}','');
+-- Wersje promptów wskazują teraz rozmowę, nie dawną tabelę Codexa.
+CREATE TABLE codex_prompts_new(
+  id TEXT PRIMARY KEY, chat_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, template INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+INSERT INTO codex_prompts_new SELECT * FROM codex_prompts WHERE chat_id IS NULL OR chat_id IN (SELECT id FROM conversations);
+DROP TABLE codex_prompts;
+ALTER TABLE codex_prompts_new RENAME TO codex_prompts;
+-- W codex_chats zostają tylko sesje robocze zadań Workera.
+DELETE FROM codex_chats WHERE kind!='task';
 """]
 
 
@@ -133,9 +178,30 @@ def connect(path: Path) -> sqlite3.Connection:
     con.execute("PRAGMA synchronous=FULL")
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA busy_timeout=5000")
+    _keep_previous(con, path)
     migrate(con)
     path.chmod(0o600)
     return con
+
+
+def _keep_previous(con: sqlite3.Connection, path: Path) -> None:
+    """Przed zmianą schematu istniejącej bazy zostawia jej kopię w `backups/` (do przywrócenia w Ustawieniach)."""
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    if not 0 < version < len(MIGRATIONS):
+        return
+    target = path.parent / "backups" / f"before-update-v{version}.zip"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        snapshot = Path(tmp) / "history.sqlite3"
+        copy = sqlite3.connect(snapshot)
+        try:
+            con.backup(copy)
+        finally:
+            copy.close()
+        with zipfile.ZipFile(Path(tmp) / "copy.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(snapshot, "history.sqlite3")
+        (Path(tmp) / "copy.zip").chmod(0o600)
+        (Path(tmp) / "copy.zip").replace(target)
 
 
 def migrate(con: sqlite3.Connection) -> None:

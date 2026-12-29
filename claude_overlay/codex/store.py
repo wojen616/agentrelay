@@ -1,11 +1,10 @@
-"""Dane modułu Codex w tej samej bazie co reszta (kopie zapasowe i przenoszenie danych obejmują je same)."""
+"""Dane Workera (zadania i ich sesje robocze) oraz prompty z warsztatu. Rozmowy są w `core.store` (`module='codex'`)."""
 from __future__ import annotations
 
 import json
 import time
 from typing import Any
 
-from ..core import db
 from ..core.store import Store, auto_title, new_id
 from ..i18n import tr
 
@@ -43,14 +42,12 @@ class CodexStore:
     def recover(self) -> None:
         """Po zamknięciu lub awarii: odpowiedzi w toku są przerwane, a zadania w toku nieudane (można je ponowić)."""
         with self.store.tx() as con:
-            con.execute("""DELETE FROM codex_chats WHERE updated_at<? AND kind!='task' AND thread_id IS NULL AND prompt='' AND draft IN ('{}','')
-                           AND NOT EXISTS(SELECT 1 FROM codex_messages m WHERE m.chat_id=codex_chats.id)""", (time.time() - 3600,))
             con.execute("UPDATE codex_messages SET status='interrupted' WHERE status='streaming'")
             con.execute("UPDATE codex_tasks SET status='failed', stage='', error=?, finished_at=? WHERE status='running'",
                         (json.dumps({"kind": "restart", "message": tr("codex.task_restart")}, ensure_ascii=False), time.time()))
 
-    # ---- rozmowy ---------------------------------------------------------------
-    def create_chat(self, kind: str = "chat", **values: Any) -> dict:
+    # ---- sesje robocze zadań -----------------------------------------------------
+    def create_chat(self, kind: str = "task", **values: Any) -> dict:
         cid, now = new_id(), time.time()
         with self.store.tx() as con:
             con.execute("INSERT INTO codex_chats(id,kind,created_at,updated_at) VALUES(?,?,?,?)", (cid, kind, now, now))
@@ -63,25 +60,9 @@ class CodexStore:
             raise KeyError(tr("store.no_chat"))
         return row
 
-    def chats(self, query: str = "") -> list[dict]:
-        """Zwykłe rozmowy i warsztat; sesje robocze zadań są osobno. Puste bez szkicu się nie liczą."""
-        where, args = "c.kind!='task' AND (EXISTS(SELECT 1 FROM codex_messages m WHERE m.chat_id=c.id) OR c.prompt!='' OR c.thread_id IS NOT NULL)", []
-        if query.strip():
-            where += " AND (instr(fold(c.title),?)>0 OR EXISTS(SELECT 1 FROM codex_messages m WHERE m.chat_id=c.id AND instr(fold(m.text),?)>0))"
-            args = [db.fold(query.strip())] * 2
-        return self.store._all(f"SELECT id,kind,title,pinned,project_id,updated_at FROM codex_chats c WHERE {where} ORDER BY pinned DESC, updated_at DESC LIMIT 300", *args)
-
     def update_chat(self, cid: str, **changes: Any) -> dict:
         self._update("codex_chats", CHAT_FIELDS, cid, changes)
         return self.chat(cid)
-
-    def delete_chat(self, cid: str) -> None:
-        with self.store.tx() as con:
-            con.execute("DELETE FROM codex_chats WHERE id=?", (cid,))
-
-    def chat_by_thread(self, thread: str) -> str | None:
-        row = self.store._one("SELECT id FROM codex_chats WHERE thread_id=?", thread)
-        return row["id"] if row else None
 
     # ---- wiadomości ------------------------------------------------------------
     def add_message(self, cid: str, role: str, text: str = "", *, attachments: list[str] | None = None, status: str = "done",
@@ -110,14 +91,6 @@ class CodexStore:
 
     def update_message(self, mid: str, **changes: Any) -> None:
         self._update("codex_messages", MESSAGE_FIELDS, mid, changes)
-
-    def truncate(self, cid: str, mid: str) -> None:
-        """Usuwa wskazaną wiadomość i wszystko po niej (edycja)."""
-        with self.store.tx() as con:
-            row = con.execute("SELECT created_at, rowid FROM codex_messages WHERE id=? AND chat_id=?", (mid, cid)).fetchone()
-            if not row:
-                raise KeyError(tr("store.no_message"))
-            con.execute("DELETE FROM codex_messages WHERE chat_id=? AND (created_at>? OR (created_at=? AND rowid>=?))", (cid, row[0], row[0], row[1]))
 
     # ---- prompty ---------------------------------------------------------------
     def save_prompt(self, text: str, chat_id: str | None = None, title: str = "", template: bool = False) -> None:

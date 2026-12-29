@@ -113,6 +113,15 @@ def handle(method, params):
             raise KeyError("no rollout found")
         threads[params["threadId"]] = params
         return {"thread": {"id": params["threadId"]}}
+    if method == "thread/fork":
+        if not params["threadId"].startswith(("th-", "cli-")):
+            raise KeyError("no rollout found")
+        counter += 1
+        thread = f"th-{os.getpid()}-{counter}"
+        threads[thread] = params
+        return {"thread": {"id": thread}}
+    if method == "turn/steer":
+        return {"turnId": params["expectedTurnId"]}
     if method in ("thread/unsubscribe", "thread/revert"):
         return {}
     if method == "thread/list":

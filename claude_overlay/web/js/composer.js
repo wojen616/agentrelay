@@ -1,5 +1,5 @@
 // Edytor wiadomości: tekst, wiele załączników, schowek, przeciąganie, szkice, edycja.
-import { tr } from "./i18n.js";
+import { has, tr } from "./i18n.js";
 import { act, debounce, h, icon, iconButton, menu, toast } from "./dom.js";
 import { attachmentCard } from "./chat.js";
 import { call, emit, on } from "./rpc.js";
@@ -33,7 +33,7 @@ export class Composer {
         this.eye,
         iconButton("paste", tr("composer.paste"), act(async () => this.harvest(await call("clipboard.read")))),
         iconButton("keyboard", tr("composer.keyboard"), () => this.keyboard(true), "osk"),
-        h("span.grow"), usageRing(), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
+        this.tools(), h("span.grow"), this.meter(), this.actions(), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
     this.saveDraft = debounce(() => {
       if (!this.editing) call("draft.save", { key: this.key, text: this.input.value, attachments: this.attachments.map((a) => a.id) }).catch(() => {});
     }, 350);
@@ -50,6 +50,12 @@ export class Composer {
     on("settings-ready", () => this.drawButtons());
     on("lists-ready", () => this.drawButtons());
   }
+
+  // ---- miejsca na dodatki (okno Codexa) -----------------------------------------
+  tools() { return []; }
+  meter() { return usageRing(); }
+  actions() { return []; }
+  effort() { return this.pane.params().effort ?? setting("claude.effort"); }
 
   // ---- szkic ---------------------------------------------------------------
   restore() {
@@ -240,10 +246,10 @@ export class Composer {
   }
 
   modelMenu(anchor) {
-    const effort = this.pane.params().effort ?? setting("claude.effort");
+    const effort = this.effort(), name = (e) => has(`effort.${e}`) ? tr(`effort.${e}`) : e;
     menu(anchor, [
       ...state.models.map((m) => ({ label: m.name, checked: m.id === this.pane.model(), run: () => this.pane.change({ model: m.id }) })), "-",
-      ...this.pane.modelInfo().efforts.map((e) => ({ label: tr("composer.effort", { name: tr(`effort.${e}`) }), checked: e === effort, run: () => this.pane.change({ params: { ...this.pane.params(), effort: e } }) })),
+      ...this.pane.modelInfo().efforts.map((e) => ({ label: tr("composer.effort", { name: name(e) }), checked: e === effort, run: () => this.pane.change({ params: { ...this.pane.params(), effort: e } }) })),
     ]);
   }
 

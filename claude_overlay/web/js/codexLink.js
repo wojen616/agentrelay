@@ -5,6 +5,7 @@ import { call, emit, on } from "./rpc.js";
 import { openDashboard, taskForm } from "./codexTasks.js";
 import { openUsage, tightest, usageBadge } from "./codexUsage.js";
 import { state } from "./state.js";
+import { codex } from "./flavor.js";
 
 const enabled = () => !!state.codex?.enabled;
 const active = () => !!state.codex?.active;
@@ -58,15 +59,23 @@ export function selected(id) {
 
 export function messageActions(cid, m, projectId) {
   if (!active() || m.status === "streaming" || !m.text && !m.attachments.length) return [];
+  const delegate = { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId, conversation_id: codex ? null : cid }) };
+  if (codex) return [delegate]; // w oknie Codexa „wyślij do Codexa” i przegląd przez Codexa nie mają sensu
   const fragment = selected(m.id);
   const send = { icon: "codex", label: tr(fragment ? "codex.send_fragment" : "codex.send_to_codex"), run: () => call("codex.from_claude", { conversation: cid, message: m.id, fragment }) };
   return [send,
     m.role === "assistant" && { icon: "check", label: tr("codex.ask_review"), run: async () => { await call("codex.review_message", { conversation: cid, message: m.id }); toast(tr("codex.task_added"), "info", dashboard); } },
-    { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId, conversation_id: cid }) },
+    delegate,
   ];
 }
 
 export const showTask = act((id) => call("codex.show_task", { id }));
+
+/** Z okna Codexa: domyślnie tekst trafia tylko do edytora Claude; `run` wysyła od razu. */
+export async function toClaude(text, attachments = [], options = {}) {
+  if (!text.trim() && !attachments.length) return toast(tr("common.empty_message"), "error");
+  await call("codex.to_claude", { text, attachments, ...options });
+}
 
 on("codex_state", (s) => { state.codex = s; redraw(); emit("codex-changed"); });
 on("codex_usage", (usage) => { if (state.codex) { state.codex.usage = usage; redraw(); } });

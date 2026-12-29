@@ -7,17 +7,14 @@ from typing import TYPE_CHECKING
 
 from ..config import PAD_ACTIONS
 from ..i18n import tr
-from ..services.api import rpc
+from ..services.api import MODES, Scope, lists, rpc
 from . import context
-from .chats import REFINE
 from .client import CodexError
+from .engine import REFINE
 from .runner import failure
 
 if TYPE_CHECKING:
     from ..app import App
-
-EDITABLE = {"title": str, "pinned": bool, "model": str, "effort": str, "kind": str, "project_id": (str, type(None)), "prompt": str}
-
 
 def _wait(app: App, coro, timeout: float = 60):
     try:
@@ -26,11 +23,17 @@ def _wait(app: App, coro, timeout: float = 60):
         raise ValueError(failure(exc)["message"]) from None
 
 
+def scope(app: App) -> Scope:
+    """Rozmowy Codexa: ten sam zestaw metod co w Claude, na osobnej historii i silniku."""
+    return Scope(app, "codex")
+
+
 @rpc("codex.boot")
 def boot(app: App, view: str) -> dict:
-    s = app.codex
-    return {"view": view, "settings": app.config.all(), "state": s.state(), "projects": app.store.projects(), "game_mode": app.game_mode,
-            "chats": s.db.chats(), "docked": app.windows.docked(), "pad_actions": PAD_ACTIONS}
+    s = scope(app)
+    return {"view": view, "settings": app.config.all(), "state": app.codex.state(), "lists": lists(s), "active": s.engine.active(),
+            "current": s.current, "game_mode": app.game_mode, "eye": s.eye, "docked": app.windows.docked(), "pad_actions": PAD_ACTIONS,
+            "shortcuts": {}}
 
 
 @rpc("codex.state")
@@ -53,107 +56,30 @@ def usage(app: App, force: bool = False) -> dict:
     return s.usage_data
 
 
-# ---- rozmowy -----------------------------------------------------------------
-@rpc("codex.chats")
-def chats(app: App, query: str = "") -> list:
-    active = set(app.codex.chats.active())
-    return [{**c, "active": c["id"] in active} for c in app.codex.db.chats(query)]
-
-
-def _chat(app: App, cid: str) -> dict:
-    s = app.codex
-    chat = s.db.chat(cid)
-    live = dict(s.chats.live)
-    messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in s.db.messages(cid)]
-    draft = chat.pop("draft") or {}
-    files = [app.store.attachment(a) for a in draft.get("attachments", [])]
-    return {"chat": chat, "messages": messages, "busy": cid in s.chats.active(), "draft": {"text": draft.get("text", ""), "attachments": files}}
-
-
-@rpc("codex.open")
-def open_chat(app: App, id: str) -> dict:
-    return _chat(app, id)
-
-
-@rpc("codex.new")
-def new_chat(app: App, kind: str = "chat", project_id: str | None = None) -> dict:
-    if kind not in ("chat", "workshop"):
+# ---- rozmowy (reszta metod jest wspólna z Claude: services/api.py) --------------
+@rpc("codex.chat.create")
+def create_chat(app: App, options: dict | None = None) -> dict:
+    """Rozmowa zapisana przed pierwszą wiadomością: gdy trzeba jej katalogu roboczego albo edytora promptu."""
+    options = options or {}
+    mode = options.get("mode") or "chat"
+    if mode not in MODES:
         raise ValueError(tr("common.unknown_mode"))
-    values = {"project_id": project_id} if project_id else {}
-    if project_id:
-        folder = app.store.project(project_id)["folder"]
-        values["cwd"] = folder if folder and Path(folder).is_dir() else ""
-    return _chat(app, app.codex.db.create_chat(kind, **values)["id"])
-
-
-@rpc("codex.send")
-def send(app: App, id: str, text: str, attachments: list) -> dict:
-    result = app.codex.chats.send(id, text, attachments)
-    app.codex.db.update_chat(id, draft={})
-    app.codex.emit_chat(id)
-    return result
-
-
-@rpc("codex.stop")
-def stop(app: App, id: str) -> None:
-    app.codex.chats.stop(id)
-
-
-@rpc("codex.edit")
-def edit(app: App, id: str, message: str, text: str, attachments: list) -> None:
-    app.codex.chats.edit(id, message, text, attachments)
-    app.codex.emit_chat(id)
-
-
-@rpc("codex.retry")
-def retry(app: App, id: str) -> None:
-    app.codex.chats.retry(id)
-    app.codex.emit_chat(id)
-
-
-@rpc("codex.draft")
-def draft(app: App, id: str, text: str, attachments: list) -> None:
-    app.codex.db.update_chat(id, draft={"text": text, "attachments": attachments} if text or attachments else {})
-
-
-@rpc("codex.update")
-def update(app: App, id: str, changes: dict) -> None:
-    s = app.codex
-    for key, value in changes.items():
-        if key not in EDITABLE or not isinstance(value, EDITABLE[key]):
-            raise ValueError(tr("store.field", key=key))
-    if changes.get("kind") not in (None, "chat", "workshop") or "kind" in changes and s.db.chat(id)["kind"] == "task":
-        raise ValueError(tr("common.unknown_mode"))
-    if "title" in changes:
-        changes["title"] = changes["title"].strip()[:200] or tr("common.new_chat")
-    if "pinned" in changes:
-        changes["pinned"] = int(changes["pinned"])
-    s.db.update_chat(id, **changes)
-    s.emit_chat(id)
-    s.emit_lists()
-
-
-@rpc("codex.delete")
-def delete(app: App, id: str) -> None:
-    if id in app.codex.chats.active():
-        raise ValueError(tr("api.stop_chat_first"))
-    app.codex.db.delete_chat(id)
-    app.codex.emit("codex_deleted", {"chat": id})
-    app.codex.emit_lists()
+    s = scope(app)
+    return s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"), mode=mode)
 
 
 @rpc("codex.pick_folder", gui=True)
 def pick_folder(app: App, id: str | None = None, reset: bool = False) -> str | None:
-    """Katalog rozmowy albo, bez `id`, domyślny katalog roboczy modułu."""
-    s = app.codex
-    current = (s.db.chat(id)["cwd"] if id else app.config["codex.workdir"]) or str(Path.home())
+    """Katalog rozmowy albo, bez `id`, domyślny katalog roboczy modułu. `reset` przywraca domyślny (projektu lub modułu)."""
+    s = scope(app)
+    current = (s.store.conversation(id)["cwd"] if id else app.config["codex.workdir"]) or str(Path.home())
     choice = None if reset else app.desktop.pick_directory(tr("files.work_folder"), current)
     if not reset and not choice:
         return None
     path = "" if reset else app.desktop.take_paths(choice["token"])[0]
     if id:
-        s.db.update_chat(id, cwd=path)
-        s.emit_chat(id)
+        s.store.set_fields(id, cwd=path)
+        s.emit("conversation", s.store.conversation(id))
     else:
         app.config.set("codex.workdir", path)
         app.settings_changed({"codex.workdir"})
@@ -177,33 +103,40 @@ def sessions(app: App, query: str = "") -> list:
     if query.strip():
         params["searchTerm"] = query.strip()
     data = _wait(app, app.codex.client.request("thread/list", params))["data"]
+    store = scope(app).store
     return [{"id": t["id"], "title": (t.get("name") or t.get("preview") or t["id"])[:120], "cwd": t.get("cwd") or "", "updated": t.get("updatedAt"),
-             "imported": app.codex.db.chat_by_thread(t["id"])} for t in data if not t.get("ephemeral")]
+             "imported": store.conversation_by_session(t["id"])} for t in data if not t.get("ephemeral")]
 
 
 @rpc("codex.import")
-def import_session(app: App, thread: str) -> dict:
-    s = app.codex
-    s.require_active()
-    if known := s.db.chat_by_thread(thread):
-        return _chat(app, known)
-    info = _wait(app, s.client.request("thread/read", {"threadId": thread}))["thread"]
-    turns = _wait(app, s.client.request("thread/turns/list", {"threadId": thread, "limit": 100, "sortDirection": "asc", "itemsView": "full"}))["data"]
+def import_session(app: App, thread: str, project_id: str | None = None) -> dict:
+    """Sesja z Codexa staje się rozmową; kolejne wiadomości ją wznawiają. Zwraca rozmowę."""
+    app.codex.require_active()
+    s = scope(app)
+    store = s.store
+    if known := store.conversation_by_session(thread):
+        return store.conversation(known)
+    info = _wait(app, app.codex.client.request("thread/read", {"threadId": thread}))["thread"]
+    turns = _wait(app, app.codex.client.request("thread/turns/list", {"threadId": thread, "limit": 100, "sortDirection": "asc", "itemsView": "full"}))["data"]
     title = " ".join((info.get("name") or info.get("preview") or thread).split())[:80]
-    chat = s.db.create_chat("chat", thread_id=thread, title=title, cwd=info.get("cwd") or "")
-    for turn in turns:
-        said, answered = [], []
-        for item in turn.get("items") or []:
-            if item.get("type") == "userMessage":
-                said += [c.get("text", "") for c in item.get("content") or [] if c.get("type") == "text"]
-            elif item.get("type") == "agentMessage":
-                answered.append(item.get("text", ""))
-        if said:
-            s.db.add_message(chat["id"], "user", "\n\n".join(said), turn_id=turn.get("id"), created_at=turn.get("startedAt"))
-        if answered:
-            s.db.add_message(chat["id"], "assistant", "\n\n".join(answered), turn_id=turn.get("id"), created_at=turn.get("completedAt"))
-    s.emit_lists()
-    return _chat(app, chat["id"])
+    with store.tx():
+        chat = store.create_conversation(project_id, cwd=info.get("cwd") or "")
+        parent = None
+        for turn in turns:
+            said, answered = [], []
+            for item in turn.get("items") or []:
+                if item.get("type") == "userMessage":
+                    said += [c.get("text", "") for c in item.get("content") or [] if c.get("type") == "text"]
+                elif item.get("type") == "agentMessage":
+                    answered.append(item.get("text", ""))
+            if said:
+                parent = store.add_message(chat["id"], "user", "\n\n".join(said), parent, turn_id=turn.get("id"), created_at=turn.get("startedAt"))["id"]
+            if answered:
+                parent = store.add_message(chat["id"], "assistant", "\n\n".join(answered), parent, session=thread, turn_id=turn.get("id"),
+                                           created_at=turn.get("completedAt"))["id"]
+        store.update_conversation(chat["id"], {"title": title or tr("common.new_chat")})
+    s.emit("lists", {})
+    return store.conversation(chat["id"])
 
 
 # ---- Prompt Workshop -----------------------------------------------------------
@@ -211,16 +144,17 @@ def import_session(app: App, thread: str) -> dict:
 def refine(app: App, id: str, action: str, prompt: str) -> None:
     if action not in REFINE or not prompt.strip():
         raise ValueError(tr("common.empty_message"))
-    s = app.codex
-    s.db.save_prompt(prompt, id)
-    s.db.update_chat(id, prompt=prompt, kind="workshop")
-    s.chats.send(id, f"{REFINE[action]}\n\n````prompt\n{prompt}\n````", [])
-    s.emit_chat(id)
+    s = scope(app)
+    app.codex.require_active()
+    app.codex.db.save_prompt(prompt, id)
+    s.store.set_fields(id, prompt=prompt, mode="workshop")
+    s.engine.send(id, f"{REFINE[action]}\n\n````prompt\n{prompt}\n````", [])
+    s.emit("conversation", s.store.conversation(id))
 
 
 @rpc("codex.prompt_save")
 def prompt_save(app: App, id: str, text: str) -> None:
-    app.codex.db.update_chat(id, prompt=text)
+    scope(app).store.set_fields(id, prompt=text)
 
 
 @rpc("codex.versions")
@@ -255,7 +189,7 @@ def _summary(task: dict) -> dict:
     spec = task["spec"]
     return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at")},
-            "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
+            "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
 
 
 @rpc("codex.tasks")
@@ -368,13 +302,6 @@ def review_message(app: App, conversation: str, message: str) -> dict:
     spec = {"goal": tr("codex.review_goal"), "kind": "review", "operation": "read", "context": context.clip(m["text"], 40_000),
             "cwd": cwd if cwd and Path(cwd).is_dir() else ""}
     return _summary(app.codex.tasks.create(tr("codex.review_title"), spec, "user", 0, conversation, project_id=project_id))
-
-
-@rpc("codex.shot", gui=True)
-def shot(app: App, mode: str = "region") -> None:
-    if mode not in ("region", "screen", "all"):
-        raise ValueError(tr("common.unknown_mode"))
-    app.desktop.take_screenshot(mode, "codex")
 
 
 @rpc("codex.show_task", gui=True)

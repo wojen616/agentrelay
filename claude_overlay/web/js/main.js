@@ -10,6 +10,7 @@ import { call, connect, emit, on } from "./rpc.js";
 import { openSearch } from "./search.js";
 import { openSettings } from "./settings.js";
 import { addShot } from "./shots.js";
+import { newThreadColumn, panels, threadsButton } from "./layout.js";
 import { chatMenu, Sidebar } from "./sidebar.js";
 import { SidePanel } from "./side.js";
 import { Start } from "./start.js";
@@ -31,75 +32,24 @@ const chat = new Chat(state), composer = new Composer(state), sidebar = new Side
 // Przy pytaniu o projekt fokus jest na wyborze, chyba że coś już jest wpisane.
 const focusInput = () => start.visible && !composer.input.value ? start.focus() : composer.focus();
 const start = new Start(composer, () => { chat.draw(); composer.focus(); });
-const threadsButton = () => iconButton("thread", tr("header.threads"), act(() => toggleThreads()), "threads");
-const threads = threadsButton(), sideThreads = view === "overlay" ? threadsButton() : null;
+const threads = threadsButton(() => layout.toggleThreads()), sideThreads = view === "overlay" ? threadsButton(() => layout.toggleThreads()) : null;
 const panel = new SidePanel((e) => view === "overlay" && drag(e), sideThreads);
 let lastUsed = composer; // skróty, pad, zrzuty i upuszczone pliki trafiają do edytora, w którym ostatnio pracowano
 const writer = () => panel.isOpen ? lastUsed : composer;
 addEventListener("focusin", (e) => { if (panel.el.contains(e.target)) lastUsed = panel.composer; else if (e.target.closest?.("main")) lastUsed = composer; });
-const column = new ThreadList({
-  create: () => {
-    const anchor = state.messages.findLast((x) => x.kind !== "continue")?.id;
-    if (!anchor) return toast(tr("header.no_thread_yet"));
-    emit("new-thread", anchor);
-    dismissFloating();
-  },
-  picked: () => dismissFloating(),
-  onheader: (e) => view === "overlay" && drag(e),
-});
-const columnOpen = () => root.classList.contains("with-threads") && root.dataset.mode !== "mini";
-async function toggleThreads() {
-  const mini = view === "overlay" && setting("overlay.mode") === "mini"; // w mini nie ma miejsca na kolumnę
-  if (mini) await windowAction("mode", "overlay");
-  await save({ "appearance.threads_open": mini || !setting("appearance.threads_open") });
-}
-/** Kolumna nałożona na czat (wąskie okno) zasłania to, co właśnie wybrano, więc się chowa. */
-function dismissFloating() {
-  if (!columnOpen() || !root.classList.contains("threads-float")) return false;
-  save({ "appearance.threads_open": false });
-  return true;
-}
-/** Kolumna zajmuje własne miejsce tylko wtedy, gdy czatowi zostaje używalna szerokość; inaczej nakłada się na niego. */
-function fitThreads() {
-  const narrow = view === "full" && innerWidth < 900; // historia i kontekst są wtedy wysuwane i nie zajmują miejsca
-  const beside = view === "full" && !narrow ? [...app.querySelectorAll(":scope > .sidebar, :scope > .divider, :scope > .context")]
-    .reduce((sum, el) => sum + el.offsetWidth, panel.isOpen ? 320 : 0) : 0;
-  const width = view === "full" ? 240 : Math.max(180, Math.min(240, app.clientWidth * .38));
-  root.classList.toggle("threads-float", (narrow && panel.isOpen) || app.clientWidth - beside - width < (view === "full" ? 320 : 270));
-}
-/** Kropki na ikonie widać także przy schowanej kolumnie. */
-function markThreads() {
-  const waiting = state.threads.some((t) => t.attention);
-  for (const button of [threads, sideThreads].filter(Boolean)) {
-    button.classList.toggle("on", columnOpen());
-    button.classList.toggle("busy", state.threads.some((t) => t.active));
-    button.classList.toggle("attention", waiting);
-    button.classList.toggle("unread", !waiting && state.threads.some((t) => t.unread));
-    button.setAttribute("aria-pressed", String(columnOpen()));
-  }
-}
+const column = newThreadColumn(ThreadList, { picked: () => layout.dismissFloating(), onheader: (e) => view === "overlay" && drag(e) });
+const layout = panels({ app, view, panel, column, buttons: [threads, sideThreads].filter(Boolean), redraw: () => context.draw(),
+  keys: { sidebar: "appearance.sidebar_open", context: "appearance.context_open", threads: "appearance.threads_open" },
+  beforeThread: async () => { if (view === "overlay" && setting("overlay.mode") === "mini") await windowAction("mode", "overlay"); } });
+const { togglePanel, divider, fitThreads, markThreads, watchSize, dismissFloating } = layout;
 const title = h("button.title", { type: "button", title: tr("header.chat_options"), onclick: (e) => state.conversation && chatMenu(e.currentTarget, state.conversation) });
 
 // ---- układ ---------------------------------------------------------------------
-const togglePanel = (key) => act(() => {
-  const narrow = innerWidth < 900;
-  if (narrow) { const cls = key === "sidebar" ? "show-sidebar" : "show-context"; const on = root.classList.toggle(cls); if (on) root.classList.remove(cls === "show-sidebar" ? "show-context" : "show-sidebar"); context.draw(); return; }
-  return save({ [`appearance.${key}_open`]: !setting(`appearance.${key}_open`) });
-});
-
 function drag(e) {
   if (e.button === 0 && !e.target.closest("button, input, select")) windowAction("move");
 }
 
 function buildFull() {
-  const divider = (key, sign) => h("div.divider", { onpointerdown: (e) => {
-    const start = e.clientX, width = setting(`appearance.${key}_width`), name = `--${key}`;
-    const size = (x) => Math.max(200, Math.min(480, Math.round(width + sign * (x - start))));
-    e.target.setPointerCapture(e.pointerId);
-    const go = (m) => root.style.setProperty(name, `${size(m.clientX)}px`);
-    e.target.addEventListener("pointermove", go);
-    e.target.addEventListener("pointerup", (u) => { e.target.removeEventListener("pointermove", go); save({ [`appearance.${key}_width`]: size(u.clientX) }); }, { once: true });
-  } });
   app.replaceChildren(sidebar.el, divider("sidebar", 1),
     h("main", h("header.bar", iconButton("sidebar", tr("header.history"), togglePanel("sidebar")), title, h("span.grow"), headerButtons(false), threads,
       !boot.game_mode && iconButton("shrink", tr("header.to_overlay"), act(() => windowAction("overlay"))),
@@ -130,8 +80,6 @@ function buildOverlay() {
   fitMini();
 }
 
-const sizes = new ResizeObserver(() => fitThreads());
-function watchSize(...elements) { for (const el of [app, ...elements]) sizes.observe(el); }
 watchSize();
 
 /** Tryb mini: okno rośnie razem z treścią ostatniej odpowiedzi. */
@@ -172,17 +120,6 @@ function applySettings() {
 }
 light.addEventListener("change", applySettings);
 
-// ---- wątki ----------------------------------------------------------------------
-const roomForThread = async () => { if (view === "overlay" && setting("overlay.mode") === "mini") await windowAction("mode", "overlay"); };
-on("new-thread", act(async (anchor) => { await roomForThread(); await panel.start(anchor); }));
-on("open-thread", act(async ({ id, message }) => { await roomForThread(); await panel.open(id, message); }));
-on("close-thread", () => panel.close());
-on("chat", () => markThreads()); // otwarty wątek zostaje przy przejściu do innego czatu; zamyka go tylko użytkownik
-side.on("chat", ({ changed }) => { if (changed && side.id) act(() => state.reload())(); }); // pierwsza wiadomość tworzy wątek
-const goToThread = act(async ({ thread, parent }) => { if (parent !== state.id) await open(parent); emit("open-thread", { id: thread }); });
-on("thread_note", (n) => toast(n.text, "info", () => goToThread(n)));
-on("goto_thread", goToThread);
-
 // ---- zdarzenia ---------------------------------------------------------------------
 const drawTitle = () => { title.textContent = state.conversation?.title || tr("common.new_chat"); };
 on("settings-ready", applySettings);
@@ -193,7 +130,7 @@ on("picked", () => root.classList.remove("show-sidebar"));
 on("open-settings", openSettings);
 on("search", () => openSearch(chat));
 on("toast", ({ text, kind }) => toast(text, kind));
-on("mode", () => { if (view === "overlay") { buildOverlay(); chat.toBottom(); focusInput(); } });
+on("mode", () => { if (view === "overlay") { buildOverlay(); chat.toBottom(); focusInput(); if (!side.target) act(() => panel.follow())(); } });
 on("new_chat", act(async () => { await fresh(); focusInput(); }));
 on("shot", (a) => addShot(a, writer(), composer));
 // Z Codexa: tekst ląduje w edytorze do sprawdzenia; wysyłamy tylko, gdy użytkownik wybrał uruchomienie.
@@ -217,7 +154,7 @@ on("shown", () => { settled = act(async () => {
   if (!topLayer()) writer() === composer ? focusInput() : writer().focus();
 })(); });
 
-const goBack = () => back() || start.back() || dismissFloating() || panel.close();
+const goBack = () => back() || start.back() || dismissFloating() || panel.dismiss();
 const hide = () => { composer.saveDraft.flush(); panel.composer.saveDraft.flush(); if (view === "overlay") windowAction("hide"); };
 addEventListener("keydown", (e) => {
   if (matches(e, "hide") || e.key === "Escape") {

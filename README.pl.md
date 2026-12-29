@@ -57,6 +57,7 @@ Wśród modeli API Claude Opus 5.6 wymaga w organizacji 30-dniowej retencji dany
 
 Wątek to rozmowa poboczna obok głównego czatu. Otworzysz go przez **Odpowiedz w wątku** w menu wiadomości albo **Nowy wątek** w kolumnie wątków. Przycisk wątków w nagłówku pokazuje i chowa tę kolumnę; w wąskim oknie nakłada się ona na czat.
 
+- Każdy czat pamięta swój wątek: po przełączeniu czatu panel pokazuje ten ostatnio w nim otwarty, a gdy żadnego nie wybrano, działający lub najnowszy. Zamknięty przez ciebie zostaje zamknięty. W wąskim oknie, nakładce i warsztacie Codexa zamknięty panel nie otwiera się sam, żeby nie zasłaniać czatu. Pamięć trwa do zamknięcia aplikacji.
 - Claude zna główny czat do miejsca, w którym otwarto wątek. Z ręcznie otwartego wątku nic do niego nie wraca.
 - Główny czat i wątek mogą pracować jednocześnie. Oba mogą zmieniać pliki, więc nie dawaj im tych samych.
 - Gdy Claude skończy, wątek sam się zamyka i trafia do **Zakończonych**. **Otwórz ponownie** przywraca go.
@@ -96,7 +97,7 @@ Gdy w systemie jest zainstalowany i zalogowany OpenAI Codex CLI (`codex login`),
 
 ### Okno Codexa
 
-Otwiera je Ctrl+Alt+Space, przycisk w nagłówku, zasobnik albo `claude-overlay --codex`. Ma własną historię, wyszukiwarkę, wznawianie i import sesji Codexa, załączniki (obrazy i pliki tekstowe, bez PDF), zatrzymywanie, edycję wiadomości, wybór modelu i poziomu rozumowania. Można je przypiąć do pełnego okna albo trzymać osobno, także na drugim monitorze; przypięcie nie przerywa odpowiedzi.
+Otwiera je Ctrl+Alt+Space, przycisk w nagłówku, zasobnik albo `claude-overlay --codex`. Działa jak okno Claude: projekty (wspólne dla obu), foldery, przypinanie, ulubione, archiwum, wyszukiwanie, eksport, warianty odpowiedzi, wątki obok czatu, kolejka i wtrącenia, panel kontekstu; historia rozmów jest osobna. Do tego import sesji Codexa, katalog roboczy rozmowy i załączniki (obrazy i pliki tekstowe, bez PDF). Codex nie zna limitu długości odpowiedzi, więc nie ma tego pola. Rozmowy i wątki nie mają narzędzi: pracę na plikach robi Worker. Można je przypiąć do pełnego okna albo trzymać osobno, także na drugim monitorze; przypięcie nie przerywa odpowiedzi.
 
 - **Chat**: rozmowa. Codex nie ma tu narzędzia do poleceń ani zapisu.
 - **Prompt Workshop**: rozmowa zamieniana w gotowy prompt, z osobnym edytorem, wersjami i szablonami. „Send to Claude” tylko wpisuje tekst w pole Claude; uruchomienie trzeba wybrać osobno.

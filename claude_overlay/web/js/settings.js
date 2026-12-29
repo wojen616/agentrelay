@@ -206,6 +206,7 @@ function codexPage() {
     info.installed && info.auth !== "ready" && h("p.muted", tr("codex.login_hint")),
     info.bad_path && h("p.problem", icon("info"), tr("codex.bad_path")),
     toggle("codex.autodetect", tr("codex.autodetect")),
+    toggle("codex.can_look", tr("codex.can_look"), tr("codex.can_look_hint")),
     row(tr("codex.program"), h("span.inline", button(tr("access.choose"), async () => { await call("codex.pick_program"); draw(); }),
       setting("codex.path") && button(tr("set.restore_defaults"), async () => { await call("codex.pick_program", { reset: true }); draw(); })), setting("codex.path") || tr("codex.auto_path")),
     heading(tr("set.generation")),

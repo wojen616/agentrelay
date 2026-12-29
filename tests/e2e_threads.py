@@ -66,39 +66,60 @@ def thread_beside_busy_main():
     assert "pytanie w watku" not in "".join(m["text"] for m in h.app.store.thread(parent)), "wątek nie może trafić do głównego"
 
 
-def thread_stays_open_across_chats():
+def thread_follows_the_chat():
     parent = h.app.current
+    first = h.app.store.threads(parent)[0]["id"]
     other = h.app.store.create_conversation()["id"]
-    h.app.store.add_message(other, "user", "inny czat", None)
+    anchor = h.app.store.add_message(other, "user", "inny czat", None)["id"]
+    own = []
+    for text in ("starszy watek", "nowszy watek"):
+        own.append(h.app.store.create_conversation(thread_of=other, anchor_id=anchor)["id"])
+        h.app.store.add_message(own[-1], "user", text, None)
+    plain = h.app.store.create_conversation()["id"]
+    h.app.store.add_message(plain, "user", "czat bez watkow", None)
     h.app.emit("lists", {})
-    thread = h.app.store.threads(parent)[0]["id"]
-    shows_thread = "document.documentElement.classList.contains('with-side') && document.querySelector('.side .messages').textContent.includes('pytanie w watku')"
-    wait(f"document.querySelector('[data-chat=\"{other}\"]')", "drugi czat na liście")
-    js(f"document.querySelector('[data-chat=\"{other}\"]').click()")
-    wait("document.querySelector('main .messages').textContent.includes('inny czat')", "drugi czat")
-    h.spin(.3)
-    assert js(shows_thread), "wątek zostaje otwarty po przełączeniu czatu"
-    write(".side", "dopisek z innego czatu")
-    wait("document.querySelector('.side .messages').textContent.includes('dopisek z innego czatu')", "wiadomość w wątku")
-    h.until(lambda: not h.app.engine.active(), "koniec")
-    wait("document.querySelectorAll('.side .message.assistant').length === 2", "odpowiedź w wątku")
-    assert "dopisek" in "".join(m["text"] for m in h.app.store.thread(thread))
-    assert [m["text"] for m in h.app.store.thread(other)] == ["inny czat"] and h.app.current == other
-    wait("!document.querySelector('.side .closed-thread').hidden", "skończony wątek zamyka się także z innego czatu")
-    js("document.querySelector('.side .reopen').click()")
-    wait("document.querySelector('.side .closed-thread').hidden", "przywrócony z innego czatu")
-    js("document.querySelector('.side .thread-mark').click()")
-    wait("!document.querySelector('.side .closed-thread').hidden", "ręcznie zakończony z innego czatu")
-    js("document.querySelector('.side .reopen').click()")
-    wait("document.querySelector('.side .closed-thread').hidden", "znów przywrócony")
+
+    def switch(chat, text):
+        js(f"document.querySelector('[data-chat=\"{chat}\"]').click()")
+        wait(f"document.querySelector('main .messages').textContent.includes('{text}')", text)
+
+    def shows(text):
+        wait("document.documentElement.classList.contains('with-side') && "
+             f"document.querySelector('.side .messages').textContent.includes('{text}')", f"wątek: {text}")
+
+    def hidden():
+        h.spin(.5)
+        assert not js("document.documentElement.classList.contains('with-side')")
+
+    wait(f"document.querySelector('[data-chat=\"{plain}\"]')", "nowe czaty na liście")
+    switch(other, "inny czat")
+    shows("nowszy watek")  # nic nie wybrano: najnowszy
+    js(f"document.querySelector('.thread-row[data-thread=\"{own[0]}\"]').click()")
+    shows("starszy watek")
+    switch(parent, "pierwsze pytanie")
+    shows("pytanie w watku")
+    switch(other, "inny czat")
+    shows("starszy watek")  # ostatnio otwarty w tym czacie
+    switch(plain, "czat bez watkow")
+    hidden()
+    switch(parent, "pierwsze pytanie")
+    shows("pytanie w watku")
     h.app.emit("new_chat", {})
     wait("!document.querySelector('main .message')", "nowy czat")
-    h.spin(.3)
-    assert js(shows_thread), "wątek zostaje otwarty przy nowym czacie"
-    js(f"document.querySelector('[data-chat=\"{parent}\"]').click()")
-    wait("document.querySelector('main .thread-link')", "powrót")
-    assert js(shows_thread)
-    api.chat_delete(h.app, other)
+    hidden()
+    switch(other, "inny czat")
+    shows("starszy watek")
+    js("document.querySelector('.side header .icon-button').click()")
+    switch(parent, "pierwsze pytanie")
+    shows("pytanie w watku")
+    switch(other, "inny czat")
+    hidden()  # sam go zamknął, więc zostaje zamknięty
+    switch(parent, "pierwsze pytanie")
+    shows("pytanie w watku")
+    assert h.app.store.threads(parent)[0]["id"] == first
+    scope = api.Scope(h.app)
+    api.chat_delete(scope, other)
+    api.chat_delete(scope, plain)
 
 
 def deleting_parent_closes_its_thread():
@@ -109,12 +130,9 @@ def deleting_parent_closes_its_thread():
     h.app.store.add_message(thread, "user", "watek do usuniecia", None)
     h.app.emit("goto_thread", {"thread": thread, "parent": doomed})
     wait("document.querySelector('.side .messages').textContent.includes('watek do usuniecia')", "wątek otwarty")
-    js(f"document.querySelector('[data-chat=\"{parent}\"]').click()")
-    wait("document.querySelector('main .thread-link')", "powrót")
-    assert js("document.documentElement.classList.contains('with-side')")
-    api.chat_delete(h.app, doomed)
+    api.chat_delete(api.Scope(h.app), doomed)
     wait("!document.documentElement.classList.contains('with-side')", "wątek usuniętego czatu się zamyka")
-    js("document.querySelector('.thread-row').click()")
+    js(f"document.querySelector('[data-chat=\"{parent}\"]').click()")
     wait("document.querySelector('.side .messages').textContent.includes('pytanie w watku')", "z powrotem w wątku")
 
 

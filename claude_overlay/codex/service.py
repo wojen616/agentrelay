@@ -12,8 +12,8 @@ from .. import paths
 from ..i18n import tr
 from . import detect, permissions, usage
 from .bridge import Bridge
-from .chats import Chats
 from .client import AppServer, CodexError
+from .engine import CodexEngine
 from .runner import Runner, failure
 from .store import UNFINISHED, CodexStore
 from .tasks import Tasks
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 ACTIVE_SETTINGS = {"codex.enabled", "codex.path", "codex.autodetect"}
+UI_SETTINGS = {"codex.history", "codex.sidebar", "codex.panel", "codex.threads_open", "codex.geometry", "codex.compact_geometry"}  # sam wygląd
 
 
 class CodexService:
@@ -38,7 +39,9 @@ class CodexService:
         self.warnings = usage.Warnings()
         self.client = AppServer(lambda: self.info["path"] or None, self._notification)
         self.runner = Runner(self.client)
-        self.chats = Chats(self)
+        self.engine = CodexEngine(self)
+        self.current: str | None = app.store.view("codex").last_conversation()
+        self.eye = False  # celowo nie przeżywa zamknięcia aplikacji
         self.tasks = Tasks(self)
         self.closing = False
         self._lock = threading.Lock()
@@ -64,6 +67,7 @@ class CodexService:
     # ---- cykl życia -----------------------------------------------------------
     def start(self) -> None:
         self.db.recover()
+        self.engine.attach_store()
 
         async def poll() -> None:
             await self.redetect()
@@ -74,6 +78,7 @@ class CodexService:
                 if self.active_module and self.config["codex.refresh"] and wanted:
                     await self.refresh_usage()
         self._poll = self.app.engine.submit(poll())
+        self.engine.start_waiting()
 
     async def redetect(self) -> None:
         """Wyłączony moduł niczego nie uruchamia, nawet `codex --version`."""
@@ -96,10 +101,10 @@ class CodexService:
             if not self.config["codex.enabled"]:
                 for tid in list(self.tasks.running):
                     self.tasks.cancel(tid)
-                for cid in self.chats.active():
-                    self.chats.stop(cid)
+                for cid in self.engine.active():
+                    self.engine.stop(cid)
             self.app.engine.submit(self.redetect())
-        elif any(k.startswith("codex.") for k in changed):
+        elif any(k.startswith("codex.") and k not in UI_SETTINGS for k in changed):
             self.tasks.kick()
             self.emit_state()
 
@@ -107,12 +112,12 @@ class CodexService:
         if self.closing:
             return
         self.closing = True
+        self.engine.shutdown()
         if self._poll:
             self._poll.cancel()
 
         async def stop() -> None:
             await self.tasks.shutdown()
-            await self.chats.shutdown()
             await self.client.close()
         try:
             self.app.engine.submit(stop()).result(12)
@@ -165,10 +170,7 @@ class CodexService:
         self.emit("codex_state", self.state())
 
     def emit_lists(self) -> None:
-        self.emit("codex_lists", {})
-
-    def emit_chat(self, cid: str) -> None:
-        self.emit("codex_chat", {"chat": cid})
+        self.emit("lists", {}, "codex")
 
     def emit_tasks(self, tid: str | None = None) -> None:
         if not self.closing:
@@ -241,7 +243,7 @@ class CodexService:
         return False
 
     def busy(self) -> bool:
-        return bool(self.chats.active() or self.tasks.running)
+        return bool(self.engine.active() or self.tasks.running)
 
     @staticmethod
     def worktrees_dir() -> Path:

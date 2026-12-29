@@ -2,7 +2,8 @@
 import { locale, tr } from "./i18n.js";
 import { act, ask, h, icon, iconButton, menu, toast } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
-import { fresh, open, state } from "./state.js";
+import { fresh, open, save, setting, state } from "./state.js";
+import { historyKey } from "./flavor.js";
 import { editProject } from "./projects.js";
 
 const DAY = 86400;
@@ -56,9 +57,10 @@ async function newFolder() {
 
 export class Sidebar {
   constructor() {
-    this.filter = "all";
-    this.project = null;
-    this.closed = new Set();
+    const saved = setting(historyKey) ?? {}; // zakładka, otwarty projekt i zwinięte foldery przeżywają zamknięcie
+    this.filter = saved.filter ?? "all";
+    this.project = saved.project ?? null;
+    this.closed = new Set(saved.closed);
     this.archived = [];
     this.tabs = h("div.tabs", { role: "tablist" });
     this.list = h("nav.history", { "aria-label": tr("side.history_label") });
@@ -66,20 +68,37 @@ export class Sidebar {
       h("div.sidebar-top", h("button.button.primary.grow", { type: "button", onclick: act(() => this.newChat()) }, icon("plus"), tr("common.new_chat")),
         iconButton("search", tr("common.search_history"), () => emit("search", {}))),
       this.tabs, this.list,
-      h("div.sidebar-bottom", h("button.ghost.grow", { type: "button", onclick: () => emit("open-settings") }, icon("settings"), tr("common.settings"))));
+      h("div.sidebar-bottom", this.bottom(), h("button.ghost.grow", { type: "button", onclick: () => emit("open-settings") }, icon("settings"), tr("common.settings"))));
     for (const e of ["lists-ready", "chat", "activity"]) on(e, () => this.draw());
   }
 
   async draw() {
     const names = { all: tr("side.all"), recent: tr("side.recent"), favorite: tr("side.favorites"), archived: tr("side.archive") };
     this.tabs.replaceChildren(...Object.entries(names).map(([id, label]) => h("button.tab", {
-      type: "button", role: "tab", "aria-selected": String(this.filter === id), onclick: act(() => { this.filter = id; return this.draw(); }),
+      type: "button", role: "tab", "aria-selected": String(this.filter === id), onclick: act(() => { this.filter = id; this.remember(); return this.draw(); }),
     }, label)));
     if (this.filter === "archived") this.archived = await call("chat.archived");
     const focused = document.activeElement?.dataset?.chat;
     this.list.replaceChildren(...this.sections());
     if (focused) this.list.querySelector(`[data-chat="${focused}"]`)?.focus();
   }
+
+  remember() {
+    const value = { ...setting(historyKey), filter: this.filter, project: this.project, closed: [...this.closed].filter((id) => state.lists.folders.some((f) => f.id === id)) };
+    state.settings[historyKey] = value;
+    save({ [historyKey]: value });
+  }
+
+  show(project) {
+    this.project = project;
+    this.remember();
+    this.draw();
+  }
+
+  // ---- miejsca na dodatki (okno Codexa) -----------------------------------------
+  bottom() { return []; }
+  extra() { return []; }
+  meta() { return []; }
 
   sections() {
     const { conversations, folders, projects } = state.lists, out = [];
@@ -91,10 +110,11 @@ export class Sidebar {
     if (this.filter === "recent") return [this.section(tr("side.recently_used"), [...items].sort((a, b) => b.opened_at - a.opened_at).slice(0, 30), true)];
 
     if (this.filter === "all") {
-      if (project) out.push(h("div.scope", iconButton("left", tr("side.all_chats"), () => { this.project = null; this.draw(); }), h("span.grow", project.name), iconButton("settings", tr("common.edit_project"), act(() => editProject(project.id)))));
+      if (project) out.push(h("div.scope", iconButton("left", tr("side.all_chats"), () => this.show(null)), h("span.grow", project.name), iconButton("settings", tr("common.edit_project"), act(() => editProject(project.id)))));
       else out.push(h("section", h("h3", h("span.grow", tr("side.projects")), iconButton("plus", tr("common.new_project"), act(() => editProject()))),
-        projects.map((p) => h("button.row", { type: "button", onclick: () => { this.project = p.id; this.draw(); } }, icon("project"), h("span.grow", p.name), h("small", String(p.chats))))));
+        projects.map((p) => h("button.row", { type: "button", onclick: () => this.show(p.id) }, icon("project"), h("span.grow", p.name), h("small", String(p.chats))))));
       if (project) out.push(this.projectActions(project, items));
+      out.push(...this.extra(project));
       const pinned = items.filter((c) => c.pinned);
       if (pinned.length) out.push(this.section(tr("side.pinned"), pinned, true));
       items = items.filter((c) => !c.pinned);
@@ -132,7 +152,7 @@ export class Sidebar {
 
   folder(f, items) {
     const closed = this.closed.has(f.id);
-    const toggle = () => { closed ? this.closed.delete(f.id) : this.closed.add(f.id); this.draw(); };
+    const toggle = () => { closed ? this.closed.delete(f.id) : this.closed.add(f.id); this.remember(); this.draw(); };
     return h("div.folder", h("div.row-wrap", h("button.row", { type: "button", "aria-expanded": String(!closed), onclick: toggle }, icon(closed ? "right" : "down"), h("span.grow", f.name), h("small", String(items.length))),
       iconButton("more", tr("side.folder_options"), (e) => menu(e.currentTarget, [
         { icon: "edit", label: tr("common.rename"), run: async () => { const name = await ask(tr("side.rename_folder"), { value: f.name }); if (name?.trim()) await call("folder.save", { id: f.id, name }); } },
@@ -148,7 +168,7 @@ export class Sidebar {
     return h("div.row-wrap", { class: c.id === state.id ? "current" : "" },
       h("button.row.chat", { type: "button", "data-chat": c.id, title: c.title, onclick: act(async () => { await open(c.id); emit("picked"); }), oncontextmenu: (e) => { e.preventDefault(); chatMenu(e.currentTarget, c); } },
         h("span.name", c.title || tr("common.new_chat")),
-        h("span.meta", busy ? h("span.pulse") : null, c.favorite ? icon("star") : null,
+        h("span.meta", busy ? h("span.pulse") : null, c.favorite ? icon("star") : null, this.meta(c),
           h("span.when", { class: busy ? "busy" : "" }, busy ? tr("thread.writing") : when(c.updated_at, dayName)),
           project ? h("span.project", project.name) : null)),
       iconButton("more", tr("header.chat_options"), (e) => chatMenu(e.currentTarget, c)));

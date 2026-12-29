@@ -2,7 +2,8 @@
 import { locale, tr } from "./i18n.js";
 import { act, bytes, dialog, h, icon, iconButton, menu, number, toast } from "./dom.js";
 import { render } from "./markdown.js";
-import { messageActions, showTask } from "./codexLink.js";
+import { messageActions, selected, showTask, toClaude } from "./codexLink.js";
+import { codex, logo } from "./flavor.js";
 import { call, emit, on } from "./rpc.js";
 import { open, setting, state, ready, threadNote } from "./state.js";
 
@@ -85,7 +86,10 @@ export class Chat {
   empty() {
     if (!this.pane.main) return h("div.empty", h("h1", tr("common.thread")), h("p", tr("chat.thread_intro")));
     const project = state.lists.projects.find((p) => p.id === this.pane.pending.project_id);
-    return h("div.empty", h("img", { src: "co://app/icon.svg", alt: "" }), h("h1", project ? project.name : tr("chat.how_help")),
+    const mode = setting("codex.mode") === "worker" ? "worker" : this.pane.mode();
+    if (codex) return h("div.empty", h("img", { src: logo, alt: "" }), h("h1", project ? project.name : "Codex"),
+      h("p", project && mode === "chat" ? project.description || tr("chat.project_intro") : tr(`codex.intro_${mode}`)));
+    return h("div.empty", h("img", { src: logo, alt: "" }), h("h1", project ? project.name : tr("chat.how_help")),
       ready() ? h("p", project?.description || (project ? tr("chat.project_intro") : tr("chat.intro")))
         : h("p", tr("chat.need_connection")),
       !ready() && h("button.button.primary", { type: "button", onclick: () => emit("open-settings", "claude") }, tr("chat.connect")));
@@ -102,7 +106,7 @@ export class Chat {
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
     node.el = h("article.message", { class: [m.role, ["report", "relay", "codex"].includes(m.kind) && "report"].filter(Boolean).join(" "), tabindex: 0,
-      "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "codex" ? tr("codex.result") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : tr("chat.claude_reply"), "data-id": m.id },
+      "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "codex" ? tr("codex.result") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : codex ? tr("codex.reply") : tr("chat.claude_reply"), "data-id": m.id },
       node.think, node.files, node.body, node.status, node.threads, node.tools);
     return node;
   }
@@ -150,7 +154,7 @@ export class Chat {
       parts.push(this.waitCard(this.pane.wait));
     } else if (m.error) {
       parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message, m.error.request_id && h("small", tr("chat.request_id", { id: m.error.request_id })))));
-      if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", "claude") }, tr("chat.connection_settings")));
+      if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", codex ? "codex" : "claude") }, tr("chat.connection_settings")));
     } else if (m.status === "stopped") parts.push(tr("chat.stopped"));
     else if (m.status === "interrupted") parts.push(tr("chat.interrupted"));
     else if (m.stop_reason === "max_tokens") parts.push(tr("chat.max_tokens"));
@@ -190,6 +194,8 @@ export class Chat {
         else if (m.kind === "report" || m.kind === "relay") {
           if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), tr("common.open_thread")));
         } else items.push(iconButton("retry", tr("chat.retry"), act(() => call("chat.retry", { id: cid, message: m.id }))));
+        // Zaznaczony kawałek odpowiedzi idzie zamiast całości.
+        if (codex && m.text) items.push(h("button.button.small", { type: "button", onmousedown: (e) => e.preventDefault(), onclick: act(() => toClaude(selected(m.id) || m.text, [])) }, tr("codex.send_to_claude")));
         const unfinished = ["stopped", "interrupted", "error"].includes(m.status) || m.stop_reason === "max_tokens";
         if (last && unfinished && m.text && this.pane.wait?.message !== m.id) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), tr("chat.continue")));
       }

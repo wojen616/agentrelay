@@ -56,7 +56,9 @@ def resume_prompt(thinking: str, tasks: list[tuple[str, str]]) -> str:
 
 
 class Engine:
-    def __init__(self, config: Config, vault: Vault, emit: Callable[[str, dict], None], grab: Callable[[], dict] | None = None):
+    def __init__(self, config: Config, vault: Vault, emit: Callable[[str, dict], None], grab: Callable[[], dict] | None = None,
+                 loop: asyncio.AbstractEventLoop | None = None):
+        """`loop`: pętla innego silnika; bez niej silnik ma własną we własnym wątku."""
         self.config, self.vault, self.emit, self.grab = config, vault, emit, grab
         self.store: Store
         self.media: Media
@@ -81,9 +83,10 @@ class Engine:
         self.started: dict[str, float] = {}
         self.app_tools: Callable[[str, Callable], Any] | None = None  # (rozmowa, pytanie o zgodę) → serwer narzędzi aplikacji
         self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self._run, name="engine", daemon=True)
-        self.thread.start()
+        self.loop = loop or asyncio.new_event_loop()
+        self.thread = None if loop else threading.Thread(target=self._run, name="engine", daemon=True)
+        if self.thread:
+            self.thread.start()
 
     def bind(self, store: Store, media: Media) -> None:
         self.store, self.media = store, media
@@ -101,6 +104,19 @@ class Engine:
             self.providers[pid] = PROVIDERS[pid](self.config.__getitem__, lambda: self.vault.get(pid),
                                                  lambda a: self.media.b64(a), lambda a: self.media.read(a).decode("utf-8"))
         return self.providers[pid]
+
+    # ---- to, czym różnią się silniki modułów ----------------------------------
+    def default_model(self) -> str:
+        return self.config["claude.model"]
+
+    def provider_id(self, model: str) -> str:
+        return provider_for(model)
+
+    def delegation_prompt(self) -> str:
+        return dispatch.prompt()
+
+    def prepare_request(self, request: Request, cid: str, mid: str) -> None:
+        """Ostatnie uzupełnienie zapytania, gdy znana jest już odpowiedź, którą ono tworzy."""
 
     def submit(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.loop)
@@ -130,7 +146,7 @@ class Engine:
                 parent = prepare()
                 self.store.drop_wait(cid)  # nowe polecenie użytkownika zastępuje czekającą pracę
                 conv = self.store.conversation(cid)
-                model = conv["model"] or self.config["claude.model"]
+                model = conv["model"] or self.default_model()
                 reply = self.store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
         except BaseException:
             with self._lock:
@@ -228,7 +244,7 @@ class Engine:
                     raise ValueError(tr("engine.nothing_waiting"))
                 reply = self.store.message(held["message_id"])
                 # Model z przerwanej odpowiedzi: zmiana domyślnego nie może bez wiedzy użytkownika uruchomić płatnego API.
-                model = reply["model"] or self.config["claude.model"]
+                model = reply["model"] or self.default_model()
                 held["attempts"] += 1  # przed startem: liczy się także próba przerwana awarią
                 with self.store.tx():
                     self.store.update_wait(cid, attempts=held["attempts"])
@@ -246,7 +262,7 @@ class Engine:
         now = time.time()
         resume_at = reason = None
         if result.get("status") == "error" and error.get("kind") == "rate_limit":
-            if pid == "plan":
+            if pid in ("plan", "codex"):
                 if error.get("resets"):
                     reason, resume_at = "limit", max(error["resets"] + RESET_MARGIN, now + 60 * min(attempts, 30))
                 else:
@@ -382,6 +398,13 @@ class Engine:
             log.warning("Nie wszystkie zadania zakończyły się na czas")
 
     def shutdown(self) -> None:
+        if not self.thread:  # pożyczona pętla: zatrzymujemy tylko własną pracę
+            if not self.closing:
+                self.closing = True
+                if self._watch:
+                    self._watch.cancel()
+                self.stop_all()
+            return
         if not self.thread.is_alive():
             return
         self.closing = True
@@ -521,7 +544,7 @@ class Engine:
             files, folder = project["files"], project["folder"]
         system.append(params.get("system", ""))
         if conv["project_id"]:  # także w wątkach: ten sam początek zapytania trafia w pamięć podręczną
-            system.append(dispatch.prompt())
+            system.append(self.delegation_prompt())
         if self.grab and self.config["claude.can_look"]:
             system.append(look.PROMPT)
         turn = lambda m: Turn(m["role"], m["text"], m["attachments"], m["blocks"], m["prefix_hash"], m["model"])
@@ -577,7 +600,7 @@ class Engine:
         result: dict[str, Any] = {}
         tick = asyncio.create_task(ticker())
         try:
-            pid = provider_for(model)
+            pid = self.provider_id(model)
             if pid == "anthropic":
                 await asyncio.to_thread(self.vault.get, pid)  # ewentualne okno odblokowania nie może wstrzymać pętli
             for attempt in range(2):
@@ -591,7 +614,7 @@ class Engine:
                 request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
                 if pid == "plan" and self.app_tools:
                     request.mcp = self.app_tools(cid, lambda tool, detail: self._ask(cid, mid, tool, detail))
-                if pid == "plan":
+                if pid in ("plan", "codex"):  # tym drogom można się wtrącić w trakcie odpowiedzi
                     request.inbox = asyncio.Queue()
                     for item in self.undelivered.get(cid, {}).items():  # po ponowieniu z powodu zrzutu ekranu
                         request.inbox.put_nowait(item)
@@ -599,9 +622,10 @@ class Engine:
                         self.inboxes[cid] = request.inbox
                 # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
                 watcher = look.Watcher() if look.PROMPT in request.system else None
-                delegating, in_thread = dispatch.prompt() in request.system, bool(self.store.conversation(cid)["thread_of"])
+                delegating, in_thread = self.delegation_prompt() in request.system, bool(self.store.conversation(cid)["thread_of"])
                 delegator = dispatch.Watcher(delegating, waiting=in_thread) if delegating or in_thread else None
                 shown = delegator.feed if delegator else lambda part: part
+                self.prepare_request(request, cid, mid)
                 async with aclosing(self.provider(pid).stream(request)) as events:
                     async for event in events:
                         if event.type in ("text", "thinking"):

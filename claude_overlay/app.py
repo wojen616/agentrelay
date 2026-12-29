@@ -37,6 +37,7 @@ from .services import api
 from .services.engine import Engine
 
 log = logging.getLogger(__name__)
+CLAUDE_ONLY = ("models", "key", "limits", "eye", "thread_note")
 
 
 class App(QObject):
@@ -150,6 +151,8 @@ class App(QObject):
             self.desktop.take_screenshot("region")
         elif action == "look":
             self.background(self.grab_screen, self._looked)
+        elif action == "look_codex":
+            self.background(self.grab_screen, lambda result: self._looked(result, "codex"))
         elif action == "clipboard":
             target = self._target()
             # W Wayland schowek widzi tylko okno z fokusem, więc czekamy, aż KWin go nada.
@@ -218,8 +221,8 @@ class App(QObject):
         self._done.emit(self.desktop.grab, result)
         return result.result(40)
 
-    def _looked(self, result) -> None:
-        window = self.windows.ensure_visible()
+    def _looked(self, result, role: str = "") -> None:
+        window = self.windows.show_codex() if role == "codex" else self.windows.ensure_visible()
         if isinstance(result, Exception):
             self._send(window, "toast", {"text": str(result) or tr("common.screen_capture_failed"), "kind": "error"})
         else:
@@ -255,7 +258,8 @@ class App(QObject):
         elif name == "generation" and payload["state"] == "finished":
             self._thread_finished(payload["conversation"], payload["message"])
         for w in self.windows.items.values():
-            if not role or w.role == role:
+            # Rzeczy tylko o Claude (modele, klucz, limity, „oko”, jego wątki) nie mogą trafić do okna Codexa.
+            if w.role == role if role else not (w.role == "codex" and name in CLAUDE_ONLY):
                 w.send(name, payload)
 
     # ---- powiadomienia z wątków ------------------------------------------------
@@ -266,12 +270,13 @@ class App(QObject):
     def _thread_finished(self, cid: str, mid: str) -> None:
         try:
             status = self.store.message(mid)["status"]
+            engine = self.codex.engine if self.store.conversation(cid)["module"] == "codex" else self.engine
         except KeyError:  # wątek usunięty w międzyczasie
             return
         what = {"done": tr("note.done"), "error": tr("note.error")}.get(status)  # zatrzymanie to decyzja użytkownika
         if status == "done" and self.store.conversation(cid).get("attention") == "question":
             what = tr("note.question")
-        if status == "error" and (self.engine.waiting(cid) or {}).get("resume_at"):
+        if status == "error" and (engine.waiting(cid) or {}).get("resume_at"):
             what = tr("note.waiting")
         if what and self._notify_thread(cid, what):
             self.unread.add(cid)
@@ -285,7 +290,7 @@ class App(QObject):
         if not conv["thread_of"] or self.watched(cid):
             return False
         text = tr("note.thread", title=conv["title"] or tr("common.thread"), what=what)
-        self.emit("thread_note", {"thread": cid, "parent": conv["thread_of"], "text": text})
+        self.emit("thread_note", {"thread": cid, "parent": conv["thread_of"], "text": text}, "codex" if conv["module"] == "codex" else "")
         if self.tray and not self.windows.any_active():
             self._notified = cid
             self.tray.showMessage(APP_NAME, text, self.icon)
@@ -295,10 +300,11 @@ class App(QObject):
         if not self._notified:
             return self.trigger("show")
         try:
-            parent = self.store.conversation(self._notified)["thread_of"]
+            conv = self.store.conversation(self._notified)
         except KeyError:
             return
-        window = self._target()
+        parent = conv["thread_of"]
+        window = self.windows.show_codex() if conv["module"] == "codex" else self._target()
         self._send(window, "goto_thread", {"thread": self._notified, "parent": parent})
 
     def background(self, work: Callable[[], Any], then: Callable[[Any], None] | None = None) -> None:
@@ -407,7 +413,9 @@ class App(QObject):
 
     def _reloaded(self) -> None:
         self.current = self.store.last_conversation()
+        self.codex.current = self.store.view("codex").last_conversation()
         self.codex.db.recover()
+        self.codex.engine.attach_store()
         for w in self.windows.items.values():
             w.load()
 

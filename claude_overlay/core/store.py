@@ -1,6 +1,7 @@
 """Repozytorium danych: rozmowy, wiadomości (drzewo), projekty, foldery, szkice."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 import threading
@@ -26,6 +27,8 @@ def auto_title(text: str) -> str:
 
 
 class Store:
+    module = "claude"  # czyje rozmowy i foldery widzi ten obiekt; projekty i załączniki są wspólne
+
     def __init__(self, directory: Path):
         self.directory = directory
         directory.mkdir(parents=True, exist_ok=True)
@@ -34,6 +37,12 @@ class Store:
         self._lock = threading.RLock()
         self.con = db.connect(self.path)
         self.recover()
+
+    def view(self, module: str) -> Store:
+        """Ta sama baza i połączenie, ale rozmowy innego modułu."""
+        other = copy.copy(self)
+        other.module = module
+        return other
 
     def close(self) -> None:
         with self._lock:
@@ -71,17 +80,21 @@ class Store:
 
     # ---- rozmowy -------------------------------------------------------------
     def create_conversation(self, project_id: str | None = None, model: str | None = None, folder_id: str | None = None,
-                            params: dict | None = None, thread_of: str | None = None, anchor_id: str | None = None, task: int = 0) -> dict:
+                            params: dict | None = None, thread_of: str | None = None, anchor_id: str | None = None, task: int = 0,
+                            mode: str = "chat", cwd: str = "") -> dict:
         """task: 0 wątek użytkownika, 1 zadanie zlecone z głównego czatu, 2 zadanie zlecone z innego wątku."""
         cid, now = new_id(), time.time()
         with self.tx() as con:
             if thread_of:
+                if self.conversation(thread_of)["module"] != self.module:
+                    raise ValueError(tr("common.bad_message"))
                 if self.conversation(thread_of)["thread_of"]:
                     raise ValueError(tr("store.no_nested_threads"))
                 if self.message(anchor_id)["conversation_id"] != thread_of:
                     raise ValueError(tr("common.bad_message"))
-            con.execute("INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id,task) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id, int(task)))
+            con.execute("""INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id,task,module,mode,cwd)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id, int(task), self.module, mode, cwd))
         return self.conversation(cid)
 
     def conversation(self, cid: str) -> dict:
@@ -89,20 +102,22 @@ class Store:
         if not row:
             raise KeyError(tr("store.no_chat"))
         row["params"] = json.loads(row["params"])
+        row["tokens"] = json.loads(row["tokens"]) if row["tokens"] else None
         return row
 
     def conversations(self, archived: bool = False) -> list[dict]:
-        return self._all("""SELECT c.id,c.title,c.project_id,c.folder_id,c.model,c.pinned,c.favorite,c.archived,c.created_at,c.updated_at,c.opened_at
-            FROM conversations c WHERE c.thread_of IS NULL AND c.archived=? AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
-            ORDER BY c.updated_at DESC""", int(archived))
+        return self._all("""SELECT c.id,c.title,c.project_id,c.folder_id,c.model,c.pinned,c.favorite,c.archived,c.created_at,c.updated_at,c.opened_at,c.mode
+            FROM conversations c WHERE c.module=? AND c.thread_of IS NULL AND c.archived=?
+            AND (c.prompt!='' OR EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id))
+            ORDER BY c.updated_at DESC""", self.module, int(archived))
 
     def last_conversation(self) -> str | None:
-        row = self._one("""SELECT id FROM conversations c WHERE thread_of IS NULL AND archived=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
-                           ORDER BY opened_at DESC LIMIT 1""")
+        row = self._one("""SELECT id FROM conversations c WHERE module=? AND thread_of IS NULL AND archived=0
+                           AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id) ORDER BY opened_at DESC LIMIT 1""", self.module)
         return row["id"] if row else None
 
     _EDITABLE = {"title": str, "project_id": (str, type(None)), "folder_id": (str, type(None)), "model": (str, type(None)),
-                 "pinned": bool, "favorite": bool, "archived": bool, "params": dict}
+                 "pinned": bool, "favorite": bool, "archived": bool, "params": dict, "mode": str, "prompt": str}
 
     def update_conversation(self, cid: str, changes: dict) -> dict:
         self.conversation(cid)
@@ -120,6 +135,22 @@ class Store:
             with self.tx() as con:
                 con.execute(f"UPDATE conversations SET {','.join(k + '=?' for k, _ in fields)} WHERE id=?", [v for _, v in fields] + [cid])
         return self.conversation(cid)
+
+    def set_fields(self, cid: str, **changes: Any) -> None:
+        """Pola ustawiane przez aplikację (nie przez stronę): katalog, tryb, prompt i zużycie sesji."""
+        assert set(changes) <= {"cwd", "mode", "prompt", "tokens"}
+        values = [_dump(v) if k == "tokens" else v for k, v in changes.items()]
+        with self.tx() as con:
+            con.execute(f"UPDATE conversations SET {','.join(k + '=?' for k in changes)} WHERE id=?", values + [cid])
+
+    def session_moved_on(self, session: str, mid: str) -> bool:
+        """Czy w tej sesji Codexa powstała już jakaś tura po wiadomości `mid`."""
+        return self._one("SELECT 1 AS found FROM messages WHERE session=? AND rowid>(SELECT rowid FROM messages WHERE id=?)", session, mid) is not None
+
+    def conversation_by_session(self, session: str) -> str | None:
+        row = self._one("""SELECT c.id FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                           WHERE m.session=? AND c.module=? AND c.thread_of IS NULL ORDER BY c.created_at LIMIT 1""", session, self.module)
+        return row["id"] if row else None
 
     def threads(self, cid: str) -> list[dict]:
         """Wątki rozmowy od najstarszego; puste (bez wiadomości) się nie liczą."""
@@ -151,12 +182,12 @@ class Store:
 
     def delete_conversation(self, cid: str) -> None:
         with self.tx() as con:
-            con.execute("DELETE FROM drafts WHERE key IN (SELECT id FROM conversations WHERE thread_of=?) OR key IN (?,?)", (cid, cid, f"side:{cid}"))
+            con.execute("DELETE FROM drafts WHERE key IN (SELECT id FROM conversations WHERE thread_of=?) OR key IN (?,?,?)", (cid, cid, f"side:{cid}", f"codex:side:{cid}"))
             con.execute("DELETE FROM conversations WHERE id=?", (cid,))  # wątki znikają kaskadowo
 
     def delete_empty_conversations(self) -> None:
         with self.tx() as con:
-            con.execute("""DELETE FROM conversations WHERE updated_at<? AND NOT EXISTS(SELECT 1 FROM messages WHERE conversation_id=conversations.id)
+            con.execute("""DELETE FROM conversations WHERE updated_at<? AND prompt='' AND NOT EXISTS(SELECT 1 FROM messages WHERE conversation_id=conversations.id)
                            AND NOT EXISTS(SELECT 1 FROM drafts WHERE key=conversations.id)""", (time.time() - 3600,))
 
     def duplicate_conversation(self, cid: str, upto: str | None = None) -> dict:
@@ -169,11 +200,15 @@ class Store:
                 raise KeyError(tr("store.wrong_branch"))
             path = path[:ids.index(upto) + 1]
         with self.tx():
-            conv = self.create_conversation(src["project_id"], src["model"], src["folder_id"], src["params"])
+            conv = self.create_conversation(src["project_id"], src["model"], src["folder_id"], src["params"], mode=src["mode"], cwd=src["cwd"])
+            if src["prompt"] or src["tokens"]:
+                self.set_fields(conv["id"], prompt=src["prompt"], tokens=src["tokens"])
             parent = None
             for m in path:
-                parent = self.add_message(conv["id"], m["role"], m["text"], parent, [a["id"] for a in m["attachments"]], touch=False, **{
-                    k: m[k] for k in ("kind", "thinking", "blocks", "stop_reason", "error", "model", "usage", "prefix_hash", "ref")},
+                # „=” przy sesji Codexa: kopia dzieli ją z oryginałem, więc dalszy ciąg musi ją rozgałęzić, a nie wznowić.
+                shared = m["session"] and "=" + m["session"].lstrip("=")
+                parent = self.add_message(conv["id"], m["role"], m["text"], parent, [a["id"] for a in m["attachments"]], touch=False, session=shared, **{
+                    k: m[k] for k in ("kind", "thinking", "blocks", "stop_reason", "error", "model", "usage", "prefix_hash", "ref", "turn_id")},
                     status="interrupted" if m["status"] == "streaming" else m["status"])["id"]
             title = tr("store.copy_title", title=src["title"] or tr("store.chat"))[:MAX_TITLE]
             self.con.execute("UPDATE conversations SET title=?, title_auto=0 WHERE id=?", (title, conv["id"]))
@@ -183,12 +218,12 @@ class Store:
     def add_message(self, cid: str, role: str, text: str = "", parent_id: str | None = None, attachments: list[str] | None = None,
                     *, kind: str = "normal", status: str = "done", thinking: str = "", blocks: list | None = None, stop_reason: str | None = None,
                     error: dict | None = None, model: str | None = None, usage: dict | None = None, prefix_hash: str | None = None,
-                    created_at: float | None = None, touch: bool = True, ref: str | None = None) -> dict:
+                    created_at: float | None = None, touch: bool = True, ref: str | None = None, session: str | None = None, turn_id: str | None = None) -> dict:
         mid, now = new_id(), created_at or time.time()
         with self.tx() as con:
-            con.execute("""INSERT INTO messages(id,conversation_id,parent_id,role,kind,text,thinking,blocks,status,stop_reason,error,model,usage,prefix_hash,created_at,ref)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (mid, cid, parent_id, role, kind, text, thinking, _dump(blocks), status, stop_reason,
-                                                           _dump(error), model, _dump(usage), prefix_hash, now, ref))
+            con.execute("""INSERT INTO messages(id,conversation_id,parent_id,role,kind,text,thinking,blocks,status,stop_reason,error,model,usage,prefix_hash,created_at,ref,session,turn_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (mid, cid, parent_id, role, kind, text, thinking, _dump(blocks), status, stop_reason,
+                                                               _dump(error), model, _dump(usage), prefix_hash, now, ref, session, turn_id))
             con.executemany("INSERT INTO message_attachments VALUES(?,?,?)", [(mid, a, i) for i, a in enumerate(attachments or [])])
             con.execute("UPDATE conversations SET leaf_id=? WHERE id=?", (mid, cid))
             if role == "user" or status == "streaming":  # nowa praca: wątek wraca do aktywnych
@@ -204,7 +239,7 @@ class Store:
         return self.message(mid)
 
     def update_message(self, mid: str, **changes: Any) -> None:
-        allowed = {"text", "thinking", "blocks", "status", "stop_reason", "error", "model", "usage", "prefix_hash"}
+        allowed = {"text", "thinking", "blocks", "status", "stop_reason", "error", "model", "usage", "prefix_hash", "session", "turn_id"}
         assert set(changes) <= allowed
         values = [_dump(v) if k in ("blocks", "error", "usage") else v for k, v in changes.items()]
         with self.tx() as con:
@@ -255,7 +290,7 @@ class Store:
 
     # ---- czekanie na limit ---------------------------------------------------
     def waits(self) -> list[dict]:
-        rows = self._all("SELECT * FROM waits ORDER BY resume_at")
+        rows = self._all("SELECT w.* FROM waits w JOIN conversations c ON c.id=w.conversation_id WHERE c.module=? ORDER BY w.resume_at", self.module)
         for row in rows:
             row.update(tasks=json.loads(row["tasks"]), queue=json.loads(row["queue"]))
         return rows
@@ -288,12 +323,13 @@ class Store:
             return []
         match = " ".join(f'"{w}"*' for w in words)
         out: dict[str, dict] = {}
-        for r in self._all("SELECT id,title,updated_at,archived,thread_of FROM conversations WHERE instr(fold(title),fold(?))>0 ORDER BY updated_at DESC LIMIT ?", query.strip(), limit):
+        for r in self._all("SELECT id,title,updated_at,archived,thread_of FROM conversations WHERE module=? AND instr(fold(title),fold(?))>0 ORDER BY updated_at DESC LIMIT ?",
+                           self.module, query.strip(), limit):
             out[r["id"]] = {**r, "snippet": "", "message_id": None}
         for r in self._all("""SELECT c.id,c.title,c.updated_at,c.archived,c.thread_of,m.id AS message_id,
                 snippet(messages_fts,0,char(2),char(3),'…',14) AS snippet
                 FROM messages_fts JOIN messages m ON m.rowid=messages_fts.rowid JOIN conversations c ON c.id=m.conversation_id
-                WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?""", match, limit * 4):
+                WHERE messages_fts MATCH ? AND c.module=? ORDER BY rank LIMIT ?""", match, self.module, limit * 4):
             hit = out.get(r["id"])
             if hit is None:
                 out[r["id"]] = r
@@ -303,7 +339,7 @@ class Store:
 
     # ---- foldery i projekty --------------------------------------------------
     def folders(self) -> list[dict]:
-        return self._all("SELECT * FROM folders ORDER BY fold(name)")
+        return self._all("SELECT id,name,created_at FROM folders WHERE module=? ORDER BY fold(name)", self.module)
 
     def save_folder(self, name: str, fid: str | None = None) -> dict:
         name = name.strip()[:MAX_TITLE]
@@ -314,7 +350,7 @@ class Store:
                 con.execute("UPDATE folders SET name=? WHERE id=?", (name, fid))
             else:
                 fid = new_id()
-                con.execute("INSERT INTO folders VALUES(?,?,?)", (fid, name, time.time()))
+                con.execute("INSERT INTO folders(id,name,created_at,module) VALUES(?,?,?,?)", (fid, name, time.time(), self.module))
         return self._one("SELECT * FROM folders WHERE id=?", fid) or {}
 
     def delete_folder(self, fid: str) -> None:
@@ -322,8 +358,8 @@ class Store:
             con.execute("DELETE FROM folders WHERE id=?", (fid,))
 
     def projects(self) -> list[dict]:
-        return self._all("""SELECT p.*, (SELECT count(*) FROM conversations c WHERE c.project_id=p.id AND c.thread_of IS NULL) AS chats,
-                            (SELECT count(*) FROM project_files f WHERE f.project_id=p.id) AS files FROM projects p ORDER BY updated_at DESC""")
+        return self._all("""SELECT p.*, (SELECT count(*) FROM conversations c WHERE c.project_id=p.id AND c.module=? AND c.thread_of IS NULL) AS chats,
+                            (SELECT count(*) FROM project_files f WHERE f.project_id=p.id) AS files FROM projects p ORDER BY updated_at DESC""", self.module)
 
     def project(self, pid: str) -> dict:
         row = self._one("SELECT * FROM projects WHERE id=?", pid)

@@ -18,34 +18,60 @@ export class Context {
 
   get visible() { return this.el.isConnected && this.el.offsetParent !== null; }
 
+  field(label, el, hint) { return h("label.field", h("span", label), el, hint && h("small", hint)); }
+  row(label, value) { return h("div.pair", h("span", label), h("b", value)); }
+  setParam(key, value) { const next = { ...params() }; value === null || value === "" ? delete next[key] : next[key] = value; return change({ params: next }); }
+
   draw() {
-    const p = params(), info = modelInfo(), project = state.lists.projects.find((x) => x.id === projectId());
-    const setParam = (key, value) => { const next = { ...params() }; value === null || value === "" ? delete next[key] : next[key] = value; return change({ params: next }); };
-    const system = h("textarea", { rows: 4, value: p.system ?? "", placeholder: tr("ctx.extra_instructions") });
-    system.addEventListener("input", debounce(() => act(() => setParam("system", system.value))(), 500));
+    this.el.replaceChildren(...[this.chatSection(), this.projectSection(), this.attachmentSection(), this.usageSection()].flat().filter(Boolean));
+  }
+
+  modelFields() {
+    const info = modelInfo(), models = state.models.some((m) => m.id === model()) ? state.models : [info, ...state.models];
+    return this.field(tr("ctx.model"), select(model(), models.map((m) => [m.id, m.name]), act((v) => change({ model: v }))));
+  }
+
+  instructions() {
+    const system = h("textarea", { rows: 4, value: params().system ?? "", placeholder: tr("ctx.extra_instructions") });
+    system.addEventListener("input", debounce(() => act(() => this.setParam("system", system.value))(), 500));
+    return this.field(tr("ctx.chat_instructions"), system, tr("ctx.next_message"));
+  }
+
+  chatSection() {
+    const p = params(), info = modelInfo();
     const tokens = h("input", { type: "number", min: 256, max: info.max_output || 128000, step: 256, value: String(p.max_tokens ?? ""), placeholder: String(setting("claude.max_tokens")) });
-    tokens.addEventListener("change", act(() => setParam("max_tokens", tokens.value ? Math.max(256, Math.min(128000, Number(tokens.value))) : null)));
-    const models = state.models.some((m) => m.id === model()) ? state.models : [info, ...state.models];
+    tokens.addEventListener("change", act(() => this.setParam("max_tokens", tokens.value ? Math.max(256, Math.min(128000, Number(tokens.value))) : null)));
+    return h("section", h("h3", tr("chat.label")), this.modelFields(),
+      info.efforts.length ? this.field(tr("ctx.effort"), select(p.effort ?? "", [["", tr("ctx.default_effort", { name: EFFORT[setting("claude.effort")].split(" —")[0].toLowerCase() })], ...info.efforts.map((e) => [e, EFFORT[e]])], act((v) => this.setParam("effort", v)))) : null,
+      this.field(tr("set.max_tokens"), tokens), this.instructions());
+  }
+
+  projectSection() {
+    const project = state.lists.projects.find((x) => x.id === projectId());
+    return h("section", h("h3", tr("project.title")),
+      select(projectId() ?? "", [["", tr("ctx.no_project")], ...state.lists.projects.map((x) => [x.id, x.name])], act((v) => change({ project_id: v || null }))),
+      project && h("div.project-card", project.description && h("p", project.description), h("p.clamp", project.instructions || tr("ctx.no_instructions")), h("small", tr("ctx.files", { count: project.files })), project.folder && h("small.folder-path", tr("ctx.folder", { path: project.folder })),
+        h("button.button.small", { type: "button", onclick: act(() => editProject(project.id)) }, tr("common.edit_project"))));
+  }
+
+  attachmentSection() {
     const files = state.messages.flatMap((m) => m.attachments);
+    return files.length ? h("section", h("h3", tr("ctx.attachments", { count: files.length })), h("div.attachments.stack", files.map((a) => attachmentCard(a)))) : null;
+  }
+
+  tokenRows() {
+    return state.usage ? [this.row(tr("ctx.input"), number(state.usage.input + state.usage.cache_write)), this.row(tr("ctx.cached"), number(state.usage.cache_read)), this.row(tr("ctx.output"), number(state.usage.output))] : h("p.muted", tr("ctx.no_data"));
+  }
+
+  windowMeter(used, size) {
+    return used && size ? h("div", { title: tr("ctx.window_title") }, h("div.meter", h("i", { style: { width: `${Math.min(100, used / size * 100)}%` } })), h("small", tr("ctx.window", { used: number(used), total: number(size) }))) : null;
+  }
+
+  usageSection() {
     const last = state.messages.findLast((m) => m.usage)?.usage;
     const used = last ? (last.input_tokens ?? 0) + (last.cache_read_input_tokens ?? 0) + (last.cache_creation_input_tokens ?? 0) + (last.output_tokens ?? 0) : 0;
-    const row = (label, value) => h("div.pair", h("span", label), h("b", value));
-    const field = (label, el, hint) => h("label.field", h("span", label), el, hint && h("small", hint));
-    this.el.replaceChildren(
-      h("section", h("h3", tr("chat.label")),
-        field(tr("ctx.model"), select(model(), models.map((m) => [m.id, m.name]), act((v) => change({ model: v })))),
-        info.efforts.length ? field(tr("ctx.effort"), select(p.effort ?? "", [["", tr("ctx.default_effort", { name: EFFORT[setting("claude.effort")].split(" —")[0].toLowerCase() })], ...info.efforts.map((e) => [e, EFFORT[e]])], act((v) => setParam("effort", v)))) : null,
-        field(tr("set.max_tokens"), tokens), field(tr("ctx.chat_instructions"), system, tr("ctx.next_message"))),
-      h("section", h("h3", tr("project.title")),
-        select(projectId() ?? "", [["", tr("ctx.no_project")], ...state.lists.projects.map((x) => [x.id, x.name])], act((v) => change({ project_id: v || null }))),
-        project && h("div.project-card", project.description && h("p", project.description), h("p.clamp", project.instructions || tr("ctx.no_instructions")), h("small", tr("ctx.files", { count: project.files })), project.folder && h("small.folder-path", tr("ctx.folder", { path: project.folder })),
-          h("button.button.small", { type: "button", onclick: act(() => editProject(project.id)) }, tr("common.edit_project")))),
-      files.length ? h("section", h("h3", tr("ctx.attachments", { count: files.length })), h("div.attachments.stack", files.map((a) => attachmentCard(a)))) : "",
-      h("section", h("h3", tr("ctx.usage")),
-        state.usage ? [row(tr("ctx.input"), number(state.usage.input + state.usage.cache_write)), row(tr("ctx.cached"), number(state.usage.cache_read)), row(tr("ctx.output"), number(state.usage.output))] : h("p.muted", tr("ctx.no_data")),
-        used && info.context ? h("div", { title: tr("ctx.window_title") }, h("div.meter", h("i", { style: { width: `${Math.min(100, used / info.context * 100)}%` } })), h("small", tr("ctx.window", { used: number(used), total: number(info.context) }))) : null,
-        this.limits()),
-      state.key.plan?.ready ? h("section", this.usage ??= usagePanel()) : "");
+    return [h("section", h("h3", tr("ctx.usage")), this.tokenRows(), this.windowMeter(used, modelInfo().context), this.limits()),
+      state.key.plan?.ready ? h("section", this.usage ??= usagePanel()) : null];
   }
 
   limits() {

@@ -38,7 +38,8 @@ def export_text(store: Store, cid: str, markdown: bool) -> str:
     for m in store.thread(cid):
         if m["kind"] == "continue":
             continue
-        head = f"{WHO[m['role']]} · {stamp(m['created_at'])}" + (f" · {m['model']}" if m["model"] and m["role"] == "assistant" else "")
+        who = "Codex" if m["role"] == "assistant" and conv["module"] == "codex" else WHO[m["role"]]
+        head = f"{who} · {stamp(m['created_at'])}" + (f" · {m['model']}" if m["model"] and m["role"] == "assistant" else "")
         out += [f"## {head}" if markdown else f"--- {head} ---", ""]
         out += [f"{'- 📎 ' if markdown else tr('export.attachment') + ' '}{a['name']} ({a['size']} B)" for a in m["attachments"]]
         out += ([""] if m["attachments"] else []) + [m["text"], ""]
@@ -54,7 +55,7 @@ def export_json(store: Store, media: Media, cids: list[str]) -> str:
         for m in store.thread(cid):
             messages.append({k: m[k] for k in ("role", "kind", "text", "thinking", "status", "stop_reason", "model", "usage", "created_at")}
                             | {"attachments": [{"name": a["name"], "data": media.b64(a)} for a in m["attachments"]]})
-        return {"title": conv["title"], "model": conv["model"], "created_at": conv["created_at"], "updated_at": conv["updated_at"], "messages": messages}
+        return {"title": conv["title"], "model": conv["model"], "module": conv["module"], "created_at": conv["created_at"], "updated_at": conv["updated_at"], "messages": messages}
 
     convs = []
     for cid in cids:
@@ -102,12 +103,12 @@ def _parse(raw: str, name: str) -> list[dict]:
 
 def _parse_markdown(raw: str, name: str) -> dict:
     title = re.match(r"#\s+(.+)", raw)
-    parts = re.split(rf"^## ({'|'.join(USER_NAMES)}|Claude) · (\d{{4}}-\d\d-\d\d \d\d:\d\d)[^\n]*\n", raw, flags=re.M)
+    parts = re.split(rf"^## ({'|'.join(USER_NAMES)}|Claude|Codex) · (\d{{4}}-\d\d-\d\d \d\d:\d\d)[^\n]*\n", raw, flags=re.M)
     if len(parts) < 4:
         raise ValueError(tr("import.bad_markdown"))
     messages = [{"role": "user" if who in USER_NAMES else "assistant", "text": text.strip(), "created_at": _iso(when)}
                 for who, when, text in zip(parts[1::3], parts[2::3], parts[3::3])]
-    return {"title": title[1].strip() if title else name, "messages": messages}
+    return {"title": title[1].strip() if title else name, "messages": messages, "module": "codex" if "Codex" in parts[1::3] else "claude"}
 
 
 def import_file(store: Store, media: Media, path: Path) -> list[str]:
@@ -123,7 +124,7 @@ def import_file(store: Store, media: Media, path: Path) -> list[str]:
         raw = path.read_text("utf-8")
     ids = []
     convs = _parse(raw, path.stem)
-    def add(conv: dict, **thread: str) -> tuple[str, list[str]]:
+    def add(conv: dict, store: Store, **thread: str) -> tuple[str, list[str]]:
             now = time.time()
             cid = store.create_conversation(model=conv.get("model"), **thread)["id"]
             parent, added = None, []
@@ -148,11 +149,12 @@ def import_file(store: Store, media: Media, path: Path) -> list[str]:
 
     with store.tx():  # wszystko albo nic
         for conv in convs:
-            cid, added = add(conv)
+            own = store.view("codex" if conv.get("module") == "codex" else "claude")
+            cid, added = add(conv, own)
             ids.append(cid)
             for t in conv.get("threads") or []:
                 if added:
-                    thread, _ = add(t, thread_of=cid, anchor_id=added[max(0, min(int(t.get("anchor", 0)), len(added) - 1))])
+                    thread, _ = add(t, own, thread_of=cid, anchor_id=added[max(0, min(int(t.get("anchor", 0)), len(added) - 1))])
                     if t.get("done"):  # dopiero po wiadomościach, bo one zdejmują oznaczenie
                         store.set_done(thread, True)
     return ids

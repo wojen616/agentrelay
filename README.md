@@ -76,6 +76,7 @@ API usage is billed separately, per token. The key is stored in the system keyri
 
 A thread is a side chat next to the main one. Open one with **Reply in thread** in a message menu or **New thread** in the thread column. The threads button in the header shows and hides that column; in a narrow window it overlaps the chat.
 
+- Each chat remembers its thread: after switching chats the panel shows the one last open there, or the running or newest one if you never picked any. One you closed stays closed. In a narrow window, the overlay and the Codex workshop a closed panel does not open by itself, so it does not cover the chat. This lasts until the app is closed.
 - Claude knows the main chat up to the point where the thread was opened. Nothing from a thread you opened yourself goes back.
 - Main chat and thread can generate at the same time. Both can change files, so avoid giving them the same ones.
 - A thread closes itself and moves to **Done** when Claude finishes. **Reopen** brings it back.
@@ -109,7 +110,7 @@ For plan models, the ring next to the model button shows how much of the current
 
 If OpenAI Codex CLI is installed and signed in (`codex login`), the app adds a second, independent assistant. Nothing is installed for you, no extra API key is needed, and everything can be turned off in **Settings → Codex**. The app never reads Codex credentials; it talks to `codex app-server`.
 
-- **Its own window** (`Ctrl+Alt+Space`, the header button, or `claude-overlay --codex`): history, search, resuming and importing Codex sessions, attachments (images and text files, not PDF), stop, edit, model and reasoning effort. Dock it to the full window or keep it separate.
+- **Its own window** (`Ctrl+Alt+Space`, the header button, or `claude-overlay --codex`): it works like the Claude window: projects (shared by both), folders, pins, favorites, archive, search, export, reply variants, side threads, queue and interjections, context panel; chat history is separate. It also imports Codex sessions, sets a working folder per chat, and takes images and text files (not PDF). Codex has no reply-length limit setting. Chats and threads have no tools: file work belongs to Worker. Dock it to the full window or keep it separate.
 - **Chat** and **Prompt Workshop** cannot change files or run commands. The workshop turns a conversation into a prompt for Claude; sending it only fills Claude's message box unless you choose to run it.
 - **Worker**: tasks run in separate sessions, read-only, with tests, or with file changes. File changes are made in a separate Git worktree, outside your project, until you review the diff and apply it. The app never commits.
 - **Claude can delegate** (plan models only): it gets tools to hand work to Codex and collect the result. With the default semi-automatic autonomy, read-only tasks start on their own and anything that runs tests or changes files waits for your approval.

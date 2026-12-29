@@ -3,6 +3,7 @@ import { act, ask, dialog, h, icon, toast } from "./dom.js";
 import { attachmentCard } from "./chat.js";
 import { call } from "./rpc.js";
 import { setting } from "./state.js";
+import { codex } from "./flavor.js";
 
 /** Okno tworzenia lub edycji projektu. Zwraca zapisany projekt albo null. */
 export async function editProject(id = null) {
@@ -40,7 +41,7 @@ export async function editProject(id = null) {
     }, field(tr("project.name"), name),
     h("div.field", h("span", tr("project.folder")),
       h("small", tr("project.folder_hint")),
-      setting("tools.mode") === "off" && h("small", tr("project.folder_off")),
+      !codex && setting("tools.mode") === "off" && h("small", tr("project.folder_off")),
       where, h("span.inline", h("button.button", { type: "button", onclick: choose }, tr("project.choose_folder")), unpin)),
     field(tr("project.description"), description), field(tr("project.instructions"), instructions), field(tr("project.context"), context),
     h("div.field", h("span", tr("project.files")), h("small", tr("project.files_hint")), tray,

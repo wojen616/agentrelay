@@ -1,6 +1,7 @@
 // Wspólny stan strony i operacje na rozmowach.
 import { tr } from "./i18n.js";
 import { call, emit, on } from "./rpc.js";
+import { codex } from "./flavor.js";
 
 /** Jedna otwarta rozmowa: główny czat albo wątek obok niego. Zdarzenia panelu mają jego przedrostek. */
 class Pane {
@@ -13,7 +14,8 @@ class Pane {
 
   blank(pending = {}) {
     return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, wait: null, queue: [], threads: [],
-      pending: { model: null, project_id: null, params: {}, ...pending } }; // ustawienia rozmowy, której jeszcze nie ma w bazie
+      // ustawienia rozmowy, której jeszcze nie ma w bazie
+      pending: { model: null, project_id: null, params: {}, ...(codex && { mode: this.main && setting("codex.mode") === "workshop" ? "workshop" : "chat" }), ...pending } };
   }
 
   get main() { return !this.prefix; }
@@ -22,7 +24,8 @@ class Pane {
   get draftKey() { return this.main ? "new" : `side:${this.parentId}`; }
   on(name, fn) { on(this.prefix + name, fn); }
   emit(name, data) { emit(this.prefix + name, data); }
-  model() { return this.conversation?.model ?? this.pending.model ?? setting("claude.model"); }
+  model() { return this.conversation?.model ?? this.pending.model ?? defaultModel(); }
+  mode() { return this.conversation?.mode ?? this.pending.mode ?? "chat"; }
   modelInfo(id = this.model()) { return state.models.find((m) => m.id === id) ?? { id, name: id, efforts: state.efforts, images: true, context: 0, max_output: 128000 }; }
   params() { return this.conversation?.params ?? this.pending.params; }
   projectId() { return this.conversation ? this.conversation.project_id : this.pending.project_id; }
@@ -68,14 +71,16 @@ class Pane {
   }
 }
 
-export const state = Object.assign(new Pane(""), {
+export var state = Object.assign(new Pane(""), {
   view: "full", settings: {}, models: [], efforts: [], shortcuts: {}, pad_actions: [], key: {}, limits: {}, lists: { conversations: [], folders: [], projects: [] },
   active: new Set(),
 });
 export const side = new Pane("side:");
 const panes = [state, side];
 
-export const setting = (key) => state.settings[key];
+export function setting(key) { return state?.settings[key]; } // deklaracja: pierwszy panel pyta o ustawienia, zanim moduł się skończy
+/** Model, którym pójdzie wiadomość, gdy rozmowa nie ma własnego. */
+const defaultModel = () => codex ? setting("codex.model") || (state.models.find((m) => m.default)?.id ?? "") : setting("claude.model");
 /** Czy jest czym rozmawiać: plan przez Claude Code albo klucz API. */
 export const ready = () => !!(state.key.present || state.key.plan?.ready);
 export const save = (values) => call("settings.set", { values });

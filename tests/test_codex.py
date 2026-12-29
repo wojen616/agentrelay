@@ -12,8 +12,9 @@ import pytest
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 
 from claude_overlay.codex import detect, isolation, permissions, usage
-from claude_overlay.codex.chats import extract_prompt
+from claude_overlay.codex.engine import extract_prompt
 from claude_overlay.codex.service import CodexService
+from claude_overlay.services.engine import Busy
 
 
 def until(check, what, timeout=10):
@@ -53,16 +54,22 @@ def codex(env, tmp_path, monkeypatch):  # noqa: F811
         (bin_dir / "limits.json").write_text(json.dumps({"primary": primary, "secondary": secondary}))
         env.engine.submit(service.refresh_usage()).result(10)
 
-    def chat_reply(text, cid=None, files=(), kind="chat"):
-        cid = cid or service.db.create_chat(kind)["id"]
-        service.chats.send(cid, text, list(files))
-        until(lambda: cid not in service.chats.active(), "odpowiedź Codexa nie skończyła się")
-        return cid, service.db.messages(cid)[-1]
+    def chats():
+        return env.store.view("codex")
+
+    def idle(cid):
+        until(lambda: cid not in service.engine.active() and not service.engine.queued(cid), "odpowiedź Codexa nie skończyła się")
+        return chats().thread(cid)
+
+    def chat_reply(text, cid=None, files=(), mode="chat", **options):
+        cid = cid or chats().create_conversation(mode=mode, **options)["id"]
+        service.engine.send(cid, text, list(files))
+        return cid, idle(cid)[-1]
 
     def finished(tid, statuses=("completed", "failed", "cancelled", "blocked")):
         return until(lambda: (t := service.db.task(tid))["status"] in statuses and t, f"zadanie: {service.db.task(tid)}")
 
-    env.__dict__.update(service=service, start=start, calls=calls, limits=limits, reply=chat_reply, finished=finished,
+    env.__dict__.update(service=service, start=start, calls=calls, limits=limits, reply=chat_reply, finished=finished, chats=chats, idle=idle,
                         bin=bin_dir, notes=notes)
     yield env
     service.shutdown()
@@ -104,7 +111,7 @@ def test_logged_out(codex):
     service = codex.start()
     assert service.info["installed"] and service.info["auth"] == "logged_out" and not service.active_module
     with pytest.raises(ValueError, match="codex login"):
-        service.chats.send(service.db.create_chat()["id"], "cześć", [])
+        service.engine.send(codex.chats().create_conversation()["id"], "cześć", [])
     assert not codex.calls()  # niezalogowany: nie ma nawet procesu App Server
 
 
@@ -132,16 +139,22 @@ def test_chat_streams_resumes_and_is_read_only(codex):
     codex.start()
     cid, reply = codex.reply("Pierwsze")
     assert reply["status"] == "done", reply["error"]
-    assert reply["text"] == "codex0 codex1 codex2 " and reply["thinking"] == "Myślę." and reply["usage"]["totalTokens"] == 120
-    chat = codex.service.db.chat(cid)
-    assert chat["title"] == "Pierwsze" and chat["tokens"]["context_window"] == 1000
-    assert any(n == "codex_stream" and p["text"] for n, p in codex.events)
+    assert reply["text"] == "codex0 codex1 codex2 " and reply["thinking"] == "Myślę." and reply["model"] is None
+    assert reply["usage"] == {"input_tokens": 100, "cache_read_input_tokens": 0, "output_tokens": 20}
+    chat = codex.chats().conversation(cid)
+    assert chat["title"] == "Pierwsze" and chat["module"] == "codex" and chat["tokens"]["context_window"] == 1000
+    assert any(n == "delta" and p["text"] for n, p in codex.events)
     codex.reply("Drugie", cid)
     assert len(codex.calls("thread/start")) == 1 and len(codex.calls("turn/start")) == 2
+    assert codex.calls("thread/resume") == []  # sesja jest wciąż załadowana w tym procesie
+    assert codex.calls("turn/start")[1]["params"]["input"][0]["text"] == "Drugie"  # historię zna sesja
     started = codex.calls("thread/start")[0]["params"]
     assert started["sandbox"] == "read-only" and started["approvalPolicy"] == "never"
     assert started["config"]["features.shell_tool"] is False and started["config"]["features.multi_agent"] is False
     assert codex.calls("turn/start")[0]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+    # historie nie mieszają się
+    assert [c["id"] for c in codex.chats().conversations()] == [cid] and codex.store.conversations() == []
+    assert codex.chats().search("codex1") and not codex.store.search("codex1")
 
 
 def test_attachments_and_pdf(codex):
@@ -155,30 +168,74 @@ def test_attachments_and_pdf(codex):
     assert not [a for a in codex.store.orphan_attachments(time.time() + 1) if a["id"] in (image, note)]
     pdf = codex.media.add_bytes(b"%PDF-1.4\n%x\n%%EOF\n", "d.pdf")["id"]
     with pytest.raises(ValueError, match="PDF"):
-        codex.service.chats.send(codex.service.db.create_chat()["id"], "x", [pdf])
+        codex.service.engine.send(codex.chats().create_conversation()["id"], "x", [pdf])
 
 
-def test_stop_interrupts_the_turn(codex):
+def test_stop_interrupts_the_turn_and_interjections_steer_it(codex):
     codex.start()
-    cid = codex.service.db.create_chat()["id"]
-    codex.service.chats.send(cid, "WOLNO", [])
-    until(lambda: any(n == "codex_stream" and p["text"] for n, p in codex.events), "brak strumienia")
-    with pytest.raises(ValueError):
-        codex.service.chats.send(cid, "jeszcze", [])
-    codex.service.chats.stop(cid)
-    until(lambda: cid not in codex.service.chats.active(), "nie zatrzymano")
-    reply = codex.service.db.messages(cid)[-1]
+    engine = codex.service.engine
+    cid = codex.chats().create_conversation()["id"]
+    engine.send(cid, "WOLNO", [])
+    until(lambda: any(n == "delta" and p["text"] for n, p in codex.events), "brak strumienia")
+    with pytest.raises(Busy):
+        engine.send(cid, "jeszcze", [])
+    assert engine.interject(cid, "dopisek")
+    until(lambda: codex.calls("turn/steer"), "brak turn/steer")
+    assert codex.calls("turn/steer")[0]["params"]["input"][0]["text"] == "dopisek"
+    engine.stop(cid)
+    until(lambda: cid not in engine.active(), "nie zatrzymano")
+    reply = next(m for m in codex.chats().thread(cid) if m["role"] == "assistant")
     assert reply["status"] == "stopped" and reply["text"].startswith("codex0") and codex.calls("turn/interrupt")
 
 
-def test_edit_reverts_the_session(codex):
+def test_edit_retry_and_duplicate_fork_the_session(codex):
     codex.start()
-    cid, _ = codex.reply("Pierwsze")
-    first = codex.service.db.messages(cid)[0]
-    codex.service.chats.edit(cid, first["id"], "Poprawione", [])
-    until(lambda: cid not in codex.service.chats.active(), "brak odpowiedzi")
-    assert [m["text"] for m in codex.service.db.messages(cid) if m["role"] == "user"] == ["Poprawione"]
-    assert codex.calls("thread/revert")[0]["params"]["beforeTurnId"] == first["turn_id"]
+    engine, store = codex.service.engine, codex.chats()
+    cid, first = codex.reply("Pierwsze")
+    codex.reply("Drugie", cid)
+    second = store.thread(cid)[2]
+    engine.edit(cid, second["id"], "Poprawione", [])
+    edited = codex.idle(cid)[-1]
+    fork = codex.calls("thread/fork")[-1]["params"]
+    assert fork["threadId"] == first["session"] and fork["lastTurnId"] == first["turn_id"] and fork["sandbox"] == "read-only"
+    assert edited["session"] != first["session"] and len(store.thread(cid)[2]["variants"]) == 2
+    assert [m["text"] for m in store.thread(cid) if m["role"] == "user"] == ["Pierwsze", "Poprawione"]
+    engine.retry(cid, edited["id"])
+    again = codex.idle(cid)[-1]
+    assert len(again["variants"]) == 2 and again["session"] != edited["session"]
+    copy = store.duplicate_conversation(cid)["id"]
+    codex.reply("Dalej w kopii", copy)
+    assert codex.calls("thread/fork")[-1]["params"]["lastTurnId"] == again["turn_id"]
+    assert not codex.calls("thread/revert")  # nic nie nadpisujemy
+    codex.reply("Dalej w oryginale", cid)
+    assert store.thread(cid)[-1]["session"] == again["session"]
+
+
+def test_side_thread_forks_from_its_anchor(codex):
+    codex.start()
+    store = codex.chats()
+    cid, first = codex.reply("Główny")
+    codex.reply("Drugie", cid)
+    thread, _ = codex.reply("W wątku", thread_of=cid, anchor_id=first["id"])
+    fork = codex.calls("thread/fork")[-1]["params"]
+    assert fork["threadId"] == first["session"] and fork["lastTurnId"] == first["turn_id"]
+    assert store.conversation(thread)["module"] == "codex" and [t["id"] for t in store.threads(cid)] == [thread]
+    with pytest.raises(ValueError):
+        codex.store.create_conversation(thread_of=cid, anchor_id=first["id"])  # wątek Claude pod czatem Codexa
+
+
+def test_project_folder_instructions_and_delegation(codex, tmp_path):
+    codex.start()
+    work = tmp_path / "praca"
+    work.mkdir()
+    project = codex.store.save_project({"name": "P", "instructions": "Zawsze po polsku", "context": "fakt", "folder": str(work)})
+    cid, reply = codex.reply('Plan <watek tytul="Analiza">zbadaj</watek>', project_id=project["id"])
+    assert reply["status"] == "done"
+    started = codex.calls("thread/start")[0]["params"]
+    assert started["cwd"] == str(work) and "Zawsze po polsku" in started["developerInstructions"] and "<watek" in started["developerInstructions"]
+    assert codex.chats().projects()[0]["chats"] == 1 and codex.store.projects()[0]["chats"] == 0
+    codex.store.delete_project(project["id"])
+    assert codex.chats().conversation(cid)["project_id"] is None
 
 
 def test_process_crash_and_recovery(codex):
@@ -187,24 +244,70 @@ def test_process_crash_and_recovery(codex):
     assert reply["status"] == "error" and reply["error"]["kind"] == "closed", reply["error"]
     _, again = codex.reply("Dalej", cid)
     assert again["status"] == "done", again["error"]
-    assert len(codex.calls("initialize")) == 2 and codex.calls("thread/resume")
+    assert len(codex.calls("initialize")) == 2 and codex.calls("thread/fork") + codex.calls("thread/resume") + codex.calls("thread/start")[1:]
 
 
 def test_workshop_extracts_prompt_and_keeps_versions(codex):
     codex.start()
-    cid, _ = codex.reply("PROMPT", kind="workshop")
-    assert codex.service.db.chat(cid)["prompt"] == "Zbuduj moduł X." and codex.service.db.prompts(cid)
+    cid, _ = codex.reply("PROMPT", mode="workshop")
+    until(lambda: codex.chats().conversation(cid)["prompt"], "brak promptu")
+    assert codex.chats().conversation(cid)["prompt"] == "Zbuduj moduł X." and codex.service.db.prompts(cid)
+    assert "Prompt Workshop" in codex.calls("thread/start")[0]["params"]["developerInstructions"]
     assert extract_prompt("````prompt\n```py\nx\n```\n````") == "```py\nx\n```" and extract_prompt("bez bloku") == ""
 
 
-def test_import_cli_session(codex):
+def test_import_cli_session_and_continue_it(codex):
     codex.start()
     from claude_overlay.codex import api
-    app = SimpleNamespace(codex=codex.service, engine=codex.engine, store=codex.store)
+    app = SimpleNamespace(codex=codex.service, engine=codex.engine, store=codex.store, emit=lambda *a: None)
     assert api.sessions(app)[0]["id"] == "cli-1"
-    data = api.import_session(app, "cli-1")
-    assert [m["text"] for m in data["messages"]] == ["Pytanie z CLI", "Odpowiedź z CLI"]
-    assert api.import_session(app, "cli-1")["chat"]["id"] == data["chat"]["id"]
+    chat = api.import_session(app, "cli-1")
+    assert [m["text"] for m in codex.chats().thread(chat["id"])] == ["Pytanie z CLI", "Odpowiedź z CLI"]
+    assert api.import_session(app, "cli-1")["id"] == chat["id"]
+    codex.reply("Ciąg dalszy", chat["id"])
+    assert codex.calls("thread/resume")[0]["params"]["threadId"] == "cli-1"
+
+
+def test_shared_methods_exist_for_both_modules():
+    from claude_overlay.codex import api as _  # noqa: F401
+    from claude_overlay.services.api import METHODS
+    for name in ("chat.open", "chat.send", "chat.search", "folder.save", "draft.save", "app.lists", "data.export", "shot.take", "screen.eye"):
+        assert name in METHODS and f"codex.{name}" in METHODS
+
+
+def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
+    from claude_overlay.core import db
+    from claude_overlay.core.store import Store
+    every = db.MIGRATIONS
+    monkeypatch.setattr(db, "MIGRATIONS", every[:-1])
+    old = Store(tmp_path)
+    with old.tx() as con:
+        con.execute("""INSERT INTO codex_chats(id,kind,title,thread_id,created_at,updated_at,prompt,draft,tokens)
+                       VALUES('c1','workshop','Stara','th-1',1,2,'gotowy','{}','{}')""")
+        con.execute("INSERT INTO codex_chats(id,kind,title,created_at,updated_at,draft) VALUES('t1','task','Zadanie',1,2,'{}')")
+        for i, (chat, role, text) in enumerate((("c1", "user", "pytanie"), ("c1", "assistant", "odpowiedź"), ("t1", "user", "cel"))):
+            con.execute("""INSERT INTO codex_messages(id,chat_id,role,text,thinking,status,turn_id,created_at,attachments,ops)
+                           VALUES(?,?,?,?,'','done',?,?,'[]','[]')""", (f"m{i}", chat, role, text, "turn-1", i))
+    old.close()
+    monkeypatch.setattr(db, "MIGRATIONS", every)
+    new = Store(tmp_path)
+    chats = new.view("codex")
+    assert [c["id"] for c in chats.conversations()] == ["c1"] and new.conversations() == []
+    thread = chats.thread("c1")
+    assert [m["text"] for m in thread] == ["pytanie", "odpowiedź"] and thread[1]["session"] == "th-1" and thread[1]["turn_id"] == "turn-1"
+    assert chats.conversation("c1")["prompt"] == "gotowy" and chats.conversation("c1")["mode"] == "workshop"
+    assert [r["id"] for r in new._all("SELECT id FROM codex_chats")] == ["t1"]
+    assert list((tmp_path / "backups").glob("before-update-v*.zip"))
+    new.close()
+
+
+def test_interface_state_is_persisted_and_validated(env):
+    state = {"filter": "favorite", "project": "abc", "closed": ["f1"]}
+    env.cfg.set("appearance.history", state)
+    env.cfg.set("codex.history", {**state, "collapsed": True})
+    assert env.cfg["codex.history"]["collapsed"] and env.cfg["appearance.history"]["project"] == "abc"
+    with pytest.raises(ValueError):
+        env.cfg.set("codex.history", {"filter": "inne"})
 
 
 # ---- limity ----------------------------------------------------------------------
@@ -259,7 +362,7 @@ def test_task_runs_with_structured_result(codex, tmp_path):
     assert done["status"] == "completed", done["error"]
     assert done["result"]["summary"] == "Gotowe: atrapa." and done["result"]["findings"] == ["jedno"]
     assert "Przejrzyj" in done["sent"] and "brak błędów" in done["sent"] and done["model"] == ""
-    assert service.db.chat(done["chat_id"])["kind"] == "task" and not service.db.chats()  # sesje robocze osobno
+    assert service.db.chat(done["chat_id"])["kind"] == "task" and not codex.chats().conversations()  # sesje robocze osobno
     assert codex.calls("turn/start")[0]["params"]["outputSchema"]
 
 

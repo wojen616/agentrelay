@@ -1,4 +1,6 @@
 // Jedyny kanał do backendu: wywołania metod i zdarzenia.
+import { codex } from "./flavor.js";
+
 let backend;
 let counter = 0;
 const waiting = new Map();
@@ -20,12 +22,16 @@ export function connect() {
   });
 }
 
+// W oknie Codexa te same wywołania trafiają do jego historii i silnika (backend rejestruje je z przedrostkiem „codex.”).
+const SHARED = /^(chat|thread|draft|folder)\.|^(app\.(lists|current|set_current)|data\.export(_pick)?|screen\.(eye|look)|shot\.take)$/;
+const route = codex ? (method) => (SHARED.test(method) ? `codex.${method}` : method) : (method) => method;
+
 /** @returns {Promise<any>} */
 export function call(method, args = {}) {
   return new Promise((resolve, reject) => {
     const id = ++counter;
     waiting.set(id, { resolve, reject });
-    backend.call(id, method, JSON.stringify(args));
+    backend.call(id, route(method), JSON.stringify(args));
   });
 }
 

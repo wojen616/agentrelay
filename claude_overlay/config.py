@@ -38,6 +38,13 @@ def _geometry(v: Any) -> bool:
     return v is None or (isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) for n in v) and v[2] >= 200 and v[3] >= 80)
 
 
+def _history(v: Any) -> bool:
+    """Stan panelu z historią: zakładka, otwarty projekt i zwinięte foldery (Codex dodaje zwinięcie edytora)."""
+    checks = {"filter": _choice("all", "recent", "favorite", "archived"), "project": lambda x: x is None or _str(64)(x),
+              "closed": lambda x: isinstance(x, list) and len(x) <= 500 and all(_str(64)(i) for i in x), "collapsed": _bool}
+    return isinstance(v, dict) and all(k in checks and checks[k](x) for k, x in v.items())
+
+
 def _path(v: Any) -> bool:
     return v == "" or (isinstance(v, str) and v.startswith("/"))
 
@@ -86,6 +93,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.sidebar_open": (True, _bool),
     "appearance.context_open": (False, _bool),
     "appearance.threads_open": (False, _bool),
+    "appearance.history": ({"filter": "all", "project": None, "closed": []}, _history),
     "overlay.opacity": (0.96, _num(0.3, 1.0)),
     "overlay.always_on_top": (True, _bool),
     "overlay.frameless": (True, _bool),
@@ -138,6 +146,10 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "codex.docked": (False, _bool),
     "codex.compact": (False, _bool),
     "codex.sidebar": (True, _bool),
+    "codex.panel": (False, _bool),  # prawy panel kontekstu (nazwa `codex.context` to polityka wysyłanego kontekstu)
+    "codex.threads_open": (False, _bool),
+    "codex.history": ({"filter": "all", "project": None, "closed": [], "collapsed": False}, _history),
+    "codex.can_look": (False, _bool),  # model sam prosi o zrzut ekranu; domyślnie nie, bo to nowe dane dla OpenAI
     "codex.geometry": (None, _geometry),
     "codex.compact_geometry": (None, _geometry),
     "codex.refresh": (True, _bool),

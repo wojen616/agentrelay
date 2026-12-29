@@ -71,6 +71,7 @@ class State:
     stage: str = "wait"
     status: str = "streaming"
     error: dict | None = None
+    injected: list[str] = field(default_factory=list)  # wtrącenia przyjęte przez Codexa, jeszcze nie pokazane
 
     @property
     def text(self) -> str:
@@ -128,12 +129,24 @@ class Runner:
         self.loaded: dict[str, str] = {}  # sesje załadowane w bieżącym procesie i z jakimi uprawnieniami
         self._generation = -1
 
-    async def open_thread(self, thread_id: str | None, policy: Policy) -> tuple[str, bool]:
-        """Zwraca (threadId, czy to nowa sesja). Sesja, której Codex nie ma, zaczyna się od nowa."""
+    async def _ready(self) -> None:
         await self.client.start()
         if self._generation != self.client.restarts:  # nowy proces nie ma załadowanych sesji
             self.loaded.clear()
             self._generation = self.client.restarts
+
+    async def fork(self, thread_id: str, turn_id: str, policy: Policy) -> str:
+        """Nowa sesja z historią `thread_id` do tury `turn_id` włącznie; oryginał zostaje bez zmian."""
+        await self._ready()
+        forked = await self.client.request("thread/fork", {"threadId": thread_id, "lastTurnId": turn_id, "excludeTurns": True,
+                                                           **policy.thread_params()})
+        thread_id = forked["thread"]["id"]
+        self.loaded[thread_id] = policy.signature()
+        return thread_id
+
+    async def open_thread(self, thread_id: str | None, policy: Policy) -> tuple[str, bool]:
+        """Zwraca (threadId, czy to nowa sesja). Sesja, której Codex nie ma, zaczyna się od nowa."""
+        await self._ready()
         if thread_id:
             if self.loaded.get(thread_id) == policy.signature():
                 return thread_id, False
@@ -165,6 +178,7 @@ class Runner:
                 params["outputSchema"] = policy.schema
             started = await self.client.request("turn/start", params)
             state.turn_id = started["turn"]["id"]
+            changed(state)  # numer tury trzeba zapisać od razu, żeby po awarii było co wznowić
             last = 0.0
             while True:
                 try:

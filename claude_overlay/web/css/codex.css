@@ -8,21 +8,35 @@
 .codex-shell .brand img { width: 1.4rem; height: 1.4rem; }
 .codex-columns { display: flex; flex: 1; min-height: 0; }
 .codex-columns > main { min-width: 0; }
-.codex-columns .sidebar { width: min(var(--sidebar), 34vw); border-right: 1px solid rgb(var(--line)); }
-.codex-columns .sidebar-top input { width: 100%; }
-.no-sidebar .codex-columns .sidebar { display: none; }
-.compact .codex-columns .sidebar, .compact .codex-columns .workshop, .compact .codex-shell .brand b, .compact .codex-shell .title { display: none; }
+.codex-columns .sidebar { width: min(var(--sidebar), 34vw); }
+.codex-columns .history .task-row + .task-row { margin-top: 2px; }
+.task-view .messages { gap: .55rem; }
+/* Okno Codexa jest węższe niż Claude: historia zostaje obok rozmowy do 700 px, dopiero niżej się wysuwa. */
+@media (min-width: 700px) and (max-width: 899px) {
+  [data-view="full"] .codex-columns .sidebar { display: flex; position: static; box-shadow: none; }
+  [data-view="full"] .codex-columns .sidebar-divider { display: block; }
+  [data-view="full"].no-sidebar .codex-columns :is(.sidebar, .sidebar-divider) { display: none; }
+}
+@media (max-width: 699px) { [data-view="full"] .codex-columns .sidebar { width: min(18rem, 86vw); } }
+.no-context .codex-columns .context-divider, .with-side .codex-columns .context-divider, .with-side .codex-columns .workshop { display: none; }
+.compact .codex-columns :is(.sidebar, .divider, .context, .threadlist, .workshop), .compact .codex-shell .brand b, .compact .codex-shell .title { display: none !important; }
 .codex-notice { padding: .7rem 1rem; border-bottom: 1px solid rgb(var(--line)); background: rgb(var(--panel)); display: grid; gap: .4rem; }
 .composer-head { display: flex; align-items: center; gap: .4rem; }
 .composer .modes { flex: none; }
 .composer .modes .tab { flex: none; padding: 0 .7rem; }
-.composer.collapsed .composer-body { display: none; }
+.composer.collapsed > :not(.composer-head) { display: none !important; }
 .composer.collapsed .collapse .icon { transform: rotate(180deg); }
-.composer-body { display: contents; }
 .codex-shell .composer-bar { flex-wrap: wrap; }
+.composer-head .modes { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; }
+.composer-head .collapse { flex: none; }
+.composer-bar .to-claude .icon { display: none; }
+/* Wąski edytor (obok wątku lub warsztatu): zostają ikony, a zakładki się ścieśniają. */
+@container (max-width: 520px) { .composer-bar .folder span, .composer-bar .to-claude span { display: none; } .composer-bar .to-claude .icon { display: block; } }
+@container (max-width: 300px) { .composer .modes .tab { padding: 0 .35rem; font-size: .78em; } }
 /* Wąsko (przypięty, tryb kompaktowy, 800 px): boczne panele nie mogą zabrać miejsca rozmowie. */
-@media (max-width: 600px) { .codex-columns .sidebar { width: 9.5rem; } .codex-shell .brand b { display: none; } }
-@media (max-width: 800px) { .codex-columns:has(.workshop:not([hidden])) > .sidebar { display: none; } .codex-columns .workshop { width: 46%; } }
+@media (max-width: 600px) { .codex-shell .brand b { display: none; } }
+@media (min-width: 700px) and (max-width: 899px) { [data-view="full"] .codex-columns:has(.workshop:not([hidden])) > :is(.sidebar, .sidebar-divider) { display: none; } }
+@media (max-width: 800px) { .codex-columns .workshop { width: 46%; } }
 /* Przypięty panel: rozmowa i edytor prompta jeden pod drugim, oba na całą szerokość. */
 @media (max-width: 520px) {
   .codex-columns:has(.workshop:not([hidden])) { flex-direction: column; }
