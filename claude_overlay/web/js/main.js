@@ -176,11 +176,7 @@ const roomForThread = async () => { if (view === "overlay" && setting("overlay.m
 on("new-thread", act(async (anchor) => { await roomForThread(); await panel.start(anchor); }));
 on("open-thread", act(async ({ id, message }) => { await roomForThread(); await panel.open(id, message); }));
 on("close-thread", () => panel.close());
-on("chat", () => {
-  const parent = side.conversation?.thread_of ?? side.pending.thread_of;
-  if (panel.isOpen && parent !== state.id) panel.close();
-  markThreads();
-});
+on("chat", () => markThreads()); // otwarty wątek zostaje przy przejściu do innego czatu; zamyka go tylko użytkownik
 side.on("chat", ({ changed }) => { if (changed && side.id) act(() => state.reload())(); }); // pierwsza wiadomość tworzy wątek
 const goToThread = act(async ({ thread, parent }) => { if (parent !== state.id) await open(parent); emit("open-thread", { id: thread }); });
 on("thread_note", (n) => toast(n.text, "info", () => goToThread(n)));

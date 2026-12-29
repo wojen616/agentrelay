@@ -9,6 +9,7 @@ shutil.copy(Path(__file__).with_name("fake_claude.py"), fake)
 fake.chmod(0o755)
 os.environ["CLAUDE_OVERLAY_CLAUDE"] = str(fake)
 from harness import Harness  # noqa: E402
+from claude_overlay.services import api  # noqa: E402
 
 h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
 HELPERS = ("calls", "family")
@@ -63,6 +64,58 @@ def thread_beside_busy_main():
     wait("document.querySelector('main .thread-link')", "odnośnik pod wiadomością")
     h.until(lambda: not h.app.engine.active(), "koniec głównego", 30)
     assert "pytanie w watku" not in "".join(m["text"] for m in h.app.store.thread(parent)), "wątek nie może trafić do głównego"
+
+
+def thread_stays_open_across_chats():
+    parent = h.app.current
+    other = h.app.store.create_conversation()["id"]
+    h.app.store.add_message(other, "user", "inny czat", None)
+    h.app.emit("lists", {})
+    thread = h.app.store.threads(parent)[0]["id"]
+    shows_thread = "document.documentElement.classList.contains('with-side') && document.querySelector('.side .messages').textContent.includes('pytanie w watku')"
+    wait(f"document.querySelector('[data-chat=\"{other}\"]')", "drugi czat na liście")
+    js(f"document.querySelector('[data-chat=\"{other}\"]').click()")
+    wait("document.querySelector('main .messages').textContent.includes('inny czat')", "drugi czat")
+    h.spin(.3)
+    assert js(shows_thread), "wątek zostaje otwarty po przełączeniu czatu"
+    write(".side", "dopisek z innego czatu")
+    wait("document.querySelector('.side .messages').textContent.includes('dopisek z innego czatu')", "wiadomość w wątku")
+    h.until(lambda: not h.app.engine.active(), "koniec")
+    wait("document.querySelectorAll('.side .message.assistant').length === 2", "odpowiedź w wątku")
+    assert "dopisek" in "".join(m["text"] for m in h.app.store.thread(thread))
+    assert [m["text"] for m in h.app.store.thread(other)] == ["inny czat"] and h.app.current == other
+    wait("!document.querySelector('.side .closed-thread').hidden", "skończony wątek zamyka się także z innego czatu")
+    js("document.querySelector('.side .reopen').click()")
+    wait("document.querySelector('.side .closed-thread').hidden", "przywrócony z innego czatu")
+    js("document.querySelector('.side .thread-mark').click()")
+    wait("!document.querySelector('.side .closed-thread').hidden", "ręcznie zakończony z innego czatu")
+    js("document.querySelector('.side .reopen').click()")
+    wait("document.querySelector('.side .closed-thread').hidden", "znów przywrócony")
+    h.app.emit("new_chat", {})
+    wait("!document.querySelector('main .message')", "nowy czat")
+    h.spin(.3)
+    assert js(shows_thread), "wątek zostaje otwarty przy nowym czacie"
+    js(f"document.querySelector('[data-chat=\"{parent}\"]').click()")
+    wait("document.querySelector('main .thread-link')", "powrót")
+    assert js(shows_thread)
+    api.chat_delete(h.app, other)
+
+
+def deleting_parent_closes_its_thread():
+    parent = h.app.current
+    doomed = h.app.store.create_conversation()["id"]
+    anchor = h.app.store.add_message(doomed, "user", "do usunięcia", None)["id"]
+    thread = h.app.store.create_conversation(thread_of=doomed, anchor_id=anchor)["id"]
+    h.app.store.add_message(thread, "user", "watek do usuniecia", None)
+    h.app.emit("goto_thread", {"thread": thread, "parent": doomed})
+    wait("document.querySelector('.side .messages').textContent.includes('watek do usuniecia')", "wątek otwarty")
+    js(f"document.querySelector('[data-chat=\"{parent}\"]').click()")
+    wait("document.querySelector('main .thread-link')", "powrót")
+    assert js("document.documentElement.classList.contains('with-side')")
+    api.chat_delete(h.app, doomed)
+    wait("!document.documentElement.classList.contains('with-side')", "wątek usuniętego czatu się zamyka")
+    js("document.querySelector('.thread-row').click()")
+    wait("document.querySelector('.side .messages').textContent.includes('pytanie w watku')", "z powrotem w wątku")
 
 
 def notification_from_hidden_thread():

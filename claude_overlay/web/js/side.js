@@ -22,7 +22,6 @@ export class SidePanel {
       h("header.bar", { onpointerdown: onheader }, iconButton("left", tr("thread.close"), () => this.close()), this.title, h("span.grow"), extra, this.done, this.more),
       this.chat.el, this.closed, this.composer.el);
     side.on("chat", () => { this.draw(); this.report(); });
-    on("chat", () => this.draw()); // lista wątków (a z nią „zakończony”) przychodzi z głównym czatem
     addEventListener("focus", () => this.report());
   }
 
@@ -47,7 +46,8 @@ export class SidePanel {
     this.closed.hidden = !thread?.done || thread.active;
   }
 
-  thread() { return state.threads.find((t) => t.id === side.id); }
+  /** Stan z samego wątku, bo obok może być otwarty inny czat, z inną listą wątków. */
+  thread() { return side.id && side.conversation ? { id: side.id, done: !!side.conversation.done, active: side.busy() } : null; }
 
   async toggleDone() {
     const thread = this.thread();

@@ -17,7 +17,9 @@ class Pane {
   }
 
   get main() { return !this.prefix; }
-  get draftKey() { return this.main ? "new" : `side:${this.pending.thread_of ?? this.conversation?.thread_of}`; }
+  /** Czat, z którego wyrasta ten wątek; nie musi być tym, który widać obok. */
+  get parentId() { return this.conversation?.thread_of ?? this.pending.thread_of; }
+  get draftKey() { return this.main ? "new" : `side:${this.parentId}`; }
   on(name, fn) { on(this.prefix + name, fn); }
   emit(name, data) { emit(this.prefix + name, data); }
   model() { return this.conversation?.model ?? this.pending.model ?? setting("claude.model"); }
@@ -132,11 +134,14 @@ on("eye", ({ on }) => { state.eye = on; options(); });
 on("limits", (l) => { state.limits = l; });
 on("conversation", (c) => { for (const p of panes) if (c.id === p.id) { p.conversation = c; p.emit("options"); } });
 on("deleted", ({ id }) => {
+  if (id === side.id || id === side.parentId) emit("close-thread"); // wątki znikają razem ze swoim czatem
   if (id === state.id) return fresh();
-  if (id === side.id) emit("close-thread");
   if (family(id)) reload();
 });
-on("thread", ({ conversation }) => { for (const p of panes) if (conversation === p.target) p.reload(); });
+on("thread", ({ conversation }) => {
+  for (const p of panes) if (conversation === p.target) p.reload();
+  if (side.target && conversation === side.parentId) side.reload(); // „zakończony” przychodzi z numerem czatu, z którego wątek wyrasta
+});
 on("ask", ({ conversation }) => { if (family(conversation)) reload(); });
 on("queue", ({ conversation, items }) => { for (const p of panes) if (conversation === p.id) { p.queue = items; p.emit("queue-ready"); } });
 on("generation", ({ conversation, message, state: phase }) => {
