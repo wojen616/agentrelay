@@ -90,22 +90,7 @@ export function menu(anchor, items) {
     type: "button", role: "menuitem", class: item.danger ? "danger" : "", disabled: !!item.disabled,
     onclick: () => { close(); act(item.run)(); },
   }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), item.checked ? icon("check") : null, item.note ? h("small", item.note) : null);
-  // {label, fold: [pozycje]} to zwinięta grupa rozwijana w tym samym menu.
-  const group = (item) => {
-    const inner = h("div", { hidden: true }, item.fold.map(entry));
-    const head = h("button.menu-item.fold", { type: "button", role: "menuitem", "aria-expanded": "false", onclick: () => {
-      inner.hidden = !inner.hidden;
-      head.setAttribute("aria-expanded", String(!inner.hidden));
-      head.firstChild.replaceWith(icon(inner.hidden ? "right" : "down"));
-      place();
-    } }, icon("right"), h("span.grow", item.label));
-    return [head, inner];
-  };
-  for (const item of items.filter(Boolean)) {
-    if (item === "-") el.append(h("hr"));
-    else if (item.fold) el.append(...group(item));
-    else el.append(entry(item));
-  }
+  for (const item of items.filter(Boolean)) el.append(item === "-" ? h("hr") : entry(item));
   const close = push(shade);
   layers.at(-1).close = close;
   function place() {

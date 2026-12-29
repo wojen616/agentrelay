@@ -80,6 +80,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.animations": (True, _bool),
     "appearance.sidebar_open": (True, _bool),
     "appearance.context_open": (False, _bool),
+    "appearance.threads_open": (False, _bool),
     "overlay.opacity": (0.96, _num(0.3, 1.0)),
     "overlay.always_on_top": (True, _bool),
     "overlay.frameless": (True, _bool),

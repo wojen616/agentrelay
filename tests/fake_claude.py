@@ -70,9 +70,14 @@ elif "PADNIJ" not in last:
     if "DELEGUJ" in last and "zleconym" not in last:  # znaczniki pocięte na kawałki, jak w prawdziwym strumieniu
         for part in ("Zlecam dwa zadania. <wa", 'tek tytul="Pierwsze">zrob A</wat', 'ek><watek tytul="Drugie">zrob B', "</watek>"):
             ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": part})
+    if "PRZEKAZ" in last:  # zlecenie z wnętrza wątku; zlecony wątek dostaje to samo i próbuje dalej
+        ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": 'Oddaję dalej. <watek tytul="Dalsze">zrob C PRZEKAZ</watek>'})
     for i in range(200 if "WOLNO" in last else 3):
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": f"plan{i} "})
         time.sleep(.05)
+    if "ZAPYTAJ" in last:
+        ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": "Który wariant? <cze"})
+        ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": "ka/>"})
     ev(type="message_delta", delta={"stop_reason": "end_turn"})
     out(type="rate_limit_event", rate_limit_info=limit)
     out(type="result", is_error=False, stop_reason="end_turn", usage={"input_tokens": 5, "output_tokens": 7, "cache_read_input_tokens": 3, "service_tier": "standard"})

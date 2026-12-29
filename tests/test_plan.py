@@ -285,3 +285,115 @@ def test_marker_split_anywhere_and_summary():
         assert out == "a <b> <watekX> c  d <wat" and w.tasks == [("T", "zrób\nto"), ("sam tytuł", "sam tytuł")], size
     assert dispatch.summary("Praca.\n\n**Wynik:** gotowe.") == "gotowe."
     assert dispatch.summary("Praca.\n\nOstatni akapit.") == "Ostatni akapit."
+
+
+# ---- zamykanie i oznaczanie wątków ------------------------------------------------
+def side_thread(e, **kwargs):
+    cid = project_chat(e)
+    anchor = ask(e, cid, "start")["id"]
+    return cid, e.store.create_conversation(e.store.conversation(cid)["project_id"], "plan:claude-sonnet-5-6", thread_of=cid, anchor_id=anchor, **kwargs)["id"]
+
+
+def state_of(e, cid, thread):
+    t = next(t for t in e.store.threads(cid) if t["id"] == thread)
+    return t["done"], t["attention"]
+
+
+def test_finished_thread_closes_and_stays_open_after_reopen(plan):
+    cid, thread = side_thread(plan, task=1)
+    ask(plan, thread, "zadanie")
+    assert state_of(plan, cid, thread) == (1, "")
+    assert sum(m["kind"] == "report" for m in plan.store.thread(cid)) == 1  # raport dociera mimo zamknięcia
+    plan.store.set_done(thread, False)  # „Otwórz ponownie”
+    time.sleep(.2)
+    assert state_of(plan, cid, thread) == (0, "")
+    ask(plan, thread, "dalej")
+    assert state_of(plan, cid, thread) == (1, "")
+    assert not plan.store.conversation(cid).get("done")
+
+
+def test_question_keeps_thread_open_until_user_reacts(plan):
+    cid, thread = side_thread(plan)
+    reply = ask(plan, thread, "ZAPYTAJ")
+    assert "czeka/" not in reply["text"] and "<cze" not in reply["text"] and reply["text"].rstrip().endswith("Który wariant?")
+    assert state_of(plan, cid, thread) == (0, "question")
+    plan.engine.send(thread, "ten pierwszy", [])
+    assert plan.store.conversation(thread)["attention"] == ""
+    plan.wait()
+    assert state_of(plan, cid, thread) == (1, "")
+
+
+@pytest.mark.parametrize("text", ["LOGIN", "PADNIJ"])
+def test_failed_thread_is_marked(plan, text):
+    cid, thread = side_thread(plan)
+    ask(plan, thread, text)
+    assert state_of(plan, cid, thread) == (0, "error")
+
+
+def test_thread_waiting_for_the_limit_is_not_done(plan):
+    cid, thread = side_thread(plan)
+    ask(plan, thread, "LIMIT")
+    assert state_of(plan, cid, thread) == (0, "limit") and plan.store.wait(thread)
+    plan.engine.cancel_wait(thread)
+    assert state_of(plan, cid, thread) == (0, "")
+
+
+def test_stopped_thread_is_neither_closed_nor_marked(plan):
+    cid, thread = side_thread(plan)
+    plan.engine.send(thread, "WOLNO", [])
+    until(lambda: any(n == "delta" and p["text"] for n, p in plan.events if n == "delta" and p["conversation"] == thread))
+    plan.engine.stop(thread)
+    plan.wait()
+    assert state_of(plan, cid, thread) == (0, "")
+
+
+def test_crash_marks_the_thread_as_interrupted(plan):
+    cid, thread = side_thread(plan)
+    mid = plan.store.add_message(thread, "user", "praca")["id"]
+    plan.store.add_message(thread, "assistant", "poł", mid, status="streaming")
+    plan.store.recover()
+    assert state_of(plan, cid, thread) == (0, "interrupted")
+
+
+def test_request_from_a_thread_goes_through_the_main_chat_without_looping(plan):
+    cid, thread = side_thread(plan)
+    plan.store.update_conversation(thread, {"title": "Źródło"})
+    reply = ask(plan, thread, "PRZEKAZ")
+    until(lambda: len(plan.store.threads(cid)) == 2 and not plan.engine.active())
+    until(lambda: any(m["kind"] == "report" for m in plan.store.thread(cid)) and not plan.engine.active())
+    time.sleep(.3)
+    threads = plan.store.threads(cid)
+    assert len(threads) == 2, "zlecony wątek nie zleca sam następnych"
+    new = next(t["id"] for t in threads if t["id"] != thread)
+    assert "<watek" not in reply["text"]
+    note = next(m for m in plan.store.thread(cid) if m["kind"] == "relay")
+    assert note["ref"] == new and "„Źródło”" in note["text"] and "„Dalsze”" in note["text"]
+    assert plan.store.thread(new)[0]["text"] == "zrob C PRZEKAZ" and plan.store.conversation(new)["task"] == 2
+    blocked = plan.store.thread(new)[-1]["text"]
+    assert "Nie otwarto kolejnego wątku" in blocked and state_of(plan, cid, new) == (0, "question")
+    assert state_of(plan, cid, thread) == (1, "")
+    with pytest.raises(ValueError, match="ponowić"):
+        plan.engine.retry(cid, note["id"])
+    ask(plan, new, "PRZEKAZ")  # na prośbę użytkownika wolno
+    until(lambda: len(plan.store.threads(cid)) == 3 and not plan.engine.active())
+
+
+def test_request_from_a_thread_while_main_chat_is_busy(plan):
+    cid, thread = side_thread(plan)
+    plan.engine.send(cid, "WOLNO", [])
+    plan.engine.send(thread, "PRZEKAZ", [])
+    until(lambda: len(plan.store.threads(cid)) == 2)
+    assert not any(m["kind"] == "relay" for m in plan.store.thread(cid))  # notatka czeka na koniec odpowiedzi
+    plan.engine.stop(cid)
+    until(lambda: not plan.engine.active() and any(m["kind"] == "relay" for m in plan.store.thread(cid)))
+
+
+def test_questions_and_quoted_markers():
+    from claude_overlay.services import dispatch
+    assert dispatch.asks("Zrobić to?") and dispatch.asks("Czy usunąć plik?\n\nWynik: czekam.") and dispatch.asks("**Która wersja?**")
+    assert not dispatch.asks("Gotowe.\n\nWynik: działa.") and not dispatch.asks("Pytanie? Nie ma.")
+    for size in (1, 4, 100):
+        source = "`<watek>x</watek>` i `<czeka/>`, a potem <czeka/>koniec <c"
+        w = dispatch.Watcher(waiting=True)
+        out = "".join(w.feed(source[i:i + size]) for i in range(0, len(source), size)) + w.rest()
+        assert out == "`<watek>x</watek>` i `<czeka/>`, a potem koniec <c" and w.waiting and not w.tasks, size

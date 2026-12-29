@@ -50,8 +50,8 @@ def thread_beside_busy_main():
     write("main", "WOLNO pracuj dalej")
     h.until(lambda: h.app.engine.active(), "główny pracuje")
     js("document.querySelector('main .threads').click()")
-    wait("document.querySelector('.menu button')", "menu wątków")
-    js("document.querySelector('.menu button').click()")
+    wait("document.documentElement.classList.contains('with-threads')", "kolumna wątków")
+    js("document.querySelector('.thread-new').click()")
     wait("document.documentElement.classList.contains('with-side')", "panel wątku")
     write(".side", "pytanie w watku")
     wait("document.querySelector('.side .message.assistant')?.textContent.includes('plan2')", "odpowiedź w wątku")
@@ -97,31 +97,52 @@ def project_chat_delegates_to_threads():
     h.picture("zadanie-watek")
 
 
-def mark_thread_done_and_reopen():
+def finished_thread_closes_and_reopens():
     total = len(h.app.store.threads(h.app.current))
-    links = "document.querySelectorAll('main .thread-links > .thread-link').length"
-    before = js(links)
-    wait("!document.querySelector('.side .thread-mark').disabled", "wątek wolny")
-    js("document.querySelector('.side .thread-mark').click()")
-    wait("document.querySelector('.side .thread-mark.on')", "oznaczony")
-    wait("document.querySelector('main .thread-done .thread-link')", "grupa zakończonych pod wiadomością")
-    assert js(links) == before and not js("document.querySelector('main .thread-done').open")
-    js("document.querySelector('main .threads').click()")
-    wait("document.querySelector('.menu .fold')", "grupa w menu")
-    visible = "[...document.querySelectorAll('.menu .menu-item')].filter(e => e.offsetParent).length"
-    closed = js(visible)
-    assert closed == total - 1 + 2, "nowy wątek, aktywne i zwinięta grupa"
-    js("document.querySelector('.menu .fold').click()")
-    assert js(visible) == closed + 1
+    wait("document.querySelector('.side .closed-thread:not([hidden]) .reopen')", "przycisk „Otwórz ponownie”")
+    wait("document.querySelector('.threadlist .thread-group')", "grupa zakończonych w kolumnie")
+    assert all(t["done"] for t in h.app.store.threads(h.app.current)), "skończone wątki są zamknięte"
+    assert not js("document.querySelector('.thread-group').open")
+    js("document.querySelector('.thread-group summary').click()")
+    assert js("document.querySelectorAll('.threadlist .thread-row').length") == total
     h.picture("zakonczone")
-    js("document.querySelector('.menu-shade').dispatchEvent(new PointerEvent('pointerdown'))")
-    js("document.querySelector('.side .thread-mark').click()")
-    wait("!document.querySelector('main .thread-done')", "przywrócony")
-    js("document.querySelector('.side .thread-mark').click()")
-    wait("document.querySelector('main .thread-done')", "znów zakończony")
+    js("document.querySelector('.side .reopen').click()")
+    wait("document.querySelector('.side .closed-thread').hidden", "przywrócony")
+    h.spin(.5)
+    assert sum(not t["done"] for t in h.app.store.threads(h.app.current)) == 1, "nie zamyka się sam bez nowej odpowiedzi"
     write(".side", "wracam")
-    wait("!document.querySelector('main .thread-done')", "wiadomość przywraca wątek")
     h.until(lambda: not h.app.engine.active(), "koniec")
+    wait("!document.querySelector('.side .closed-thread').hidden", "znów zamknięty")
+
+
+def question_marks_the_list_and_icon():
+    write(".side", "ZAPYTAJ")
+    wait("document.querySelector('.threadlist .thread-row.attention')?.textContent.includes('czeka na odpowiedź')", "oznaczenie na liście")
+    wait("document.querySelector('main .threads.attention')", "kropka na ikonie")
+    assert "czeka/" not in js("document.querySelector('.side .messages').textContent")
+    h.spin(.3)
+    sizes = js("['main', '.side', '.threadlist'].map(s => { const e = document.querySelector(s); return [e.offsetWidth, e.scrollWidth] })")
+    assert sizes[0][0] >= 320 and sizes[1][0] >= 320 and not js("document.documentElement.classList.contains('threads-float')") and all(inner <= outer + 1 for outer, inner in sizes), f"czat i wątek obok kolumny: {sizes}"
+    h.picture("pytanie")
+    js("document.querySelector('main .threads').click()")
+    wait("!document.documentElement.classList.contains('with-threads')", "kolumna schowana")
+    assert js("!!document.querySelector('main .threads.attention')") and h.app.config["appearance.threads_open"] is False
+    h.picture("kropka-bez-kolumny")
+    js("document.querySelector('main .threads').click()")
+    wait("document.documentElement.classList.contains('with-threads')", "kolumna wraca")
+    write(".side", "pierwszy")
+    wait("!document.querySelector('main .threads.attention') && !document.querySelector('.thread-row.attention')", "oznaczenie znika")
+    h.until(lambda: not h.app.engine.active(), "koniec")
+
+
+def request_from_a_thread_creates_a_new_one():
+    total = len(h.app.store.threads(h.app.current))
+    write(".side", "PRZEKAZ")
+    h.until(lambda: len(h.app.store.threads(h.app.current)) == total + 1, "nowy wątek", 20)
+    h.until(lambda: not h.app.engine.active(), "koniec", 20)
+    wait("document.querySelector('main .messages').textContent.includes('zlecił nowe zadanie')", "informacja w głównym czacie")
+    wait("document.querySelector('.threadlist .thread-row.attention')", "zablokowana pętla czeka na użytkownika")
+    h.picture("zlecenie-z-watku")
 
 
 def limit_holds_the_thread_until_resumed():
@@ -152,6 +173,25 @@ def no_notification_when_watched_and_overlay():
     h.js("document.querySelector('main .thread-link').click()", "overlay")
     h.until(lambda: h.js("!!document.querySelector('.side .message.assistant')", "overlay"), "wątek w nakładce")
     h.picture("nakladka")
+
+
+def column_in_overlay():
+    on = lambda code: h.js(code, "overlay")
+    until = lambda code, what: h.wait_js(code, what, "overlay")
+    until("document.documentElement.classList.contains('with-threads')", "stan kolumny wspólny dla okien")
+    assert not on("document.documentElement.classList.contains('threads-float')")
+    widths = on("[document.querySelector('.stage').clientWidth, document.querySelector('.threadlist').offsetWidth]")
+    assert widths[0] >= 270 and widths[1] >= 180, widths
+    h.picture("nakladka-watek-i-kolumna")
+    on("document.querySelector('.side header .icon-button').click()")
+    until("!document.documentElement.classList.contains('with-side')", "zamknięty wątek")
+    h.picture("nakladka-kolumna")
+    assert on("[...document.querySelectorAll('main > .bar .icon-button')].filter(b => b.offsetParent).every(b => b.getBoundingClientRect().right <= document.querySelector('main').getBoundingClientRect().right + 1)"), "nagłówek się mieści"
+    h.app.windows.items["overlay"].resize(360, 600)
+    until("document.documentElement.classList.contains('threads-float')", "w wąskim oknie kolumna nakłada się")
+    h.picture("nakladka-waska")
+    on("document.querySelector('.thread-row').click()")
+    until("!document.documentElement.classList.contains('with-threads') && document.documentElement.classList.contains('with-side')", "wybór chowa nałożoną kolumnę")
 
 
 h.run(globals())

@@ -230,7 +230,8 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 [data-view="full"].with-side .context, [data-view="full"].with-side main + .divider { display: none; }
 [data-view="overlay"] .side { position: absolute; inset: 0; z-index: 4; }
 [data-view="overlay"].with-side main { visibility: hidden; }
-.threads.on { color: var(--accent); }
+.threads.on, .threads.busy { color: var(--accent); }
+.threads.on { background: rgb(var(--raised) / .7); }
 .thread-links { display: grid; gap: 4px; justify-items: start; margin-top: .4rem; -webkit-user-select: none; user-select: none; }
 .thread-links[hidden] { display: none; }
 .thread-link { display: flex; align-items: center; gap: .45rem; max-width: 100%; min-height: var(--control); padding: 0 .7rem; border: 1px solid rgb(var(--line)); border-radius: 8px; font-size: .9em; color: var(--soft); }
@@ -247,7 +248,48 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
   [data-view="full"] .side { position: fixed; z-index: 9; top: 0; bottom: 0; right: 0; width: min(100%, 480px); background: rgb(var(--bg)); box-shadow: var(--shadow); }
 }
 .threads { position: relative; }
-.threads.unread::after { content: ""; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.threads:is(.unread, .attention)::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.threads.attention::after { width: 10px; height: 10px; background: var(--attention); }
+
+/* kolumna wątków */
+#app { --attention: #e8823c; }
+.stage { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
+.threadlist { display: none; flex-direction: column; flex: none; width: 240px; min-height: 0; background: rgb(var(--panel)); border-left: 1px solid rgb(var(--line)); }
+.with-threads .threadlist { display: flex; }
+[data-mode="mini"] .threadlist { display: none; }
+[data-view="overlay"] .threadlist { width: clamp(180px, 38%, 240px); }
+.threadlist > .bar { min-height: calc(var(--control) + 12px); padding-left: 14px; }
+.threadlist .row { flex: none; min-height: var(--control); }
+.thread-new { margin: 0 6px 4px; width: auto; }
+.thread-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 0 6px 10px; }
+.thread-row { padding-top: .25rem; padding-bottom: .25rem; line-height: 1.3; }
+.thread-row .grow { display: grid; min-width: 0; }
+.thread-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-row small { font-size: .8rem; color: var(--faint); }
+.thread-row .grow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-row.current { background: rgb(var(--raised)); color: var(--text); }
+.thread-row.attention { background: color-mix(in srgb, var(--attention) 14%, transparent); color: var(--text); box-shadow: inset 3px 0 var(--attention); }
+.thread-row.attention .grow small, .thread-link small.attention { color: var(--attention); font-weight: 600; }
+.thread-row.unread .grow small { color: var(--accent); }
+.thread-list .dot, .thread-list .pulse { flex: none; width: 8px; height: 8px; margin: 0 .25rem; border-radius: 50%; }
+.thread-list .dot { background: var(--attention); }
+.thread-list .dot.new { background: var(--accent); }
+.thread-group { display: flex; flex-direction: column; }
+.thread-group summary { display: flex; align-items: center; gap: .3rem; min-height: var(--control); padding: 0 .35rem; font-size: .9em; border-radius: 8px; cursor: pointer; list-style: none; color: var(--faint); }
+.thread-group summary .icon { width: 1rem; height: 1rem; }
+.thread-group summary .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-group[open] summary .icon { transform: rotate(90deg); }
+.thread-group .thread-row { width: 100%; color: var(--faint); }
+.threads-float .threadlist { position: absolute; z-index: 11; top: 0; bottom: 0; right: 0; width: min(240px, 85%); background: rgb(var(--bg)); box-shadow: var(--shadow); }
+[data-view="full"].threads-float .threadlist { position: fixed; }
+/* czat i wątek dzielą to, co zostało po kolumnie, i żaden nie schodzi poniżej używalnej szerokości */
+[data-view="full"].with-side.with-threads:not(.threads-float) main { min-width: 320px; }
+[data-view="full"].with-side.with-threads:not(.threads-float) .side { flex: 0 1 auto; min-width: 320px; }
+[data-view="overlay"] main { container-type: inline-size; }
+/* wąski nagłówek obok kolumny: szukanie ma skrót klawiszowy, a „na wierzchu” jest też w ustawieniach */
+@container (max-width: 360px) { .bar :is(.find, .pin) { display: none; } }
+.closed-thread { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .4rem .8rem; padding: .4rem .6rem .6rem; color: var(--faint); font-size: .93em; }
+.closed-thread[hidden] { display: none; }
 button.toast.link { pointer-events: auto; cursor: pointer; text-align: left; }
 /* wąski edytor (obok wątku): ustępują skróty, które mają inne drogi */
 .composer { container-type: inline-size; grid-template-columns: minmax(0, 1fr); }

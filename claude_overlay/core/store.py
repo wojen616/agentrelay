@@ -65,11 +65,14 @@ class Store:
     def recover(self) -> int:
         """Po awarii odpowiedzi w toku stają się przerwanymi; zapisany fragment zostaje."""
         with self.tx() as con:
+            con.execute("""UPDATE conversations SET attention='interrupted' WHERE thread_of IS NOT NULL
+                           AND id IN (SELECT conversation_id FROM messages WHERE status='streaming')""")
             return con.execute("UPDATE messages SET status='interrupted' WHERE status='streaming'").rowcount
 
     # ---- rozmowy -------------------------------------------------------------
     def create_conversation(self, project_id: str | None = None, model: str | None = None, folder_id: str | None = None,
-                            params: dict | None = None, thread_of: str | None = None, anchor_id: str | None = None, task: bool = False) -> dict:
+                            params: dict | None = None, thread_of: str | None = None, anchor_id: str | None = None, task: int = 0) -> dict:
+        """task: 0 wątek użytkownika, 1 zadanie zlecone z głównego czatu, 2 zadanie zlecone z innego wątku."""
         cid, now = new_id(), time.time()
         with self.tx() as con:
             if thread_of:
@@ -120,7 +123,7 @@ class Store:
 
     def threads(self, cid: str) -> list[dict]:
         """Wątki rozmowy od najstarszego; puste (bez wiadomości) się nie liczą."""
-        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,c.done,count(m.id) AS count,
+        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,c.done,c.attention,count(m.id) AS count,
             EXISTS(SELECT 1 FROM waits w WHERE w.conversation_id=c.id AND w.resume_at IS NOT NULL) AS waiting FROM conversations c
             JOIN messages m ON m.conversation_id=c.id AND m.kind!='continue' WHERE c.thread_of=? GROUP BY c.id ORDER BY c.created_at""", cid)
 
@@ -129,10 +132,18 @@ class Store:
         if not self.conversation(cid)["thread_of"]:
             raise ValueError(tr("store.only_threads_done"))
         with self.tx() as con:
-            con.execute("UPDATE conversations SET done=? WHERE id=?", (int(done), cid))
+            con.execute("UPDATE conversations SET done=?, attention='' WHERE id=?", (int(done), cid))
+
+    def set_attention(self, cid: str, reason: str) -> None:
+        """Dlaczego wątek czeka na użytkownika; pusty napis zdejmuje oznaczenie."""
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET attention=? WHERE id=? AND thread_of IS NOT NULL", (reason, cid))
+
+    def user_turns(self, cid: str) -> int:
+        return self._one("SELECT count(*) AS n FROM messages WHERE conversation_id=? AND role='user' AND kind='normal'", cid)["n"]
 
     def reported(self, thread: str) -> bool:
-        return self._one("SELECT 1 AS found FROM messages WHERE ref=?", thread) is not None
+        return self._one("SELECT 1 AS found FROM messages WHERE ref=? AND kind='report'", thread) is not None
 
     def mark_opened(self, cid: str) -> None:
         with self.tx() as con:
@@ -181,7 +192,7 @@ class Store:
             con.executemany("INSERT INTO message_attachments VALUES(?,?,?)", [(mid, a, i) for i, a in enumerate(attachments or [])])
             con.execute("UPDATE conversations SET leaf_id=? WHERE id=?", (mid, cid))
             if role == "user" or status == "streaming":  # nowa praca: wątek wraca do aktywnych
-                con.execute("UPDATE conversations SET done=0 WHERE id=?", (cid,))
+                con.execute("UPDATE conversations SET done=0, attention='' WHERE id=?", (cid,))
             if touch:
                 con.execute("UPDATE conversations SET updated_at=?, opened_at=? WHERE id=?", (now, now, cid))
             if role == "user" and kind == "normal":
@@ -199,7 +210,7 @@ class Store:
         with self.tx() as con:
             con.execute(f"UPDATE messages SET {','.join(k + '=?' for k in changes)} WHERE id=?", values + [mid])
             if changes.get("status") == "streaming":  # wznowiona odpowiedź też przywraca wątek
-                con.execute("UPDATE conversations SET done=0 WHERE id=(SELECT conversation_id FROM messages WHERE id=?)", (mid,))
+                con.execute("UPDATE conversations SET done=0, attention='' WHERE id=(SELECT conversation_id FROM messages WHERE id=?)", (mid,))
 
     def attach(self, mid: str, attachment: str) -> None:
         with self.tx() as con:

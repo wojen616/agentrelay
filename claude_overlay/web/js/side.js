@@ -7,7 +7,8 @@ import { call, emit, on } from "./rpc.js";
 import { side, state } from "./state.js";
 
 export class SidePanel {
-  constructor(onheader) {
+  /** @param extra przycisk listy wątków w nakładce, gdzie panel zasłania nagłówek czatu */
+  constructor(onheader, extra) {
     this.chat = new Chat(side);
     this.composer = new Composer(side);
     this.title = h("span.title");
@@ -15,9 +16,11 @@ export class SidePanel {
     this.more = iconButton("more", tr("thread.options"), (e) => menu(e.currentTarget, [
       !this.done.disabled && { icon: "check", label: this.done.title, run: () => this.toggleDone() },
       { icon: "trash", label: tr("thread.delete"), danger: true, run: () => this.remove() }]));
+    this.closed = h("div.closed-thread", { hidden: true }, h("span", tr("thread.closed")),
+      h("button.button.primary.reopen", { type: "button", onclick: act(() => this.toggleDone()) }, tr("thread.reopen")));
     this.el = h("aside.side", { "aria-label": tr("common.thread") },
-      h("header.bar", { onpointerdown: onheader }, iconButton("left", tr("thread.close"), () => this.close()), this.title, h("span.grow"), this.done, this.more),
-      this.chat.el, this.composer.el);
+      h("header.bar", { onpointerdown: onheader }, iconButton("left", tr("thread.close"), () => this.close()), this.title, h("span.grow"), extra, this.done, this.more),
+      this.chat.el, this.closed, this.composer.el);
     side.on("chat", () => { this.draw(); this.report(); });
     on("chat", () => this.draw()); // lista wątków (a z nią „zakończony”) przychodzi z głównym czatem
     addEventListener("focus", () => this.report());
@@ -41,6 +44,7 @@ export class SidePanel {
     this.done.setAttribute("aria-label", label);
     this.done.setAttribute("aria-pressed", String(!!thread?.done));
     this.done.classList.toggle("on", !!thread?.done);
+    this.closed.hidden = !thread?.done || thread.active;
   }
 
   thread() { return state.threads.find((t) => t.id === side.id); }

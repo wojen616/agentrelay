@@ -81,6 +81,9 @@ CREATE TABLE waits(
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   resume_at REAL, reason TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
   tasks TEXT NOT NULL DEFAULT '[]', queue TEXT NOT NULL DEFAULT '[]');
+""", """
+-- Dlaczego wątek czeka na użytkownika (pytanie, błąd, limit, przerwanie); pusty: nie czeka.
+ALTER TABLE conversations ADD COLUMN attention TEXT NOT NULL DEFAULT '';
 """]
 
 

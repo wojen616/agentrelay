@@ -226,6 +226,8 @@ class App(QObject):
         except KeyError:  # wątek usunięty w międzyczasie
             return
         what = {"done": tr("note.done"), "error": tr("note.error")}.get(status)  # zatrzymanie to decyzja użytkownika
+        if status == "done" and self.store.conversation(cid).get("attention") == "question":
+            what = tr("note.question")
         if status == "error" and (self.engine.waiting(cid) or {}).get("resume_at"):
             what = tr("note.waiting")
         if what and self._notify_thread(cid, what):

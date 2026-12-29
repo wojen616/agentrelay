@@ -24,7 +24,8 @@ from . import dispatch, look
 log = logging.getLogger(__name__)
 CONTINUE_PROMPT = "Kontynuuj swoją poprzednią odpowiedź dokładnie od miejsca, w którym się urwała. Nie powtarzaj wcześniejszej treści i nie dodawaj wstępu."
 THREAD_NOTE = ("[To wątek poboczny otwarty z głównego czatu. Wcześniejsze tury to główny czat (tylko kontekst), a odpowiedzi "
-               "w tym wątku do niego nie trafiają. Główny czat może w tym czasie pracować dalej, więc nie przejmuj jego zadań bez prośby.]")
+               "w tym wątku do niego nie trafiają. Główny czat może w tym czasie pracować dalej, więc nie przejmuj jego zadań bez prośby. "
+               f"{dispatch.WAIT_NOTE}]")
 RESUME_PROMPT = ("[Aplikacja wznawia pracę przerwaną przez wyczerpany limit albo zamknięcie aplikacji. To, co zdążyłeś napisać, jest powyżej "
                  "i użytkownik to widzi, więc nie powtarzaj tego; dokończ zadanie.]")
 RESUME_ACTIONS = ("Działania rozpoczęte przed przerwą (bez wyników; ostatnie mogło się nie dokończyć, a część mogła zostać odrzucona). Zanim "
@@ -36,6 +37,7 @@ RESET_MARGIN = 15  # sekundy po zapowiedzianej godzinie odnowienia
 UNKNOWN_RESET = 15 * 60
 RETRIES = 8  # po wznowieniu: brak sieci po wybudzeniu i podobne
 API_LIMIT_RETRIES = 5  # zapytanie większe niż limit na minutę nie przejdzie nigdy
+CUT_OFF = ("max_tokens", "model_context_window_exceeded")  # odpowiedź urwana: wątek nie jest skończony
 UI_INTERVAL = 0.04
 SAVE_INTERVAL = 1.0
 
@@ -70,7 +72,8 @@ class Engine:
         self.inboxes: dict[str, asyncio.Queue] = {}  # rozmowy, do których można się teraz wtrącić
         self.undelivered: dict[str, dict[str, str]] = {}  # wtrącenia jeszcze nieprzyjęte przez model
         self.delegations: dict[str, list[tuple[str, str]]] = {}  # zadania z odpowiedzi, jeszcze bez wątków
-        self.reports: dict[str, list[tuple[str, str]]] = {}  # wyniki wątków czekające, aż główny czat skończy
+        self.asked: set[str] = set()  # odpowiedzi w wątkach, w których model sam powiedział, że czeka na użytkownika
+        self.reports: dict[str, list[tuple[str, str, str]]] = {}  # (wątek, treść, rodzaj) czekające, aż główny czat skończy
         self._posting = threading.RLock()  # wynik wątku nie może wejść w środek rozpoczynanej tury
         self.closing = False  # przerwanie przy zamykaniu to nie decyzja użytkownika
         self._watch: Any = None  # pilnowanie godzin wznowienia
@@ -145,7 +148,7 @@ class Engine:
 
     def retry(self, cid: str, mid: str) -> dict:
         original = self._own(cid, mid, "assistant")
-        if original["kind"] == "report":
+        if original["kind"] in ("report", "relay"):
             raise ValueError(tr("engine.no_retry_report"))
         return self._start(cid, lambda: original["parent_id"])
 
@@ -180,6 +183,8 @@ class Engine:
                 except Exception:
                     log.exception("Nie wznowiono czekającej pracy")
                     self.store.update_wait(w["conversation_id"], resume_at=None)
+                    if self.store.conversation(w["conversation_id"])["thread_of"]:
+                        self.store.set_attention(w["conversation_id"], "error")
                     self._wait_changed(w["conversation_id"])
 
     def waiting(self, cid: str) -> dict | None:
@@ -197,6 +202,7 @@ class Engine:
     def cancel_wait(self, cid: str) -> None:
         """Koniec automatu; ręczne wznowienie zostaje."""
         self.store.update_wait(cid, resume_at=None)
+        self.store.set_attention(cid, "")  # użytkownik zareagował
         self._wait_changed(cid)
 
     def drop_wait(self, cid: str) -> None:
@@ -398,11 +404,18 @@ class Engine:
             # Nieprzyjęte wtrącenia wracają na początek kolejki, żeby nic nie przepadło.
             if left:
                 self.queue[cid] = [{"id": uuid.uuid4().hex, "text": t, "attachments": []} for t in left.values()] + self.queue.get(cid, [])
+        tasks = self.delegations.pop(mid, [])
+        asked = mid in self.asked
+        self.asked.discard(mid)
+        try:  # jeszcze przy zajętej rozmowie, więc nowa wiadomość nie wejdzie między ocenę a zamknięcie wątku
+            tasks = self._settle(cid, reply, tasks, asked)
+        except Exception:
+            log.exception("Nie oceniono stanu wątku")
+        with self._lock:
             self._reserved.discard(cid)
         self.emit("generation", {"conversation": cid, "message": mid, "state": "finished"})
         if left:
             self._queue_changed(cid)
-        tasks = self.delegations.pop(mid, [])
         if reply["status"] == "done" and not reply["error"]:  # po zatrzymaniu lub błędzie kolejka czeka na użytkownika
             self._delegate(cid, mid, tasks)
             self._report(cid, reply)
@@ -411,18 +424,57 @@ class Engine:
             self.dispatch(cid)
 
     # ---- zadania w wątkach -----------------------------------------------------
+    def _settle(self, cid: str, reply: dict, tasks: list, asked: bool) -> list:
+        """Po odpowiedzi w wątku: zamknąć go albo oznaczyć, że czeka na użytkownika. Zwraca zlecenia do wykonania."""
+        conv = self.store.conversation(cid)
+        if not conv["thread_of"]:
+            return tasks
+        status, ok = reply["status"], reply["status"] == "done" and not reply["error"]
+        # Ochrona przed pętlą: wątek zlecony z innego wątku nie zleci sam następnych, dopóki użytkownik czegoś w nim nie napisze.
+        if ok and tasks and conv["task"] == 2 and self.store.user_turns(cid) <= 1:
+            self.store.update_message(reply["id"], text=f"{reply['text']}\n\n> {tr('engine.relay_blocked')}".strip())
+            tasks, asked = [], True
+        mark = ""
+        if ok:
+            if reply["stop_reason"] in CUT_OFF:
+                mark = "unfinished"
+            elif asked or dispatch.asks(reply["text"]):
+                mark = "question"
+        elif status == "error":
+            wait = self.store.wait(cid)
+            mark = "limit" if wait and wait["resume_at"] is not None else "error"
+        elif status == "interrupted":
+            mark = "interrupted"
+        elif status == "done":  # odmowa modelu
+            mark = "error"
+        if mark:
+            self.store.set_attention(cid, mark)
+        elif ok and not self.queued(cid):  # zatrzymanej przez użytkownika nie zamykamy
+            self.store.set_done(cid, True)
+        return tasks
+
     def _delegate(self, cid: str, mid: str, tasks: list[tuple[str, str]]) -> None:
+        """Otwiera wątki w głównym czacie, także na zlecenie z wątku, i tam odnotowuje, skąd przyszły."""
         if not tasks:
             return
         conv = self.store.conversation(cid)
+        chat = conv["thread_of"] or cid
         for title, body in tasks[:dispatch.LIMIT]:
             try:
-                thread = self.store.create_conversation(conv["project_id"], conv["model"], params=conv["params"], thread_of=cid, anchor_id=mid, task=True)
-                self.store.update_conversation(thread["id"], {"title": title or tr("engine.task_title")})
+                title = title or tr("engine.task_title")
+                anchor = self.store.conversation(chat)["leaf_id"] if conv["thread_of"] else mid
+                thread = self.store.create_conversation(conv["project_id"], conv["model"], params=conv["params"], thread_of=chat,
+                                                        anchor_id=anchor, task=2 if conv["thread_of"] else 1)
+                self.store.update_conversation(thread["id"], {"title": title})
                 self.send(thread["id"], body, [])
+                if conv["thread_of"]:
+                    with self._posting:
+                        note = tr("engine.relay", source=conv["title"] or tr("common.thread"), title=title)
+                        self.reports.setdefault(chat, []).append((thread["id"], note, "relay"))
             except Exception:
                 log.exception("Nie otwarto wątku z zadaniem")
-        self.emit("thread", {"conversation": cid})
+        self._post_reports(chat)
+        self.emit("thread", {"conversation": chat})
 
     def _report(self, cid: str, reply: dict) -> None:
         """Pierwsza udana odpowiedź w zleconym wątku trafia skrótem do głównego czatu."""
@@ -432,16 +484,16 @@ class Engine:
         parent = conv["thread_of"]
         text = f"{tr('engine.report', title=conv['title'])}\n\n{dispatch.summary(reply['text'])}".strip()
         with self._posting:
-            if all(t != cid for t, _ in self.reports.get(parent, [])):
-                self.reports.setdefault(parent, []).append((cid, text))
+            if all(t != cid or kind != "report" for t, _, kind in self.reports.get(parent, [])):
+                self.reports.setdefault(parent, []).append((cid, text, "report"))
         self._post_reports(parent)
 
     def _post_reports(self, cid: str) -> None:
         with self._posting:
             if cid in self._reserved or not self.reports.get(cid):
                 return
-            for thread, text in self.reports.pop(cid):
-                self.store.add_message(cid, "assistant", text, self.store.conversation(cid)["leaf_id"], kind="report", ref=thread)
+            for thread, text, kind in self.reports.pop(cid):
+                self.store.add_message(cid, "assistant", text, self.store.conversation(cid)["leaf_id"], kind=kind, ref=thread)
         self.emit("thread", {"conversation": cid})
         self.emit("lists", {})
 
@@ -531,7 +583,8 @@ class Engine:
                         self.inboxes[cid] = request.inbox
                 # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
                 watcher = look.Watcher() if look.PROMPT in request.system else None
-                delegator = dispatch.Watcher() if dispatch.prompt() in request.system and not self.store.conversation(cid)["thread_of"] else None
+                delegating, in_thread = dispatch.prompt() in request.system, bool(self.store.conversation(cid)["thread_of"])
+                delegator = dispatch.Watcher(delegating, waiting=in_thread) if delegating or in_thread else None
                 shown = delegator.feed if delegator else lambda part: part
                 async with aclosing(self.provider(pid).stream(request)) as events:
                     async for event in events:
@@ -580,6 +633,8 @@ class Engine:
                 if delegator:
                     add("text", delegator.rest())
                 if not watcher or not watcher.found:
+                    if delegator and delegator.waiting:
+                        self.asked.add(mid)
                     if found := tasks + (delegator.tasks if delegator else []):
                         self.delegations[mid] = found
                         if not "".join(text).strip():

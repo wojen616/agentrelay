@@ -80,7 +80,12 @@ def chat_open(app: App, id: str) -> dict:
 
 def threads(app: App, cid: str) -> list[dict]:
     active = set(app.engine.active())
-    return [{**t, "active": t["id"] in active, "asking": bool(app.engine.pending(t["id"])), "unread": t["id"] in app.unread} for t in app.store.threads(cid)]
+    out = []
+    for t in app.store.threads(cid):
+        asking = bool(app.engine.pending(t["id"]))
+        attention = "ask" if asking else "" if t["id"] in active else t["attention"]
+        out.append({**t, "active": t["id"] in active, "asking": asking, "attention": attention, "unread": t["id"] in app.unread})
+    return out
 
 
 @rpc("thread.viewing", gui=True)

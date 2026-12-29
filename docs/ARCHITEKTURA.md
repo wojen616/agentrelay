@@ -38,7 +38,9 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **Wątki** to zwykłe rozmowy z polami `thread_of` i `anchor_id`. Silnik przy każdym zapytaniu dokleja przed nimi główny czat do tej wiadomości, a dopisek o wątku trafia do pierwszej tury wątku, nie do instrukcji systemowej, żeby początek zapytania trafiał w pamięć podręczną. Interfejs ma dwa panele (`Pane` w `web/js/state.js`) z osobnym czatem i edytorem.
 
-**Zadania w projektach** (`services/dispatch.py`). Tak jak przy zrzucie, model zleca zadanie znacznikiem w tekście, więc działa to przez plan i API. Silnik wyjmuje znaczniki ze strumienia, a po udanej odpowiedzi otwiera wątki z `task=1`. Pierwsza udana odpowiedź takiego wątku trafia skrótem do głównego czatu jako wiadomość `kind='report'` (`ref` = wątek); gdy czat jest zajęty, wynik czeka w pamięci na koniec tury.
+**Zadania w projektach** (`services/dispatch.py`). Tak jak przy zrzucie, model zleca zadanie znacznikiem w tekście, więc działa to przez plan i API. Silnik wyjmuje znaczniki ze strumienia, a po udanej odpowiedzi otwiera wątki z `task=1`. Pierwsza udana odpowiedź takiego wątku trafia skrótem do głównego czatu jako wiadomość `kind='report'` (`ref` = wątek); gdy czat jest zajęty, wynik czeka w pamięci na koniec tury. Zlecenie z wnętrza wątku też otwiera wątek głównego czatu (`task=2`), a w czacie zostaje wiadomość `kind='relay'`; taki wątek nie zleca dalej, dopóki użytkownik czegoś w nim nie napisze.
+
+**Zamykanie wątków.** Po odpowiedzi silnik (`Engine._settle`) albo zamyka wątek (`done`), albo zapisuje w `attention`, dlaczego czeka na użytkownika (pytanie, błąd, limit, przerwanie, urwana odpowiedź). Pytanie model zgłasza znacznikiem `<czeka/>`; zapasowo liczy się znak zapytania na końcu odpowiedzi. Nowa praca w wątku czyści oba pola.
 
 **Trwałość.** WAL i `synchronous=FULL`. Odpowiedź jest zapisywana co sekundę w trakcie strumienia; po awarii dostaje status „przerwana” i można ją kontynuować. Szkic wiadomości też jest w bazie.
 

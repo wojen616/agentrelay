@@ -1,4 +1,5 @@
 // Wspólny stan strony i operacje na rozmowach.
+import { tr } from "./i18n.js";
 import { call, emit, on } from "./rpc.js";
 
 /** Jedna otwarta rozmowa: główny czat albo wątek obok niego. Zdarzenia panelu mają jego przedrostek. */
@@ -87,6 +88,12 @@ export const open = (id) => state.open(id);
 export const reload = () => state.reload();
 export const fresh = (pending) => state.fresh(pending);
 export const change = (changes) => state.change(changes);
+
+const ATTENTION = { ask: "thread.asking", question: "thread.question", error: "thread.error", limit: "thread.waiting",
+  interrupted: "thread.interrupted", unfinished: "thread.unfinished" };
+/** Krótki opis stanu wątku na listach: czego od użytkownika chce, co robi, a w spokoju liczba wiadomości. */
+export const threadNote = (t) => t.attention ? tr(ATTENTION[t.attention]) : t.active ? tr("thread.writing") : t.waiting ? tr("thread.waiting")
+  : t.unread ? tr("thread.unread") : String(t.count);
 
 // Zdarzenia strumienia i odpowiedzi wywołań przychodzą niezależnie: porcja tekstu może wyprzedzić zrzut
 // rozmowy, a zrzut może być od niej nowszy. Każda porcja zna swoją pozycję, więc scalenie jest jednoznaczne.

@@ -3,7 +3,7 @@ import { locale, tr } from "./i18n.js";
 import { act, bytes, dialog, h, icon, iconButton, menu, number, toast } from "./dom.js";
 import { render } from "./markdown.js";
 import { call, emit, on } from "./rpc.js";
-import { open, setting, state, ready } from "./state.js";
+import { open, setting, state, ready, threadNote } from "./state.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -100,8 +100,8 @@ export class Chat {
     node.status = h("div.status");
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
-    node.el = h("article.message", { class: [m.role, m.kind === "report" && "report"].filter(Boolean).join(" "), tabindex: 0,
-      "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "report" ? tr("chat.thread_result") : tr("chat.claude_reply"), "data-id": m.id },
+    node.el = h("article.message", { class: [m.role, (m.kind === "report" || m.kind === "relay") && "report"].filter(Boolean).join(" "), tabindex: 0,
+      "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : tr("chat.claude_reply"), "data-id": m.id },
       node.think, node.files, node.body, node.status, node.threads, node.tools);
     return node;
   }
@@ -117,7 +117,7 @@ export class Chat {
     node.message = m;
     node.files.replaceChildren(...m.attachments.map((a) => attachmentCard(a)));
     const link = (t) => h("button.thread-link", { type: "button", onclick: () => emit("open-thread", { id: t.id }) },
-      t.active ? h("span.pulse") : icon(t.done ? "check" : "thread"), h("span.grow", t.title || tr("common.thread")), h("small", t.asking ? tr("thread.asking") : t.waiting && !t.active ? tr("thread.waiting") : t.unread ? tr("thread.unread") : String(t.count)));
+      t.active ? h("span.pulse") : icon(t.done ? "check" : "thread"), h("span.grow", t.title || tr("common.thread")), h("small", { class: t.attention ? "attention" : "" }, threadNote(t)));
     const done = threads.filter((t) => t.done);
     const group = done.length ? h("details.thread-done", { open: node.doneOpen }, h("summary", icon("right"), tr("thread.done_group", { count: done.length })), h("div.thread-links", done.map(link))) : null;
     group?.addEventListener("toggle", () => { node.doneOpen = group.open; });
@@ -185,7 +185,7 @@ export class Chat {
       items.push(iconButton("copy", tr("common.copy"), act(async () => { await call("clipboard.write", { text: m.text }); toast(tr("common.copied")); })));
       if (m.role === "user") items.push(iconButton("edit", tr("common.edit"), () => this.pane.emit("edit", m)));
       else {
-        if (m.kind === "report") {
+        if (m.kind === "report" || m.kind === "relay") {
           if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), tr("common.open_thread")));
         } else items.push(iconButton("retry", tr("chat.retry"), act(() => call("chat.retry", { id: cid, message: m.id }))));
         const unfinished = ["stopped", "interrupted", "error"].includes(m.status) || m.stop_reason === "max_tokens";

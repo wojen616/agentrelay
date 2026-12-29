@@ -425,7 +425,9 @@ def test_done_threads_persist_and_reopen_on_new_work(env, tmp_path):
     env.engine.send(side, "poboczne", [])
     env.wait()
     done = lambda: env.store.threads(cid)[0]["done"]
-    assert not done(), "koniec odpowiedzi nie kończy wątku"
+    assert done(), "skończona odpowiedź zamyka wątek"
+    env.store.set_done(side, False)
+    assert not done()
     with pytest.raises(ValueError):
         env.store.set_done(cid, True)  # główny czat to nie wątek
     env.store.set_done(side, True)
@@ -436,13 +438,11 @@ def test_done_threads_persist_and_reopen_on_new_work(env, tmp_path):
     f.write_text(transfer.export_json(env.store, env.media, [cid]), "utf-8")
     new, = transfer.import_file(env.store, env.media, f)
     assert env.store.threads(new)[0]["done"] == 1
-    env.engine.send(side, "jeszcze jedno", [])
-    env.wait()
+    env.store.add_message(side, "user", "jeszcze jedno", env.store.conversation(side)["leaf_id"])
     assert not done(), "wiadomość przywraca wątek"
     env.store.set_done(side, True)
-    env.engine.retry(side, env.store.thread(side)[-1]["id"])
-    env.wait()
-    assert not done(), "nowa praca przywraca wątek"
+    env.store.update_message(env.store.thread(side)[1]["id"], status="streaming")
+    assert not done(), "wznowiona praca przywraca wątek"
     env.store.set_done(side, True)
     env.store.set_done(side, False)
     assert not done()

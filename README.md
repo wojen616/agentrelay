@@ -74,15 +74,17 @@ API usage is billed separately, per token. The key is stored in the system keyri
 
 ## Threads
 
-A thread is a side chat next to the main one. Open it with the threads button in the header or **Reply in thread** in a message menu.
+A thread is a side chat next to the main one. Open one with **Reply in thread** in a message menu or **New thread** in the thread column. The threads button in the header shows and hides that column; in a narrow window it overlaps the chat.
 
 - Claude knows the main chat up to the point where the thread was opened. Nothing from a thread you opened yourself goes back.
 - Main chat and thread can generate at the same time. Both can change files, so avoid giving them the same ones.
-- When a thread you are not looking at finishes, fails or needs permission, you get a notification and a dot on the threads button.
+- A thread closes itself and moves to **Done** when Claude finishes. **Reopen** brings it back.
+- A thread that needs you (a question, permission, an error, an interruption or the plan limit) stays open, is highlighted in the column and puts an orange dot on the threads button.
+- When a thread you are not looking at finishes, fails or needs you, you also get a notification.
 
 ## Tasks in projects
 
-In a project the main chat is for talking and handing out work. Claude sends each task to its own thread (up to 5 per reply, running in parallel) while you keep typing. When a thread finishes, a short result with an **Open thread** button is added to the main chat. Permission requests appear in the thread and the notification takes you there. A stopped or failed thread sends no result.
+In a project the main chat is for talking and handing out work. Claude sends each task to its own thread (up to 5 per reply, running in parallel) while you keep typing. When a thread finishes, a short result with an **Open thread** button is added to the main chat. Permission requests appear in the thread and the notification takes you there. A stopped or failed thread sends no result. When Claude requests a new task from inside a thread, it opens as another thread of the main chat, with a note there saying where it came from. A thread opened that way cannot request further ones until you write in it.
 
 Each thread is a separate session, so project tasks use up your plan limit faster.
 

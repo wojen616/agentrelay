@@ -11,6 +11,7 @@ import { openSettings } from "./settings.js";
 import { addShot } from "./shots.js";
 import { chatMenu, Sidebar } from "./sidebar.js";
 import { SidePanel } from "./side.js";
+import { ThreadList } from "./threadlist.js";
 import { fresh, open, save, setting, side, state, navigation, ready } from "./state.js";
 
 const view = new URLSearchParams(location.search).get("view");
@@ -24,19 +25,54 @@ Object.assign(state, boot, { active: new Set(boot.active) });
 root.dataset.view = view;
 
 const chat = new Chat(state), composer = new Composer(state), sidebar = new Sidebar(), context = new Context();
-const panel = new SidePanel((e) => view === "overlay" && drag(e));
+// Ikona wątków jest w nagłówku czatu, a w nakładce także w nagłówku wątku, który czat zasłania.
+const threadsButton = () => iconButton("thread", tr("header.threads"), act(() => toggleThreads()), "threads");
+const threads = threadsButton(), sideThreads = view === "overlay" ? threadsButton() : null;
+const panel = new SidePanel((e) => view === "overlay" && drag(e), sideThreads);
 let lastUsed = composer; // skróty, pad, zrzuty i upuszczone pliki trafiają do edytora, w którym ostatnio pracowano
 const writer = () => panel.isOpen ? lastUsed : composer;
 addEventListener("focusin", (e) => { if (panel.el.contains(e.target)) lastUsed = panel.composer; else if (e.target.closest?.("main")) lastUsed = composer; });
-const threads = iconButton("thread", tr("header.threads"), (e) => {
-  const anchor = state.messages.findLast((x) => x.kind !== "continue")?.id;
-  if (!anchor) return toast(tr("header.no_thread_yet"));
-  const entry = (t) => ({ icon: "thread", label: t.title || tr("common.thread"), note: t.asking ? tr("thread.asking") : t.active ? tr("thread.writing") : t.waiting ? tr("thread.waiting") : t.unread ? tr("thread.unread") : String(t.count), checked: t.id === side.id, run: () => emit("open-thread", { id: t.id }) });
-  const done = state.threads.filter((t) => t.done);
-  menu(e.currentTarget, [{ icon: "plus", label: tr("common.new_thread"), run: () => emit("new-thread", anchor) }, state.threads.length ? "-" : null,
-    ...state.threads.filter((t) => !t.done).map(entry),
-    done.length ? { label: tr("thread.done_group", { count: done.length }), fold: done.map(entry) } : null]);
-}, "threads");
+const column = new ThreadList({
+  create: () => {
+    const anchor = state.messages.findLast((x) => x.kind !== "continue")?.id;
+    if (!anchor) return toast(tr("header.no_thread_yet"));
+    emit("new-thread", anchor);
+    dismissFloating();
+  },
+  picked: () => dismissFloating(),
+  onheader: (e) => view === "overlay" && drag(e),
+});
+const columnOpen = () => root.classList.contains("with-threads") && root.dataset.mode !== "mini";
+async function toggleThreads() {
+  const mini = view === "overlay" && setting("overlay.mode") === "mini"; // w mini nie ma miejsca na kolumnę
+  if (mini) await windowAction("mode", "overlay");
+  await save({ "appearance.threads_open": mini || !setting("appearance.threads_open") });
+}
+/** Kolumna nałożona na czat (wąskie okno) zasłania to, co właśnie wybrano, więc się chowa. */
+function dismissFloating() {
+  if (!columnOpen() || !root.classList.contains("threads-float")) return false;
+  save({ "appearance.threads_open": false });
+  return true;
+}
+/** Kolumna zajmuje własne miejsce tylko wtedy, gdy czatowi zostaje używalna szerokość; inaczej nakłada się na niego. */
+function fitThreads() {
+  const narrow = view === "full" && innerWidth < 900; // historia i kontekst są wtedy wysuwane i nie zajmują miejsca
+  const beside = view === "full" && !narrow ? [...app.querySelectorAll(":scope > .sidebar, :scope > .divider, :scope > .context")]
+    .reduce((sum, el) => sum + el.offsetWidth, panel.isOpen ? 320 : 0) : 0;
+  const width = view === "full" ? 240 : Math.max(180, Math.min(240, app.clientWidth * .38));
+  root.classList.toggle("threads-float", (narrow && panel.isOpen) || app.clientWidth - beside - width < (view === "full" ? 320 : 270));
+}
+/** Kropki na ikonie widać także przy schowanej kolumnie. */
+function markThreads() {
+  const waiting = state.threads.some((t) => t.attention);
+  for (const button of [threads, sideThreads].filter(Boolean)) {
+    button.classList.toggle("on", columnOpen());
+    button.classList.toggle("busy", state.threads.some((t) => t.active));
+    button.classList.toggle("attention", waiting);
+    button.classList.toggle("unread", !waiting && state.threads.some((t) => t.unread));
+    button.setAttribute("aria-pressed", String(columnOpen()));
+  }
+}
 const title = h("button.title", { type: "button", title: tr("header.chat_options"), onclick: (e) => state.conversation && chatMenu(e.currentTarget, state.conversation) });
 
 // ---- układ ---------------------------------------------------------------------
@@ -63,17 +99,18 @@ function buildFull() {
     h("main", h("header.bar", iconButton("sidebar", tr("header.history"), togglePanel("sidebar")), title, h("span.grow"), threads,
       !boot.game_mode && iconButton("shrink", tr("header.to_overlay"), act(() => windowAction("overlay"))),
       iconButton("expand", tr("header.fullscreen"), act(() => windowAction("fullscreen"))), iconButton("panel", tr("common.context"), togglePanel("context"))),
-    chat.el, composer.el), divider("context", -1), context.el, panel.el);
+    chat.el, composer.el), divider("context", -1), context.el, panel.el, column.el);
+  watchSize(sidebar.el, context.el, panel.el);
 }
 
-const pin = iconButton("pin", tr("header.on_top"), act(() => save({ "overlay.always_on_top": !setting("overlay.always_on_top") })));
+const pin = iconButton("pin", tr("header.on_top"), act(() => save({ "overlay.always_on_top": !setting("overlay.always_on_top") })), "pin");
 function buildOverlay() {
   const mini = setting("overlay.mode") === "mini";
   root.dataset.mode = mini ? "mini" : "overlay";
   const grips = ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => h("div.grip", { class: edge, onpointerdown: (e) => { e.preventDefault(); windowAction("resize", edge); } }));
   const header = h("header.bar", { onpointerdown: drag },
     title, h("span.grow"), threads, iconButton("plus", tr("common.new_chat"), act(() => fresh())),
-    iconButton("search", tr("common.search_history"), () => emit("search", {})), pin,
+    iconButton("search", tr("common.search_history"), () => emit("search", {}), "find"), pin,
     iconButton(mini ? "down" : "mini", mini ? tr("header.expand") : tr("header.mini"), act(() => windowAction("mode", mini ? "overlay" : "mini"))),
     iconButton("expand", tr("header.full"), act(() => windowAction("full"))),
     iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
@@ -81,9 +118,15 @@ function buildOverlay() {
       { icon: "settings", label: tr("common.settings"), run: () => openSettings() }])),
     iconButton("close", tr("header.hide"), act(() => windowAction("hide"))));
   if (mini) panel.close(); // w trybie mini nie ma miejsca na wątek
-  app.replaceChildren(h("main", header, ...(mini ? [composer.el, chat.el] : [chat.el, composer.el])), panel.el, ...grips);
+  app.replaceChildren(h("div.stage", h("main", header, ...(mini ? [composer.el, chat.el] : [chat.el, composer.el])), panel.el), column.el, ...grips);
+  fitThreads();
+  markThreads();
   fitMini();
 }
+
+const sizes = new ResizeObserver(() => fitThreads());
+function watchSize(...elements) { for (const el of [app, ...elements]) sizes.observe(el); }
+watchSize();
 
 /** Tryb mini: okno rośnie razem z treścią ostatniej odpowiedzi. */
 let lastHeight = 0;
@@ -98,7 +141,7 @@ function fitMini() {
 }
 new ResizeObserver(fitMini).observe(chat.list);
 new MutationObserver(fitMini).observe(document.getElementById("layers"), { childList: true });
-on("resized", fitMini);
+on("resized", () => { fitMini(); fitThreads(); column.draw(); });
 
 // ---- ustawienia wyglądu ----------------------------------------------------------
 const light = matchMedia("(prefers-color-scheme: light)");
@@ -115,6 +158,9 @@ function applySettings() {
   root.style.setProperty("--context", `${setting("appearance.context_width")}px`);
   root.style.setProperty("--opacity", view === "overlay" ? setting("overlay.opacity") : 1);
   pin.classList.toggle("on", setting("overlay.always_on_top"));
+  root.classList.toggle("with-threads", !!setting("appearance.threads_open"));
+  fitThreads();
+  markThreads();
   context.visible && context.draw();
 }
 light.addEventListener("change", applySettings);
@@ -127,8 +173,7 @@ on("close-thread", () => panel.close());
 on("chat", () => {
   const parent = side.conversation?.thread_of ?? side.pending.thread_of;
   if (panel.isOpen && parent !== state.id) panel.close();
-  threads.classList.toggle("on", state.threads.some((t) => t.active || t.asking));
-  threads.classList.toggle("unread", state.threads.some((t) => t.unread));
+  markThreads();
 });
 side.on("chat", ({ changed }) => { if (changed && side.id) act(() => state.reload())(); }); // pierwsza wiadomość tworzy wątek
 const goToThread = act(async ({ thread, parent }) => { if (parent !== state.id) await open(parent); emit("open-thread", { id: thread }); });
@@ -158,7 +203,7 @@ on("shown", () => { settled = act(async () => {
   if (!topLayer()) writer().focus();
 })(); });
 
-const goBack = () => back() || panel.close();
+const goBack = () => back() || dismissFloating() || panel.close();
 const hide = () => { composer.saveDraft.flush(); panel.composer.saveDraft.flush(); if (view === "overlay") windowAction("hide"); };
 addEventListener("keydown", (e) => {
   if (matches(e, "hide") || e.key === "Escape") {

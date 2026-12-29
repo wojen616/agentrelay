@@ -55,15 +55,17 @@ Wśród modeli API Claude Opus 5.6 wymaga w organizacji 30-dniowej retencji dany
 
 ## Wątki
 
-Wątek to rozmowa poboczna obok głównego czatu. Otworzysz go przyciskiem wątków w nagłówku albo przez **Odpowiedz w wątku** w menu wiadomości.
+Wątek to rozmowa poboczna obok głównego czatu. Otworzysz go przez **Odpowiedz w wątku** w menu wiadomości albo **Nowy wątek** w kolumnie wątków. Przycisk wątków w nagłówku pokazuje i chowa tę kolumnę; w wąskim oknie nakłada się ona na czat.
 
 - Claude zna główny czat do miejsca, w którym otwarto wątek. Z ręcznie otwartego wątku nic do niego nie wraca.
 - Główny czat i wątek mogą pracować jednocześnie. Oba mogą zmieniać pliki, więc nie dawaj im tych samych.
-- Gdy wątek, na który nie patrzysz, skończy, padnie albo potrzebuje zgody, dostajesz powiadomienie i kropkę na przycisku wątków.
+- Gdy Claude skończy, wątek sam się zamyka i trafia do **Zakończonych**. **Otwórz ponownie** przywraca go.
+- Wątek, który czeka na ciebie (pytanie, zgoda, błąd, przerwanie lub limit planu), zostaje otwarty, jest wyróżniony w kolumnie i zapala pomarańczową kropkę na przycisku wątków.
+- Gdy wątek, na który nie patrzysz, skończy, padnie albo czeka na ciebie, dostajesz też powiadomienie.
 
 ## Zadania w projektach
 
-W projekcie główny czat służy do rozmowy i rozdzielania pracy. Claude zleca każde zadanie do osobnego wątku (najwyżej 5 z jednej odpowiedzi, pracują jednocześnie), a ty możesz w tym czasie pisać dalej. Po skończeniu wątek dopisuje do głównego czatu krótki wynik z przyciskiem **Otwórz wątek**. Prośby o zgodę pojawiają się w wątku, a powiadomienie prowadzi do niego. Po zatrzymaniu lub błędzie wynik nie wraca.
+W projekcie główny czat służy do rozmowy i rozdzielania pracy. Claude zleca każde zadanie do osobnego wątku (najwyżej 5 z jednej odpowiedzi, pracują jednocześnie), a ty możesz w tym czasie pisać dalej. Po skończeniu wątek dopisuje do głównego czatu krótki wynik z przyciskiem **Otwórz wątek**. Prośby o zgodę pojawiają się w wątku, a powiadomienie prowadzi do niego. Po zatrzymaniu lub błędzie wynik nie wraca. Gdy Claude zleci nowe zadanie z wnętrza wątku, otworzy się ono jako kolejny wątek głównego czatu, a w czacie pojawi się informacja, skąd przyszło. Wątek otwarty w ten sposób nie zleci następnych, dopóki czegoś w nim nie napiszesz.
 
 Każdy wątek to osobna sesja, więc zadania w projekcie szybciej zużywają limit planu.
 
