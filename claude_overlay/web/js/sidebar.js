@@ -16,6 +16,15 @@ function group(t) {
   return name[0].toUpperCase() + name.slice(1);
 }
 
+/** Druga linia na liście: godzina dla świeżych rozmów, data dla starszych. */
+function when(t, dayName) {
+  const d = new Date(t * 1000), midnight = new Date().setHours(0, 0, 0, 0) / 1000;
+  const time = d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  if (t >= midnight) return time;
+  if (t >= midnight - DAY) return dayName ? `${tr("date.yesterday")}, ${time}` : time;
+  return d.toLocaleDateString(locale, { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+}
+
 export async function exportChat(id, format) {
   const token = await call("data.export_pick", { format, id });
   if (token) toast(tr("side.saved", { path: await call("data.export", { token, format, id }) }));
@@ -79,7 +88,7 @@ export class Sidebar {
     let items = this.filter === "archived" ? this.archived : conversations;
     if (project) items = items.filter((c) => c.project_id === project.id);
     if (this.filter === "favorite") items = items.filter((c) => c.favorite);
-    if (this.filter === "recent") return [this.section(tr("side.recently_used"), [...items].sort((a, b) => b.opened_at - a.opened_at).slice(0, 30))];
+    if (this.filter === "recent") return [this.section(tr("side.recently_used"), [...items].sort((a, b) => b.opened_at - a.opened_at).slice(0, 30), true)];
 
     if (this.filter === "all") {
       if (project) out.push(h("div.scope", iconButton("left", tr("side.all_chats"), () => { this.project = null; this.draw(); }), h("span.grow", project.name), iconButton("settings", tr("common.edit_project"), act(() => editProject(project.id)))));
@@ -87,7 +96,7 @@ export class Sidebar {
         projects.map((p) => h("button.row", { type: "button", onclick: () => { this.project = p.id; this.draw(); } }, icon("project"), h("span.grow", p.name), h("small", String(p.chats))))));
       if (project) out.push(this.projectActions(project, items));
       const pinned = items.filter((c) => c.pinned);
-      if (pinned.length) out.push(this.section(tr("side.pinned"), pinned));
+      if (pinned.length) out.push(this.section(tr("side.pinned"), pinned, true));
       items = items.filter((c) => !c.pinned);
       if (!project) {
         out.push(h("section", h("h3", h("span.grow", tr("side.folders")), iconButton("plus", tr("common.new_folder"), act(newFolder))), folders.map((f) => this.folder(f, items.filter((c) => c.folder_id === f.id)))));
@@ -112,11 +121,12 @@ export class Sidebar {
     const others = state.lists.conversations.filter((c) => c.project_id !== project.id);
     const pending = !state.id && state.pending.project_id === project.id;
     return h("section",
-      h("button.row", { type: "button", onclick: act(() => this.newChat()) }, icon("plus"), h("span.grow", tr("side.new_in_project"))),
-      others.length ? h("button.row", { type: "button", onclick: (e) => menu(e.currentTarget, others.slice(0, 20).map((c) => ({
+      h("div.actions-block",
+      h("button.button", { type: "button", onclick: act(() => this.newChat()) }, icon("plus"), tr("side.new_in_project")),
+      others.length ? h("button.ghost", { type: "button", onclick: (e) => menu(e.currentTarget, others.slice(0, 20).map((c) => ({
         label: c.title || tr("common.new_chat"), run: () => call("chat.update", { id: c.id, changes: { project_id: project.id } }) }))) },
-        icon("project"), h("span.grow", tr("side.add_existing"))) : null,
-      pending ? h("div.row-wrap.current", h("button.row", { type: "button", onclick: act(() => this.newChat()) }, h("span.grow", tr("side.pending_chat")))) : null,
+        icon("project"), h("span.grow", tr("side.add_existing"))) : null),
+      pending ? h("div.row-wrap.current.pending", h("button.row.chat", { type: "button", onclick: act(() => this.newChat()) }, h("span.name", tr("side.pending_chat")))) : null,
       !items.length && !pending ? h("p.muted", tr("side.project_empty")) : null);
   }
 
@@ -130,12 +140,17 @@ export class Sidebar {
     !closed && h("div.nested", items.map((c) => this.row(c))));
   }
 
-  section(name, items) { return h("section", h("h3", name), items.map((c) => this.row(c))); }
+  section(name, items, dayName) { return h("section", h("h3", name), items.map((c) => this.row(c, dayName))); }
 
-  row(c) {
+  row(c, dayName) {
+    const busy = state.active.has(c.id);
+    const project = !this.project && state.lists.projects.find((p) => p.id === c.project_id);
     return h("div.row-wrap", { class: c.id === state.id ? "current" : "" },
-      h("button.row", { type: "button", "data-chat": c.id, title: c.title, onclick: act(async () => { await open(c.id); emit("picked"); }), oncontextmenu: (e) => { e.preventDefault(); chatMenu(e.currentTarget, c); } },
-        state.active.has(c.id) ? h("span.pulse") : null, c.favorite ? icon("star") : null, h("span.grow", c.title || tr("common.new_chat"))),
+      h("button.row.chat", { type: "button", "data-chat": c.id, title: c.title, onclick: act(async () => { await open(c.id); emit("picked"); }), oncontextmenu: (e) => { e.preventDefault(); chatMenu(e.currentTarget, c); } },
+        h("span.name", c.title || tr("common.new_chat")),
+        h("span.meta", busy ? h("span.pulse") : null, c.favorite ? icon("star") : null,
+          h("span.when", { class: busy ? "busy" : "" }, busy ? tr("thread.writing") : when(c.updated_at, dayName)),
+          project ? h("span.project", project.name) : null)),
       iconButton("more", tr("header.chat_options"), (e) => chatMenu(e.currentTarget, c)));
   }
 
