@@ -113,6 +113,53 @@ def mini():
     h.wait_js("document.documentElement.dataset.mode === 'overlay'")
 
 
+def mini_asks_where():
+    """Nowa rozmowa w mini pyta o projekt; wybór z klawiatury, pisanie bez wyboru to szybkie pytanie."""
+    store = h.app.store
+    project = store.save_project({"name": "Testowy"})["id"]
+    h.app.emit("lists", {})
+    open_overlay()
+    h.input.key("ctrl+shift+space")
+    h.wait_js("document.querySelector('.empty')", "nowa rozmowa")
+    h.app.windows.set_mode("mini")
+    h.wait_js("document.activeElement.classList.contains('start-quick')", "pytanie o miejsce pracy")
+    h.spin(.5)
+    h.picture("mini-start")
+    h.input.key("left")
+    h.input.key("enter")
+    h.wait_js("document.activeElement.closest('.start-list')", "lista projektów")
+    h.picture("mini-projekty")
+    h.input.key("esc")
+    h.wait_js("document.activeElement.classList.contains('start-quick')", "powrót do pytania")
+    h.input.key("left")
+    h.input.key("enter")
+    h.wait_js("document.activeElement.closest('.start-list')")
+    h.input.key("enter")
+    h.wait_js("document.activeElement.tagName === 'TEXTAREA' && document.querySelector('.start').hidden", "fokus w polu")
+    h.wait_js("document.querySelector('.model').textContent.includes('Testowy')", "nazwa projektu")
+    h.app.windows.set_mode("overlay")
+    h.app.windows.set_mode("mini")
+    h.wait_js("document.documentElement.dataset.mode === 'mini'")
+    h.spin(.4)
+    assert h.js("document.querySelector('.start').hidden"), "pyta ponownie po zwinięciu"
+    h.input.type("w projekcie")
+    h.input.key("enter")
+    h.wait_js("document.querySelector('.message.assistant')?.textContent.includes('w projekcie')", "odpowiedź")
+    assert store.conversation(h.app.current)["project_id"] == project
+    h.input.key("ctrl+shift+space")
+    h.wait_js("document.activeElement.classList.contains('start-quick')", "pytanie przy kolejnej rozmowie")
+    h.input.type("poza projektem")
+    h.wait_js("document.activeElement.value === 'poza projektem'", "pisanie trafia do pola")
+    h.input.key("enter")
+    h.wait_js("document.querySelector('.message.assistant')?.textContent.includes('poza projektem')", "odpowiedź")
+    assert store.conversation(h.app.current)["project_id"] is None
+    assert h.js("document.querySelector('.start').hidden")
+    store.delete_project(project)
+    h.app.emit("lists", {})
+    h.app.windows.set_mode("overlay")
+    h.wait_js("document.documentElement.dataset.mode === 'overlay'")
+
+
 def mini_excludes_full():
     open_overlay()
     h.app.windows.set_mode("mini")

@@ -6,7 +6,7 @@ Desktopowy klient Claude z nakładką dostępną nad każdą aplikacją. Powsta�
 
 - **Pełne okno**: historia, projekty, foldery, czat, panel kontekstu.
 - **Nakładka**: `Ctrl+Space` nad dowolnym oknem; zapamiętuje pozycję i rozmiar.
-- **Tryb mini**: samo pole tekstowe i ostatnia odpowiedź.
+- **Tryb mini**: samo pole tekstowe i ostatnia odpowiedź. Przy nowej rozmowie najpierw pyta, czy pracować w projekcie, czy zadać szybkie pytanie poza nim.
 
 Co zostało sprawdzone, a co nie: [docs/STATUS.md](docs/STATUS.md). Jak to jest zbudowane: [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md).
 

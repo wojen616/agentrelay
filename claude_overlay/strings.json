@@ -259,6 +259,10 @@
  "api_err.no_key": ["Brak klucza API. Dodaj go w Ustawieniach → Claude.", "No API key. Add one in Settings → Claude."],
  "api_err.unknown": ["Nieoczekiwany błąd ({type}).", "Unexpected error ({type})."],
 
+ "start.where": ["Gdzie pracujemy?", "Where are we working?"],
+ "start.in_project": ["W projekcie", "In a project"],
+ "start.quick": ["Szybkie pytanie", "Quick question"],
+ "start.back": ["Wstecz", "Back"],
  "header.threads": ["Wątki", "Threads"],
  "header.no_thread_yet": ["Wątek otworzysz, gdy w czacie będzie pierwsza wiadomość", "You can open a thread once the chat has its first message"],
  "header.chat_options": ["Opcje rozmowy", "Chat options"],

@@ -11,6 +11,7 @@ import { openSettings } from "./settings.js";
 import { addShot } from "./shots.js";
 import { chatMenu, Sidebar } from "./sidebar.js";
 import { SidePanel } from "./side.js";
+import { Start } from "./start.js";
 import { ThreadList } from "./threadlist.js";
 import { fresh, open, save, setting, side, state, navigation, ready } from "./state.js";
 
@@ -26,6 +27,9 @@ root.dataset.view = view;
 
 const chat = new Chat(state), composer = new Composer(state), sidebar = new Sidebar(), context = new Context();
 // Ikona wątków jest w nagłówku czatu, a w nakładce także w nagłówku wątku, który czat zasłania.
+// Przy pytaniu o projekt fokus jest na wyborze, chyba że coś już jest wpisane.
+const focusInput = () => start.visible && !composer.input.value ? start.focus() : composer.focus();
+const start = new Start(composer, () => { chat.draw(); composer.focus(); });
 const threadsButton = () => iconButton("thread", tr("header.threads"), act(() => toggleThreads()), "threads");
 const threads = threadsButton(), sideThreads = view === "overlay" ? threadsButton() : null;
 const panel = new SidePanel((e) => view === "overlay" && drag(e), sideThreads);
@@ -109,7 +113,7 @@ function buildOverlay() {
   root.dataset.mode = mini ? "mini" : "overlay";
   const grips = ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => h("div.grip", { class: edge, onpointerdown: (e) => { e.preventDefault(); windowAction("resize", edge); } }));
   const header = h("header.bar", { onpointerdown: drag },
-    title, h("span.grow"), threads, iconButton("plus", tr("common.new_chat"), act(() => fresh())),
+    title, h("span.grow"), threads, iconButton("plus", tr("common.new_chat"), act(async () => { await fresh(); focusInput(); })),
     iconButton("search", tr("common.search_history"), () => emit("search", {}), "find"), pin,
     iconButton(mini ? "down" : "mini", mini ? tr("header.expand") : tr("header.mini"), act(() => windowAction("mode", mini ? "overlay" : "mini"))),
     iconButton("expand", tr("header.full"), act(() => windowAction("full"))),
@@ -118,7 +122,8 @@ function buildOverlay() {
       { icon: "settings", label: tr("common.settings"), run: () => openSettings() }])),
     iconButton("close", tr("header.hide"), act(() => windowAction("hide"))));
   if (mini) panel.close(); // w trybie mini nie ma miejsca na wątek
-  app.replaceChildren(h("div.stage", h("main", header, ...(mini ? [composer.el, chat.el] : [chat.el, composer.el])), panel.el), column.el, ...grips);
+  app.replaceChildren(h("div.stage", h("main", header, ...(mini ? [start.el, composer.el, chat.el] : [chat.el, composer.el])), panel.el), column.el, ...grips);
+  start.draw();
   fitThreads();
   markThreads();
   fitMini();
@@ -135,11 +140,12 @@ function fitMini() {
   requestAnimationFrame(() => {
     const main = app.querySelector("main"), last = chat.list.querySelector(".message.assistant:last-child");
     const layer = topLayer() ? 460 : 0;
-    const height = Math.max(layer, main.querySelector(".bar").offsetHeight + composer.el.offsetHeight + (last ? Math.min(last.offsetHeight + 16, 420) : 0) + 18);
+    const height = Math.max(layer, main.querySelector(".bar").offsetHeight + start.el.offsetHeight + composer.el.offsetHeight + (last ? Math.min(last.offsetHeight + 16, 420) : 0) + 18);
     if (Math.abs(height - lastHeight) > 1) { lastHeight = height; windowAction("height", height); }
   });
 }
 new ResizeObserver(fitMini).observe(chat.list);
+new ResizeObserver(fitMini).observe(start.el);
 new MutationObserver(fitMini).observe(document.getElementById("layers"), { childList: true });
 on("resized", () => { fitMini(); fitThreads(); column.draw(); });
 
@@ -190,8 +196,8 @@ on("picked", () => root.classList.remove("show-sidebar"));
 on("open-settings", openSettings);
 on("search", () => openSearch(chat));
 on("toast", ({ text, kind }) => toast(text, kind));
-on("mode", () => { if (view === "overlay") { buildOverlay(); chat.toBottom(); composer.focus(); } });
-on("new_chat", act(async () => { await fresh(); composer.focus(); }));
+on("mode", () => { if (view === "overlay") { buildOverlay(); chat.toBottom(); focusInput(); } });
+on("new_chat", act(async () => { await fresh(); focusInput(); }));
 on("shot", (a) => addShot(a, writer(), composer));
 on("harvest", (data) => act(() => writer().harvest(data))());
 on("look", act(async (a) => { await settled; writer().add([a]); writer().focus(); }));
@@ -200,10 +206,10 @@ let settled = null; // pokazanie okna może zmienić rozmowę, a z nią szkic
 on("shown", () => { settled = act(async () => {
   const before = navigation(), id = await call("app.current"); // drugi widok mógł w międzyczasie zmienić rozmowę
   if (navigation() === before && id !== state.id) await (id ? open(id) : fresh());
-  if (!topLayer()) writer().focus();
+  if (!topLayer()) writer() === composer ? focusInput() : writer().focus();
 })(); });
 
-const goBack = () => back() || dismissFloating() || panel.close();
+const goBack = () => back() || start.back() || dismissFloating() || panel.close();
 const hide = () => { composer.saveDraft.flush(); panel.composer.saveDraft.flush(); if (view === "overlay") windowAction("hide"); };
 addEventListener("keydown", (e) => {
   if (matches(e, "hide") || e.key === "Escape") {
@@ -211,17 +217,17 @@ addEventListener("keydown", (e) => {
     if (e.key === "Escape" && goBack()) return;
     if (matches(e, "hide")) hide();
   } else if (matches(e, "search")) { e.preventDefault(); openSearch(chat); }
-  else if (matches(e, "new")) { e.preventDefault(); act(() => fresh())().then(() => composer.focus()); }
+  else if (matches(e, "new")) { e.preventDefault(); act(() => fresh())().then(focusInput); }
   else if (matches(e, "clipboard")) { e.preventDefault(); act(async () => writer().harvest(await call("clipboard.read")))(); }
   else if (matches(e, "screenshot")) { e.preventDefault(); act(() => writer().shot("region"))(); }
   else if (matches(e, "look")) { e.preventDefault(); call("screen.look"); }
-  else if (matches(e, "send") && !e.target.closest?.(".composer, .dialog")) { e.preventDefault(); act(() => writer().submit())(); }
+  else if (matches(e, "send") && !e.target.closest?.(".composer, .dialog, .start")) { e.preventDefault(); act(() => writer().submit())(); }
 });
 
 
 setup({
   keyboard: () => setting("gamepad.auto_keyboard") && call("keyboard.show"), back: () => { if (goBack()) return; if (root.classList.contains("show-sidebar")) root.classList.remove("show-sidebar"); else if (view === "overlay") hide(); else chat.scroller.querySelector(".message:last-child")?.focus(); },
-  send: act(() => writer().submit()), stop: act(() => writer().pane.busy() && writer().stop()), new: act(async () => { await fresh(); composer.focus(); }),
+  send: act(() => writer().submit()), stop: act(() => writer().pane.busy() && writer().stop()), new: act(async () => { await fresh(); focusInput(); }),
   screenshot: act(() => writer().shot("region")), look: () => call("screen.look"), sidebar: () => view === "full" ? togglePanel("sidebar")() : openSearch(chat), context: () => view === "full" && togglePanel("context")(),
   settings: () => openSettings(), prev_chat: act(() => sidebar.step(-1)), next_chat: act(() => sidebar.step(1)), compose: () => { writer().focus(); if (setting("gamepad.auto_keyboard")) call("keyboard.show"); },
 });
@@ -233,7 +239,7 @@ view === "full" ? buildFull() : buildOverlay();
 applySettings();
 sidebar.draw();
 try { await (boot.current ? open(boot.current) : fresh()); } catch { await fresh(); }
-composer.focus();
+focusInput();
 root.classList.add("ready");
 await windowAction("ready");
 

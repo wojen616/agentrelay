@@ -13,7 +13,7 @@ unit() { PYTHONPATH=.:tests QT_QPA_PLATFORM=offscreen "$py" -m pytest tests -q -
 x11() { QT_QPA_PLATFORM=xcb one "$@"; }
 jobs=(
   "unit"
-  "one overlay-1 '-t 50' tests/e2e_overlay.py toggle chat drag_and_remember resize mini pin_off to_full"
+  "one overlay-1 '-t 50' tests/e2e_overlay.py toggle chat drag_and_remember resize mini mini_asks_where pin_off to_full"
   "one overlay-2 '-t 50' tests/e2e_overlay.py over_fullscreen blur_hides new_from_hidden new_and_rebind"
   "x11 x11 '-t 60' tests/e2e_overlay.py toggle chat drag_and_remember resize over_fullscreen new_from_hidden new_and_rebind"
   "one czat '-t 50' tests/e2e_full.py markdown long_stream stop_and_continue races edit_and_variants draft_survives memory"

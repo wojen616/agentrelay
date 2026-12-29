@@ -7,7 +7,7 @@ An unofficial desktop client for Claude with an overlay you can open on top of a
 - **Overlay**: press `Ctrl+Space` anywhere to show or hide it. It remembers its position and size.
 - **Claude can see your screen** when you ask, for example "look at my screen, what should I do here?".
 - **Full window** with chat history, search, projects, folders and a context panel.
-- **Mini mode**: just the text box and the latest answer.
+- **Mini mode**: just the text box and the latest answer. A new chat first asks whether to work in one of your projects or ask a quick question outside them.
 - **Attachments**: several images, PDFs, text and code files in one message, by paste, drag and drop, or screenshot.
 - **Local history** in SQLite, with export, import and automatic backups.
 - **Gamepad and touch** support.
