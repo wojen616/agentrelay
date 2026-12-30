@@ -111,6 +111,8 @@ def get_current(s: Scope) -> str | None:
 def set_current(s: Scope, id: str | None) -> None:
     if id:
         s.store.mark_opened(id)
+        if s.store.clear_seen(id):
+            s.emit("activity_changed", {})
     s.current = id
 
 
@@ -144,11 +146,56 @@ def threads(s: Scope, cid: str) -> list[dict]:
     return out
 
 
+STATES = ("working", "asking", "error", "paused", "unread")
+ATTENTION_STATES = {"question": "asking", "interrupted": "asking", "unfinished": "asking", "error": "error", "unread": "unread"}
+TASK_STATES = {"running": "working", "approval": "asking", "queued": "paused", "rate_limited": "paused"}
+
+
+@shared("activity.get")
+def activity(s: Scope) -> dict:
+    """Co się dzieje w rozmowach: `threads` dla każdej rozmowy osobno, `chats` razem z jej wątkami,
+    `recent` czas ostatniej aktywności oznaczonych czatów.
+
+    Liczone z tego, co i tak śledzą silnik, baza i kolejka Workera. Interfejs pyta tylko po zdarzeniu o zmianie.
+    """
+    found: list[tuple[str, str, str]] = []  # (rozmowa, główny czat, stan)
+    active = set(s.engine.active())
+    for cid in active:
+        try:
+            parent = s.store.conversation(cid)["thread_of"]
+        except KeyError:  # usunięta w międzyczasie
+            continue
+        found.append((cid, parent or cid, "asking" if s.engine.pending(cid) else "working"))
+    for row in s.store.marked():
+        state = "paused" if row["waiting"] else ATTENTION_STATES.get(row["attention"])
+        if state and row["id"] not in active:
+            found.append((row["id"], row["thread_of"] or row["id"], state))
+    for task in s.store.chat_tasks():
+        state = TASK_STATES[task["status"]]
+        if state != "paused" or s.app.codex.active_module:  # przy wyłączonym module kolejka stoi i nic nie zapowiada
+            found.append((task["id"], task["thread_of"] or task["id"], state))
+    seen = {cid for cid, _, _ in found}
+    for cid in set(s.app.unread) - seen:  # wątki z odpowiedzią, której nikt nie widział
+        try:
+            conv = s.store.conversation(cid)
+        except KeyError:
+            continue
+        if conv["module"] == s.module and not conv["archived"]:
+            found.append((cid, conv["thread_of"] or cid, "unread"))
+    out: dict[str, dict] = {"chats": {}, "threads": {}}
+    for cid, chat, state in found:
+        for group, key in (("threads", cid), ("chats", chat)):
+            out[group].setdefault(key, dict.fromkeys(STATES, 0))[state] += 1
+    out["recent"] = s.store.last_activity(list(out["chats"]))
+    return out
+
+
 @shared("thread.viewing", gui=True)
 def thread_viewing(s: Scope, view: str, id: str | None = None) -> None:
     s.app.viewing[view] = id
     if id in s.app.unread:
         s.app.unread.discard(id)
+        s.emit("activity_changed", {})
         parent = s.store.conversation(id)["thread_of"]
         s.emit("thread", {"conversation": parent})
 
@@ -219,8 +266,11 @@ def chat_send(s: Scope, id: str | None, text: str, attachments: list, options: d
     cid = id or s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
                                             thread_of=parent, anchor_id=options.get("anchor_id"), mode=mode)["id"]
     reply = s.engine.send(cid, text, attachments)
-    s.store.save_draft(id or s.draft_key(f"side:{parent}" if parent else "new"), "", [])
-    if not s.store.conversation(cid)["thread_of"]:  # wątek nie zastępuje rozmowy widocznej w oknie
+    if s.claude and not id and not parent:
+        s.store.adopt_consultation(cid)
+    if id or not options.get("panel"):  # panel ma własny klucz szkicu; „new” należy do okna Codexa
+        s.store.save_draft(id or s.draft_key(f"side:{parent}" if parent else "new"), "", [])
+    if not s.store.conversation(cid)["thread_of"] and not options.get("panel"):  # wątek i panel nie zmieniają rozmowy widocznej w oknie
         s.current = cid
     s.emit("lists", {})
     return {"conversation": cid, "message": reply["id"]}

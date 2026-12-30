@@ -1,7 +1,7 @@
 // Prompt Workshop: edytor gotowego promptu obok rozmowy.
 import { locale, tr } from "./i18n.js";
 import { act, ask, debounce, dialog, h, iconButton, menu, toast } from "./dom.js";
-import { toClaude } from "./codexLink.js";
+import { deliver } from "./handoff.js";
 import { call } from "./rpc.js";
 import { state } from "./state.js";
 
@@ -35,7 +35,14 @@ export function workshop(composer) {
     await run(prompt.value);
   }) }, label);
   const refine = (action) => async (text) => { await composer.ensure(); await call("codex.refine", { id: state.id, action, prompt: text }); };
-  const hand = (options) => async (text) => { await composer.ensure(); await call("codex.version_add", { id: state.id, text }); await toClaude(text, [], options); };
+  // Te same zasady co przy karcie promptu: idą pliki wybrane przy ostatniej wersji, a szkic Claude nie jest nadpisywany.
+  const hand = ({ new_session = false, run = false } = {}) => async (text) => {
+    await composer.ensure();
+    await call("codex.version_add", { id: state.id, text });
+    const target = new_session ? "new" : (await call("handoff.targets")).current ?? "new";
+    const result = await deliver({ conversation: state.id, target, text, run, window: true, reveal: run });
+    if (result) toast(tr("handoff.handed_files", { count: result.attachments.length }));
+  };
 
   async function templates(anchor) {
     const items = await call("codex.templates");

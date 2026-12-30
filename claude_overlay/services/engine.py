@@ -69,6 +69,7 @@ class Engine:
         self.live: dict[str, dict[str, str]] = {}  # treść już wysłana do okien; baza bywa o sekundę starsza
         self.asks: dict[str, tuple[dict, asyncio.Future]] = {}  # rozmowy czekające na zgodę użytkownika
         self.trusted: set[str] = set()  # „zezwalaj w tej rozmowie”; celowo nie przeżywa zamknięcia aplikacji
+        self.grants: dict[str, Callable[[], None]] = {}  # pytania, przy których „zawsze” znaczy coś węższego niż cała rozmowa
         self.limits: dict[str, str] = {}
         self.queue: dict[str, list[dict]] = {}  # wiadomości czekające na koniec odpowiedzi; żyją do zamknięcia aplikacji
         self.inboxes: dict[str, asyncio.Queue] = {}  # rozmowy, do których można się teraz wtrącić
@@ -203,8 +204,7 @@ class Engine:
                 except Exception:
                     log.exception("Nie wznowiono czekającej pracy")
                     self.store.update_wait(w["conversation_id"], resume_at=None)
-                    if self.store.conversation(w["conversation_id"])["thread_of"]:
-                        self.store.set_attention(w["conversation_id"], "error")
+                    self.store.mark_error(w["conversation_id"])
                     self._wait_changed(w["conversation_id"])
 
     def waiting(self, cid: str) -> dict | None:
@@ -357,16 +357,20 @@ class Engine:
             return True
         return await self._ask(cid, mid, tool, describe(tool, args))
 
-    async def _ask(self, cid: str, mid: str, tool: str, detail: str) -> bool:
-        """Pytanie do użytkownika w rozmowie; nie podlega trybowi „bez pytania”."""
+    async def _ask(self, cid: str, mid: str, tool: str, detail: str, always: Callable[[], None] | None = None) -> bool:
+        """Pytanie do użytkownika w rozmowie; nie podlega trybowi „bez pytania”.
+        `always`: co zrobić po „zezwalaj zawsze” zamiast ufać całej rozmowie."""
         ask = {"conversation": cid, "message": mid, "id": uuid.uuid4().hex, "tool": tool, "detail": detail}
         future = self.loop.create_future()
         self.asks[cid] = ask, future
+        if always:
+            self.grants[ask["id"]] = always
         self.emit("ask", ask)
         try:
             return await future
         finally:
             self.asks.pop(cid, None)
+            self.grants.pop(ask["id"], None)
             self.emit("ask", {"conversation": cid, "message": mid, "id": None})
 
     def pending(self, cid: str) -> dict | None:
@@ -382,7 +386,10 @@ class Engine:
             entry = self.asks.get(cid)
             if entry and entry[0]["id"] == ask and not entry[1].done():
                 if decision == "always":
-                    self.trusted.add(cid)
+                    if grant := self.grants.get(ask):
+                        grant()
+                    else:
+                        self.trusted.add(cid)
                 entry[1].set_result(decision != "deny")
         self.loop.call_soon_threadsafe(resolve)
 
@@ -464,6 +471,8 @@ class Engine:
         """Po odpowiedzi w wątku: zamknąć go albo oznaczyć, że czeka na użytkownika. Zwraca zlecenia do wykonania."""
         conv = self.store.conversation(cid)
         if not conv["thread_of"]:
+            if reply["status"] == "error" and (self.store.wait(cid) or {}).get("resume_at") is None:
+                self.store.mark_error(cid)
             return tasks
         status, ok = reply["status"], reply["status"] == "done" and not reply["error"]
         # Ochrona przed pętlą: wątek zlecony z innego wątku nie zleci sam następnych, dopóki użytkownik czegoś w nim nie napisze.
@@ -613,7 +622,7 @@ class Engine:
                     request.system = request.system.replace(look.PROMPT, "").strip()
                 request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
                 if pid == "plan" and self.app_tools:
-                    request.mcp = self.app_tools(cid, lambda tool, detail: self._ask(cid, mid, tool, detail))
+                    request.mcp = self.app_tools(cid, lambda tool, detail, always=None: self._ask(cid, mid, tool, detail, always))
                 if pid in ("plan", "codex"):  # tym drogom można się wtrącić w trakcie odpowiedzi
                     request.inbox = asyncio.Queue()
                     for item in self.undelivered.get(cid, {}).items():  # po ponowieniu z powodu zrzutu ekranu

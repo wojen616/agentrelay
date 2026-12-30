@@ -3,6 +3,7 @@ import { tr } from "./i18n.js";
 import { h, icon } from "./dom.js";
 import { emit, on } from "./rpc.js";
 import { side, state, threadNote } from "./state.js";
+import { activity, slot } from "./activity.js";
 
 export class ThreadList {
   /** @param create nowy wątek; picked po wyborze pozycji */
@@ -19,7 +20,7 @@ export class ThreadList {
   }
 
   entry(t) {
-    const lead = t.active && !t.attention ? h("span.pulse") : t.attention ? h("span.dot") : icon(t.done ? "check" : "thread");
+    const lead = slot(() => activity.threads[t.id], { cls: "lead", fallback: icon(t.done ? "check" : "thread") });
     const note = threadNote(t);
     const current = t.id === side.id;
     return h("button.row.thread-row", { type: "button", "data-thread": t.id, title: t.title || tr("common.thread"), "aria-current": current ? "true" : null,

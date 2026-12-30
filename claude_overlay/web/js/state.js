@@ -1,12 +1,17 @@
 // Wspólny stan strony i operacje na rozmowach.
 import { tr } from "./i18n.js";
-import { call, emit, on } from "./rpc.js";
+import { call, codexCall, emit, on } from "./rpc.js";
 import { codex } from "./flavor.js";
 
 /** Jedna otwarta rozmowa: główny czat albo wątek obok niego. Zdarzenia panelu mają jego przedrostek. */
-class Pane {
-  constructor(prefix) {
+export class Pane {
+  /** `panel`: konsultacja z Codexem w oknie Claude; idzie do historii i silnika Codexa. */
+  constructor(prefix, { panel = false } = {}) {
     this.prefix = prefix;
+    this.panel = panel;
+    this.isCodex = panel || codex; // nie „codex”: tak nazywa się w `state` stan modułu
+    this.channel = panel ? "codex:" : ""; // przedrostek zdarzeń z backendu
+    this.call = panel ? codexCall : call;
     this.ticket = 0;
     this.target = null;
     Object.assign(this, this.blank());
@@ -15,18 +20,22 @@ class Pane {
   blank(pending = {}) {
     return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, wait: null, queue: [], threads: [],
       // ustawienia rozmowy, której jeszcze nie ma w bazie
-      pending: { model: null, project_id: null, params: {}, ...(codex && { mode: this.main && setting("codex.mode") === "workshop" ? "workshop" : "chat" }), ...pending } };
+      pending: { model: null, project_id: null, params: {}, ...(this.isCodex && { mode: this.panel ? setting("codex.claude_panel")?.mode ?? "chat" : this.main && setting("codex.mode") === "workshop" ? "workshop" : "chat" }), ...pending } };
   }
 
   get main() { return !this.prefix; }
+  /** Modele, którymi można tu pisać. */
+  modelList() { return this.panel ? (state.codex?.models ?? []).map((m) => ({ ...m, context: 0, max_output: 0 })) : state.models; }
+  /** Czy każda wiadomość idzie ze zrzutem ekranu („oko”). */
+  looks() { return !!state.eye; }
   /** Czat, z którego wyrasta ten wątek; nie musi być tym, który widać obok. */
   get parentId() { return this.conversation?.thread_of ?? this.pending.thread_of; }
   get draftKey() { return this.main ? "new" : `side:${this.parentId}`; }
   on(name, fn) { on(this.prefix + name, fn); }
   emit(name, data) { emit(this.prefix + name, data); }
-  model() { return this.conversation?.model ?? this.pending.model ?? defaultModel(); }
+  model() { return this.conversation?.model ?? this.pending.model ?? defaultModel(this); }
   mode() { return this.conversation?.mode ?? this.pending.mode ?? "chat"; }
-  modelInfo(id = this.model()) { return state.models.find((m) => m.id === id) ?? { id, name: id, efforts: state.efforts, images: true, context: 0, max_output: 128000 }; }
+  modelInfo(id = this.model()) { return this.modelList().find((m) => m.id === id) ?? { id, name: id, efforts: this.panel ? [] : state.efforts, images: true, context: 0, max_output: 128000 }; }
   params() { return this.conversation?.params ?? this.pending.params; }
   projectId() { return this.conversation ? this.conversation.project_id : this.pending.project_id; }
   busy() { return this.id !== null && state.active.has(this.id); }
@@ -37,7 +46,7 @@ class Pane {
   async open(id) {
     const mine = ++this.ticket;
     this.target = id;
-    const data = await call("chat.open", { id });
+    const data = await this.call("chat.open", { id });
     if (mine !== this.ticket) return; // użytkownik zdążył wybrać inną rozmowę
     const changed = this.id !== id;
     data.messages.forEach(merge);
@@ -54,19 +63,19 @@ class Pane {
     this.target = null;
     Object.assign(this, this.blank(pending));
     if (this.main) call("app.set_current", { id: null });
-    this.draft = await call("draft.get", { key: this.draftKey });
+    this.draft = await this.call("draft.get", { key: this.draftKey });
     this.emit("chat", { changed: true, fresh: true });
   }
 
   /** Zmienia ustawienie rozmowy niezależnie od tego, czy już istnieje w bazie. */
   async change(changes) {
-    if (this.id) this.conversation = await call("chat.update", { id: this.id, changes });
+    if (this.id) this.conversation = await this.call("chat.update", { id: this.id, changes });
     else Object.assign(this.pending, changes);
     this.emit("options");
   }
 
   async send(text, attachments) {
-    const { conversation } = await call("chat.send", { id: this.id, text, attachments, options: this.id ? null : this.pending });
+    const { conversation } = await this.call("chat.send", { id: this.id, text, attachments, options: this.id ? null : this.pending });
     await this.open(conversation);
   }
 }
@@ -77,10 +86,11 @@ export var state = Object.assign(new Pane(""), {
 });
 export const side = new Pane("side:");
 const panes = [state, side];
+const panels = [];
 
 export function setting(key) { return state?.settings[key]; } // deklaracja: pierwszy panel pyta o ustawienia, zanim moduł się skończy
 /** Model, którym pójdzie wiadomość, gdy rozmowa nie ma własnego. */
-const defaultModel = () => codex ? setting("codex.model") || (state.models.find((m) => m.default)?.id ?? "") : setting("claude.model");
+const defaultModel = (pane) => pane.isCodex ? setting("codex.model") || (pane.modelList().find((m) => m.default)?.id ?? "") : setting("claude.model");
 /** Czy jest czym rozmawiać: plan przez Claude Code albo klucz API. */
 export const ready = () => !!(state.key.present || state.key.plan?.ready);
 export const save = (values) => call("settings.set", { values });
@@ -115,20 +125,36 @@ function merge(message) {
   }
 }
 
-on("delta", (d) => {
+function delta(d, targets) {
   let tail = tails.get(d.message);
   if (!tail) tails.set(d.message, tail = { text: { at: d.at.text, part: "" }, thinking: { at: d.at.thinking, part: "" } });
   for (const key of ["text", "thinking"]) {
     if (tail[key].at + tail[key].part.length !== d.at[key]) tail[key] = { at: d.at[key], part: "" };
     tail[key].part += d[key];
   }
-  for (const pane of panes) {
+  for (const pane of targets) {
     const message = d.conversation === pane.id && pane.messages.find((m) => m.id === d.message);
     if (message) { merge(message); pane.emit("stream", message); }
   }
-});
+}
+on("delta", (d) => delta(d, panes));
 
-const options = () => panes.forEach((p) => p.emit("options"));
+/** Podłącza panel „Ask Codex” do zdarzeń modułu Codex (okno Claude dostaje je z przedrostkiem). */
+export function attach(pane) {
+  panels.push(pane);
+  on("codex:delta", (d) => delta(d, [pane]));
+  on("codex:conversation", (c) => { if (c.id === pane.id) { pane.conversation = c; pane.emit("options"); } });
+  on("codex:thread", ({ conversation }) => { if (conversation === pane.target) pane.reload(); });
+  on("codex:ask", ({ conversation }) => { if (conversation === pane.target) pane.reload(); });
+  on("codex:queue", ({ conversation, items }) => { if (conversation === pane.id) { pane.queue = items; pane.emit("queue-ready"); } });
+  on("codex:generation", ({ conversation, message, state: phase }) => {
+    phase === "started" ? state.active.add(conversation) : state.active.delete(conversation);
+    if (phase === "finished") tails.delete(message);
+    if (conversation === pane.target) pane.reload();
+    emit("activity");
+  });
+}
+const options = () => [...panes, ...panels].forEach((p) => p.emit("options"));
 const family = (id) => id === side.target || state.threads.some((t) => t.id === id);
 
 on("lists", async () => { state.lists = await call("app.lists"); emit("lists-ready"); });

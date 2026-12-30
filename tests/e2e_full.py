@@ -230,7 +230,11 @@ def shot_region():
 
 def shot_whole():
     from PySide6.QtGui import QImage
-    row = {}
+
+    def leftovers():  # XDG_RUNTIME_DIR jest wspólny z pulpitem, więc liczą się tylko katalogi powstałe w tym teście
+        return set(Path(os.environ["XDG_RUNTIME_DIR"]).glob("claude-overlay-*"))
+
+    row, before = {}, leftovers()
     h.app.show_shot, original = lambda a: row.update(a), h.app.show_shot
     h.app.desktop.take_screenshot("all")
     h.until(lambda: row, "zrzut całości", 8)
@@ -243,7 +247,7 @@ def shot_whole():
     h.spin(.4)
     h.input.key("esc")
     h.until(lambda: not h.app.desktop.shooter.selectors and h.app.windows.visible("full"), "anulowanie przywraca okno")
-    assert not list(Path(os.environ["XDG_RUNTIME_DIR"]).glob("claude-overlay-*")), "pozostały pliki tymczasowe"
+    assert not leftovers() - before, "pozostały pliki tymczasowe"
 
 
 # ---- bez myszy ---------------------------------------------------------------------

@@ -43,6 +43,20 @@ def usage_of(last: dict | None) -> dict | None:
             "output_tokens": last.get("outputTokens") or 0}
 
 
+def attachment_items(media, rows: list[dict]) -> tuple[list[dict], list[str]]:
+    """Załączniki w postaci dla App Server: obrazy jako elementy wejścia, pliki tekstowe jako fragmenty treści."""
+    images: list[dict] = []
+    texts: list[str] = []
+    for a in rows:
+        if a["kind"] == "text":
+            texts.append(f"<file name={json.dumps(a['name'], ensure_ascii=False)}>\n{media.read(a).decode('utf-8')}\n</file>")
+        elif a["kind"] == "image":
+            images.append({"type": "localImage", "path": str(media.path(a))})
+        else:
+            texts.append(f"[Pominięty załącznik {a['name']}: Codex nie przyjmuje tego typu pliku.]")
+    return images, texts
+
+
 class CodexProvider(Provider):
     id, name = "codex", "Codex"
 
@@ -62,12 +76,9 @@ class CodexProvider(Provider):
         images: list[dict] = []
 
         def attach(a: dict) -> None:
-            if a["kind"] == "text":
-                parts.append(f"<file name={json.dumps(a['name'], ensure_ascii=False)}>\n{media.read(a).decode('utf-8')}\n</file>")
-            elif a["kind"] == "image":
-                images.append({"type": "localImage", "path": str(media.path(a))})
-            else:
-                parts.append(f"[Pominięty załącznik {a['name']}: Codex nie przyjmuje tego typu pliku.]")
+            found, texts = attachment_items(media, [a])
+            images.extend(found)
+            parts.extend(texts)
 
         if fresh and request.context_files:  # sesja po rozgałęzieniu lub wznowieniu już je zna
             parts.append("Pliki projektu:")

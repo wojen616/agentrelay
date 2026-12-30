@@ -38,6 +38,8 @@ from .services.engine import Engine
 
 log = logging.getLogger(__name__)
 CLAUDE_ONLY = ("models", "key", "limits", "eye", "thread_note")
+# Zdarzenia rozmów Codexa, które widzi też panel „Ask Codex” w oknie Claude (pod nazwą z przedrostkiem „codex:”).
+PANEL_EVENTS = ("delta", "phase", "generation", "ask", "queue", "conversation", "deleted", "thread", "notice", "lists", "eye")
 
 
 class App(QObject):
@@ -189,6 +191,10 @@ class App(QObject):
             self.show_codex()
             self._send(self.windows.get("codex"), "shot", attachment)
             return
+        if target.startswith("panel:"):  # zrzut z panelu „Ask Codex” wraca do okna, które o niego poprosiło
+            window = self.windows.show(target[6:])
+            self._send(window, "panel_shot", attachment)
+            return
         window = self.windows.ensure_visible()
         self._send(window, "shot", attachment)
 
@@ -261,11 +267,22 @@ class App(QObject):
             # Rzeczy tylko o Claude (modele, klucz, limity, „oko”, jego wątki) nie mogą trafić do okna Codexa.
             if w.role == role if role else not (w.role == "codex" and name in CLAUDE_ONLY):
                 w.send(name, payload)
+            elif role == "codex" and name in PANEL_EVENTS:
+                w.send(f"codex:{name}", payload)
 
     # ---- powiadomienia z wątków ------------------------------------------------
     def watched(self, cid: str) -> bool:
         """Czy użytkownik ma ten wątek przed oczami: w aktywnym oknie."""
         return any(w.isActiveWindow() and self.viewing.get(w.role) == cid for w in self.windows.items.values())
+
+    def watched_chat(self, cid: str) -> bool:
+        """Czy główny czat jest właśnie otwarty w aktywnym oknie swojego modułu."""
+        try:
+            codex = self.store.conversation(cid)["module"] == "codex"
+        except KeyError:
+            return False
+        current = self.codex.current if codex else self.current
+        return current == cid and any(w.isActiveWindow() and (w.role == "codex") == codex for w in self.windows.items.values())
 
     def _thread_finished(self, cid: str, mid: str) -> None:
         try:
@@ -273,6 +290,8 @@ class App(QObject):
             engine = self.codex.engine if self.store.conversation(cid)["module"] == "codex" else self.engine
         except KeyError:  # wątek usunięty w międzyczasie
             return
+        if status == "done" and not self.watched_chat(cid):
+            self.store.mark_unread(cid)  # dotyczy tylko głównych czatów; wątki liczy `unread` niżej
         what = {"done": tr("note.done"), "error": tr("note.error")}.get(status)  # zatrzymanie to decyzja użytkownika
         if status == "done" and self.store.conversation(cid).get("attention") == "question":
             what = tr("note.question")

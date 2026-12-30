@@ -1,6 +1,6 @@
 // Edytor Codexa: ten sam co w Claude, plus tryby (Chat, Prompt Workshop, Worker), katalog roboczy i zlecenia.
 import { tr } from "./i18n.js";
-import { act, h, icon, iconButton, toast } from "./dom.js";
+import { act, ask, h, icon, iconButton, toast } from "./dom.js";
 import { Composer } from "./composer.js";
 import { toClaude } from "./codexLink.js";
 import { KINDS, OPERATIONS, taskForm } from "./codexTasks.js";
@@ -19,8 +19,13 @@ export class CodexComposer extends Composer {
     this.collapse = iconButton("down", tr("codex.collapse"), () => this.setCollapsed(!this.el.classList.contains("collapsed")), "collapse");
     this.operation = h("select", { "aria-label": tr("codex.operation") }, OPERATIONS.map((o) => h("option", { value: o }, tr(`operation.${o}`))));
     this.kind = h("select", { "aria-label": tr("codex.kind") }, KINDS.map((k) => h("option", { value: k }, tr(`kind.${k}`))));
+    this.carried = new Map(); // klucz szkicu → rozmowa przeniesiona z Chat jako kontekst zadania
+    this.carriedChip = h("button.button.small.carried", { type: "button", title: tr("codex.drop_context"),
+      onclick: () => { this.carried.delete(this.key); this.drawButtons(); } }, h("span", tr("codex.with_context")), icon("close"));
     this.workerBar = h("div.worker-bar", this.kind, this.operation, h("button.button.small", { type: "button",
-      onclick: () => taskForm({ goal: this.input.value, operation: this.operation.value, kind: this.kind.value, project_id: this.pane.projectId() }) }, tr("codex.details")));
+      onclick: () => taskForm({ goal: this.input.value, context: this.carried.get(this.key) ?? "", operation: this.operation.value, kind: this.kind.value,
+        project_id: this.pane.projectId(), source_chat: this.pane.id, folder: this.folder(), attachments: this.attachments.map((a) => a.id) }) }, tr("codex.details")),
+      this.carriedChip);
     this.el.prepend(h("div.composer-head", this.modes, h("span.grow"), this.collapse));
     this.input.before(this.workerBar);
     this.el.classList.toggle("collapsed", !!setting("codex.history")?.collapsed);
@@ -74,9 +79,32 @@ export class CodexComposer extends Composer {
     await this.pane.open(conversation.id);
   }
 
+  /** Katalog zadania, w tej samej kolejności, co w backendzie (codex.task_create): rozmowa, projekt, domyślny. */
+  folder() {
+    const project = state.lists.projects.find((p) => p.id === this.pane.projectId());
+    return this.pane.conversation?.cwd || project?.folder || setting("codex.workdir") || "";
+  }
+
+  /** Przełączenie zaakceptowane w Chat: wiadomość wraca do edytora bez zmian i czeka na ręczne wysłanie. */
+  async accept({ text, attachments, context, operation }) {
+    if (this.editing) this.cancelEdit();
+    const draft = this.input.value;
+    const other = (draft.trim() && draft !== text) || this.attachments.some((a) => !attachments.some((b) => b.id === a.id));
+    if (other && !await ask(tr("codex.replace_draft"), { text: tr("codex.replace_draft_text"), ok: tr("codex.replace") })) return;
+    await this.setMode("worker");
+    this.operation.value = operation;
+    this.kind.value = operation === "write" ? "implement" : operation === "test" ? "test" : "analyze";
+    if (context) this.carried.set(this.key, context); else this.carried.delete(this.key);
+    this.fill(text, attachments);
+    this.saveDraft();
+    this.focus();
+  }
+
   async pickFolder(reset = false) {
+    const key = this.key;
     await this.ensure();
-    await call("codex.pick_folder", { id: this.pane.id, reset });
+    if (this.carried.has(key) && key !== this.key) { this.carried.set(this.key, this.carried.get(key)); this.carried.delete(key); }
+    return call("codex.pick_folder", { id: this.pane.id, reset });
   }
 
   add(attachments) {
@@ -87,14 +115,18 @@ export class CodexComposer extends Composer {
   async submit(now = false) {
     if (!this.worker) return super.submit(now);
     const goal = this.input.value;
-    if (this.sending || !goal.trim()) return;
-    if (this.attachments.length) return toast(tr("codex.no_task_files"), "error");
+    if (this.sending || this.loading || !goal.trim()) return;
     this.sending = true;
     try {
-      await call("codex.task_create", { spec: { goal, operation: this.operation.value, kind: this.kind.value }, project_id: this.pane.projectId() ?? null, folder: "" });
+      // Zapis bez żadnego katalogu: od razu dialog wyboru, treść zostaje w polu.
+      if (this.operation.value !== "read" && !this.folder() && !await this.pickFolder()) return toast(tr("codex.needs_folder"), "error");
+      const spec = { goal, operation: this.operation.value, kind: this.kind.value, context: this.carried.get(this.key) ?? "", attachments: this.attachments.map((a) => a.id) };
+      const task = await call("codex.task_create", { spec, project_id: this.pane.projectId() ?? null, folder: "", source_chat: this.pane.id });
+      this.carried.delete(this.key);
       this.fill("", []);
       this.saveDraft();
       toast(tr("codex.task_added"));
+      emit("codex-task", task.id); // widok zadania: przebieg, zgody i dalsze instrukcje
     } finally { this.sending = false; this.drawButtons(); }
   }
 
@@ -112,8 +144,9 @@ export class CodexComposer extends Composer {
     }
     this.modes.replaceChildren(...MODES.map(([id, label]) => h("button.tab", { type: "button", role: "tab", "aria-selected": String(mode === id), onclick: act(() => this.setMode(id)) }, label)));
     this.workerBar.hidden = !this.worker;
+    this.carriedChip.hidden = !this.carried.has(this.key);
     this.input.placeholder = tr(`codex.placeholder_${mode}`);
-    const cwd = this.pane.conversation?.cwd;
+    const cwd = this.folder();
     this.folderButton.replaceChildren(icon("folder"), h("span", cwd ? cwd.split("/").pop() : tr("codex.folder")));
     this.folderButton.title = cwd || tr("codex.folder_hint");
   }

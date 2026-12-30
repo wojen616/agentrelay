@@ -57,10 +57,10 @@ export function selected(id) {
   return node?.dataset.id === id ? String(selection).trim() : "";
 }
 
-export function messageActions(cid, m, projectId) {
+export function messageActions(cid, m, projectId, pane) {
   if (!active() || m.status === "streaming" || !m.text && !m.attachments.length) return [];
-  const delegate = { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId, conversation_id: codex ? null : cid }) };
-  if (codex) return [delegate]; // w oknie Codexa „wyślij do Codexa” i przegląd przez Codexa nie mają sensu
+  const delegate = { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId, conversation_id: pane.isCodex ? null : cid }) };
+  if (pane.isCodex) return [delegate]; // w oknie Codexa „wyślij do Codexa” i przegląd przez Codexa nie mają sensu
   const fragment = selected(m.id);
   const send = { icon: "codex", label: tr(fragment ? "codex.send_fragment" : "codex.send_to_codex"), run: () => call("codex.from_claude", { conversation: cid, message: m.id, fragment }) };
   return [send,

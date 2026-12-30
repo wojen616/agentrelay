@@ -275,7 +275,7 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 .threads.attention::after { width: 10px; height: 10px; background: var(--attention); }
 
 /* kolumna wątków */
-#app { --attention: #e8823c; }
+:root { --attention: #e8823c; } /* także dla menu i okien poza #app */
 .stage { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
 .threadlist { display: none; flex-direction: column; flex: none; width: 240px; min-height: 0; background: rgb(var(--panel)); border-left: 1px solid rgb(var(--line)); }
 .with-threads .threadlist { display: flex; }
@@ -320,3 +320,39 @@ button.toast.link { pointer-events: auto; cursor: pointer; text-align: left; }
 @container (max-width: 400px) { .composer-bar [title="Wklej ze schowka"] { display: none; } }
 .folder-path { overflow-wrap: anywhere; }
 .message.report { padding-left: .8rem; border-left: 3px solid rgb(var(--line)); }
+
+/* wskaźniki pracy: kręcący się pierścień = pracuje, zielona kropka = nowa odpowiedź, „?” = czeka na użytkownika, „!” w kwadracie = błąd, pierścień = wstrzymane.
+   Kształt mówi to samo co kolor, a zaznaczenie otwartego czatu to pasek przy krawędzi, nie kropka. */
+.activity-slot { display: inline-flex; align-items: center; flex: none; gap: .3rem; }
+.activity-slot:empty { display: none; }
+.act { display: inline-flex; align-items: center; gap: .15rem; font-size: .72rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.act i { display: grid; place-items: center; width: .55rem; height: .55rem; border-radius: 50%; font-style: normal; font-weight: 800; }
+.act b { font-weight: 700; }
+.act.working { color: var(--accent); } .act.working i { box-sizing: border-box; width: .7rem; height: .7rem; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: act-spin .9s linear infinite; }
+@keyframes act-spin { to { transform: rotate(1turn); } }
+.act.unread { color: var(--good); } .act.unread i { background: var(--good); }
+.history h3 .live-toggle { display: flex; flex: 1; align-items: center; gap: .35rem; min-width: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; }
+.live-toggle .icon { width: .9rem; height: .9rem; }
+.live-toggle small { padding-right: .55rem; }
+.chat .meta .waiting { color: var(--attention); }
+.act:is(.asking, .error) i { width: .85rem; height: .85rem; font-size: .66rem; color: rgb(var(--bg)); }
+.act.asking { color: var(--attention); } .act.asking i { background: var(--attention); }
+.act.error { color: var(--danger); } .act.error i { background: var(--danger); border-radius: 3px; }
+.act.paused { color: var(--faint); } .act.paused i { border: 2px solid var(--faint); }
+.still .act i { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .act i { animation: none !important; } }
+.head { display: flex; align-items: flex-start; gap: .4rem; min-width: 0; }
+.chat .head .name { flex: 1; min-width: 0; }
+.head .activity-slot { min-height: 1.2rem; }
+.row .act .icon, .menu-item .act .icon { width: auto; }
+.badged { position: relative; }
+.badge-slot { position: absolute; top: 2px; right: 2px; gap: 1px; pointer-events: none; }
+.badge-slot .act i { width: .5rem; height: .5rem; font-size: .42rem; }
+.badge-slot .act.working i { width: .55rem; height: .55rem; border-width: 1.5px; }
+.badge-slot .act.paused, .badge-slot .act b { display: none; }
+.thread-list .activity-slot.lead { justify-content: center; min-width: 1.5rem; }
+.thread-row:has(.act.error) { --attention: var(--danger); }
+.threads.attention.failed::after { background: var(--danger); border-radius: 2px; }
+/* czat ściśnięty między wątkiem a kolumną: tytuł ważniejszy, a te same znaki widać w kolumnie */
+[data-view="full"].with-side.with-threads main > .bar .title + .activity-slot { display: none; }
+@container (max-width: 360px) { .bar .title + .activity-slot { display: none; } }

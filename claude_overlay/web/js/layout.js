@@ -59,6 +59,7 @@ export function panels({ app, view, keys, frame = () => app, narrow = { sidebar:
       button.classList.toggle("on", columnOpen());
       button.classList.toggle("busy", state.threads.some((t) => t.active));
       button.classList.toggle("attention", waiting);
+      button.classList.toggle("failed", state.threads.some((t) => t.attention === "error"));
       button.classList.toggle("unread", !waiting && state.threads.some((t) => t.unread));
       button.setAttribute("aria-pressed", String(columnOpen()));
     }

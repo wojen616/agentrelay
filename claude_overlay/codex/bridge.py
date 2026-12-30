@@ -76,7 +76,7 @@ class Bridge:
     name = NAME
 
     def __init__(self, service: CodexService, conversation: str, ask):
-        self.service, self.conversation, self.ask = service, conversation, ask  # ask(tool, detail) → zgoda
+        self.service, self.conversation, self.ask = service, conversation, ask  # ask(tool, detail, always) → zgoda
         self.delegated = 0
 
     async def handle(self, message: dict) -> dict:
@@ -180,9 +180,10 @@ class Bridge:
         task = self.service.db.task(task_id)
         roots = self._defaults()[1]
         trusted = self.service.config["codex.autonomy"] == "autonomous" and any(Path(task["repo"]).is_relative_to(r) or Path(r).is_relative_to(task["repo"]) for r in roots)
-        if not trusted:
+        tasks = self.service.tasks
+        if not trusted and task_id not in tasks.full:
             detail = "\n".join([task["repo"], state["stat"], *(f"{f['status']} {f['path']}" for f in state["files"])])
-            if not await self.ask("codex_integrate", detail):
+            if not await self.ask("codex_integrate", detail, lambda: tasks.allow_all(task_id)):
                 raise ValueError(tr("codex.rejected"))
         # Ta odpowiedź sama pisze w tym folderze, więc nie liczy się jako zajętość: integruje ją właśnie ona.
         files = await asyncio.to_thread(isolation.apply, task["repo"], task["worktree"], task["base"], task["spec"]["files"])

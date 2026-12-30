@@ -243,7 +243,7 @@ class Window(QWidget):
 
     def send(self, name: str, payload: Any) -> None:
         if not self.ready:  # strona się ładuje: polecenia czekają, stan i tak pobierze sama
-            if name in ("new_chat", "harvest", "shot", "look", "search", "toast", "codex_prefill", "claude_prefill", "codex_activity", "goto_thread"):
+            if name in ("new_chat", "harvest", "shot", "look", "search", "toast", "codex_prefill", "claude_prefill", "panel_shot", "codex_activity", "goto_thread"):
                 self.backlog.append((name, payload))
             return
         self.bridge.event.emit(name, json.dumps(payload, ensure_ascii=False))

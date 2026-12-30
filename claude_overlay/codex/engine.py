@@ -6,7 +6,6 @@ Historia jest osobna (`conversations.module='codex'`), a silnik widzi ją przez 
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,7 +14,7 @@ from ..i18n import language, tr
 from ..providers.base import Request, Turn
 from ..services import dispatch, look
 from ..services.engine import THREAD_NOTE, Engine
-from . import context
+from . import context, prompts
 from .provider import CodexProvider, CodexRequest
 from .runner import Policy
 
@@ -24,25 +23,29 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 CHAT_NOTE = ("Jesteś rozmówcą i konsultantem w nakładce na pulpicie. W tej rozmowie nie masz narzędzi: nie modyfikujesz plików, nie uruchamiasz "
-             "poleceń i nie zaczynasz implementacji. Jeśli użytkownik chce pracy na plikach, zaproponuj tryb Worker albo przekazanie zadania Claude.")
+             "poleceń i nie zaczynasz implementacji. "
+             "Gotowe zlecenie dla Claude umieszczaj w bloku ```prompt … ```; jeśli samo zawiera bloki kodu, otwórz i zamknij je czterema apostrofami (````prompt).")
+# Rozpoznanie intencji należy do modelu; aplikacja pokazuje tylko pytanie z przyciskami. Tylko tryb Chat.
+WORKER_NOTE = ("Gdy ostatnia wiadomość użytkownika zleca wykonanie pracy, która wymaga plików, terminala, Gita, instalacji albo implementacji, "
+               "odpowiedz najwyżej dwoma zdaniami, co zrobi Worker, i zakończ odpowiedź osobną, ostatnią linią <tryb_worker operacja=\"write\"/> "
+               "(operacja: read, gdy wystarczy czytać pliki; test, gdy trzeba uruchamiać polecenia bez zmian w kodzie; write, gdy trzeba coś zmienić). "
+               "Aplikacja sama zapyta wtedy użytkownika o przełączenie i przeniesie jego wiadomość, więc nie przepisuj jej i nie pytaj o to. "
+               "Oceniaj zamiar, a nie słowa: pytania, wyjaśnienia, porady, omawianie kodu z rozmowy, pisanie promptu i wzmianki o takich operacjach "
+               "nie są zleceniem i nie dostają znacznika.")
 WORKSHOP_NOTE = (f"{CHAT_NOTE} Pracujesz w Prompt Workshop: razem z użytkownikiem dopracowujesz zlecenie dla Claude (asystenta, który wykona pracę). "
                  "Wykrywaj sprzeczności i brakujące informacje, oceniaj wykonalność, proponuj etapy i kryteria ukończenia, pilnuj, żeby kontekst był "
-                 "zwięzły. Gdy przedstawiasz gotową lub poprawioną wersję zlecenia, umieść ją w całości w bloku ```prompt … ``` (dokładnie jednym). "
+                 "zwięzły. Gdy przedstawiasz gotową lub poprawioną wersję zlecenia, umieść ją w całości w jednym bloku prompt. "
                  "Pytania i komentarze pisz poza blokiem.")
 REFINE = {"improve": "Popraw poniższy prompt: doprecyzuj cele, usuń sprzeczności, dodaj brakujące kryteria ukończenia.",
           "shorten": "Skróć poniższy prompt bez utraty wymagań.",
           "expand": "Rozbuduj poniższy prompt: etapy, przypadki brzegowe, kryteria ukończenia."}
-PROMPT_BLOCK = re.compile(r"^(`{3,})prompt[^\n]*\n(.*)\n\1[ \t]*$", re.MULTILINE | re.DOTALL)
 # Wątki Codexa to rozmowy, więc nie mają narzędzi: zlecanie im pracy na plikach byłoby atrapą.
 DELEGATION_PROMPT = dispatch.PROMPT.replace(
     "Każde zadanie (praca na plikach, polecenia, szukanie, dłuższe opracowanie)", "Każde większe zadanie (dłuższe opracowanie, analiza, osobne zagadnienie)"
 ) + " Ani Ty, ani wątki nie macie tu dostępu do plików i poleceń: pracę na plikach zaproponuj w trybie Worker, zamiast zlecać ją wątkowi."
 
 
-def extract_prompt(text: str) -> str:
-    """Ostatni blok ```prompt z odpowiedzi; czterema apostrofami model może objąć prompt z kodem w środku."""
-    found = list(PROMPT_BLOCK.finditer(text))
-    return found[-1][2].strip() if found else ""
+extract_prompt = prompts.last  # ostatni prompt z odpowiedzi trafia do edytora warsztatu
 
 
 class CodexEngine(Engine):
@@ -129,7 +132,7 @@ class CodexEngine(Engine):
                 text = f"{dispatch.task_note() if conv['task'] else THREAD_NOTE}\n\n{text}"
             turns.append(Turn("user", text, current["attachments"]))
 
-        developer = [WORKSHOP_NOTE if conv["mode"] == "workshop" else CHAT_NOTE]
+        developer = [WORKSHOP_NOTE] if conv["mode"] == "workshop" else [CHAT_NOTE, WORKER_NOTE]
         files, folder = [], ""
         if conv["project_id"]:
             project = store.project(conv["project_id"])
@@ -160,7 +163,7 @@ class CodexEngine(Engine):
         try:
             store = self.store
             reply, conv = store.message(mid), store.conversation(cid)
-            if reply["status"] == "done" and conv["mode"] == "workshop" and (prompt := extract_prompt(reply["text"])):
+            if reply["status"] == "done" and conv["mode"] == "workshop" and (prompt := prompts.last(reply["text"])):
                 self.service.db.save_prompt(conv["prompt"], cid)
                 store.set_fields(cid, prompt=prompt)
                 self.service.db.save_prompt(prompt, cid)

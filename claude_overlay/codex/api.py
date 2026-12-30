@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from ..config import PAD_ACTIONS
 from ..i18n import tr
+from ..services import handoff  # noqa: F401  (rejestruje metody „handoff.*”)
 from ..services.api import MODES, Scope, lists, rpc
 from . import context
 from .client import CodexError
@@ -185,11 +186,11 @@ def prompt_delete(app: App, id: str) -> None:
 
 
 # ---- zadania i panel agentów ---------------------------------------------------
-def _summary(task: dict) -> dict:
+def _summary(app: App, task: dict) -> dict:
     spec = task["spec"]
     return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at")},
-            "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
+            "full_access": task["id"] in app.codex.tasks.full, "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
 
 
 @rpc("codex.tasks")
@@ -205,7 +206,7 @@ def tasks(app: App) -> dict:
         claude.append({"id": cid, "title": conv["title"], "thread_of": conv["thread_of"], "stage": app.engine.stages.get(cid, ""),
                        "asking": bool(asking), "since": app.engine.started.get(cid)})
     asks = {tid: entry[0] for tid, entry in s.tasks.asks.items()}
-    return {"tasks": [{**_summary(t), "ask": asks.get(t["id"])} for t in s.db.tasks(limit=100)], "claude": claude, "paused": s.tasks.paused,
+    return {"tasks": [{**_summary(app, t), "ask": asks.get(t["id"])} for t in s.db.tasks(limit=100)], "claude": claude, "paused": s.tasks.paused,
             "usage": s.usage_data, "active": s.active_module}
 
 
@@ -216,7 +217,7 @@ def task(app: App, id: str) -> dict:
     messages = s.db.messages(row["chat_id"]) if row["chat_id"] else []
     reply = next((m for m in reversed(messages) if m["role"] == "assistant"), None)
     tokens = s.db.chat(row["chat_id"])["tokens"] if row["chat_id"] else None
-    return {**_summary(row), "sent": row["sent"], "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
+    return {**_summary(app, row), "instructions": row["instructions"], "sent": row["sent"], "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
             "branch": row["branch"], "output": reply and {k: reply[k] for k in ("text", "thinking", "ops", "status")},
             "ask": s.tasks.asks[id][0] if id in s.tasks.asks else None}
 
@@ -226,18 +227,53 @@ def task_folder(app: App) -> dict | None:
     return app.desktop.pick_directory(tr("files.work_folder"), app.config["codex.workdir"] or str(Path.home()))
 
 
+def _attachments(app: App, ids: list) -> list[dict]:
+    rows = [app.store.attachment(str(a)) for a in ids]
+    if any(a["kind"] == "pdf" for a in rows):
+        raise ValueError(tr("codex.no_pdf"))
+    return rows
+
+
+@rpc("codex.handover_context")
+def handover_context(app: App, id: str, message: str) -> str:
+    """Rozmowa sprzed wiadomości przenoszonej z Chat do Workera. Trafia do pola kontekstu zadania, więc widać ją w podglądzie."""
+    store = scope(app).store
+    conv = store.conversation(id)
+    if store.message(message)["conversation_id"] != id:
+        raise ValueError(tr("common.bad_message"))
+    chain = store.thread(id, message)[:-1]
+    if conv["thread_of"]:
+        chain = store.thread(conv["thread_of"], conv["anchor_id"]) + chain
+    lines = []
+    for m in chain:
+        text = context.WORKER_MARK.sub("", m["text"]).strip()
+        if m["attachments"]:
+            text += f" [załączniki: {', '.join(a['name'] for a in m['attachments'])}]"
+        if text:
+            lines.append(f"{'Użytkownik' if m['role'] == 'user' else 'Codex'}: {text.strip()}")
+    joined = "\n\n".join(lines)  # przy długiej rozmowie liczy się jej koniec
+    return joined if len(joined) <= context.LIMIT else "[…obcięte]\n" + joined[-context.LIMIT:]
+
+
 @rpc("codex.task_create")
 def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder: str = "", project_id: str | None = None,
-                conversation_id: str | None = None) -> dict:
-    """`folder`: token z natywnego dialogu; bez niego folder projektu albo domyślny katalog modułu."""
+                conversation_id: str | None = None, source_chat: str | None = None) -> dict:
+    """Katalog: `folder` (token z natywnego dialogu), katalog rozmowy `source_chat`, folder projektu, domyślny katalog modułu.
+
+    Tę samą kolejność pokazuje przycisk folderu w edytorze. `source_chat` w odróżnieniu od `conversation_id` nie wiąże
+    zadania z rozmową (raport trafiałby do niej przez silnik Claude).
+    """
     spec = {k: v for k, v in spec.items() if k != "cwd"}
+    spec["attachments"] = [a["id"] for a in _attachments(app, spec.get("attachments") or [])]
     cwd = app.desktop.take_paths(folder)[0] if folder else ""
+    if not cwd and source_chat:
+        cwd = scope(app).store.conversation(source_chat)["cwd"]
     if not cwd and project_id:
         cwd = app.store.project(project_id)["folder"]
     if not cwd and (spec.get("kind") not in ("consult", "plan") or spec.get("operation", "read") != "read"):
         cwd = app.config["codex.workdir"]
     row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id)
-    return _summary(row)
+    return _summary(app, row)
 
 
 @rpc("codex.task_preview")
@@ -245,19 +281,31 @@ def task_preview(app: App, spec: dict, title: str = "", project_id: str | None =
     """Co zostanie przekazane do OpenAI, zanim zadanie powstanie."""
     project = app.store.project(project_id) if project_id else None
     fields = {k: str(spec.get(k) or "") for k in ("goal", "description", "context", "constraints", "criteria", "output")}
-    spec = {**fields, "operation": spec.get("operation", "read"), "kind": spec.get("kind", "analyze"), "files": spec.get("files") or []}
+    names = [a["name"] for a in _attachments(app, spec.get("attachments") or [])]
+    spec = {**fields, "operation": spec.get("operation", "read"), "kind": spec.get("kind", "analyze"), "files": spec.get("files") or [],
+            "attachment_names": names}
     return context.build(title or fields["goal"][:60], spec, project, [], app.config["codex.context"],
                          spec["operation"] != "read" and app.config["codex.isolation"] == "worktree")
 
 
 @rpc("codex.task_approve")
-def task_approve(app: App, id: str, remember: bool = False) -> None:
-    app.codex.tasks.approve(id, remember)
+def task_approve(app: App, id: str, remember: bool = False, everything: bool = False, ask: str | None = None) -> None:
+    app.codex.tasks.approve(id, remember, everything, ask)
 
 
 @rpc("codex.task_reject")
-def task_reject(app: App, id: str) -> None:
-    app.codex.tasks.reject(id)
+def task_reject(app: App, id: str, ask: str | None = None) -> None:
+    app.codex.tasks.reject(id, ask)
+
+
+@rpc("codex.task_revoke")
+def task_revoke(app: App, id: str) -> None:
+    app.codex.tasks.revoke(id)
+
+
+@rpc("codex.task_interject")
+def task_interject(app: App, id: str, text: str) -> None:
+    app.codex.tasks.interject(id, text)
 
 
 @rpc("codex.task_cancel")
@@ -301,7 +349,7 @@ def review_message(app: App, conversation: str, message: str) -> dict:
     cwd = app.store.project(project_id)["folder"] if project_id else app.config["codex.workdir"]
     spec = {"goal": tr("codex.review_goal"), "kind": "review", "operation": "read", "context": context.clip(m["text"], 40_000),
             "cwd": cwd if cwd and Path(cwd).is_dir() else ""}
-    return _summary(app.codex.tasks.create(tr("codex.review_title"), spec, "user", 0, conversation, project_id=project_id))
+    return _summary(app, app.codex.tasks.create(tr("codex.review_title"), spec, "user", 0, conversation, project_id=project_id))
 
 
 @rpc("codex.show_task", gui=True)

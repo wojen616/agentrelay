@@ -282,9 +282,9 @@ def approve_review_and_apply_in_the_dashboard():
     codex("document.querySelector('header [aria-label=\"Aktywność agentów\"]').click()")
     tell("[...document.querySelectorAll('.dashboard .task-row.approval')].length === 1", "zadanie czeka na zgodę")
     codex("document.querySelector('.dashboard .task-row.approval').click()")
-    tell("[...document.querySelectorAll('.dashboard .task-detail button')].some(b => b.textContent === 'Zezwól')", "przycisk zgody")
+    tell("[...document.querySelectorAll('.dashboard .task-detail button')].some(b => b.textContent === 'Zezwól jednorazowo')", "przycisk zgody")
     h.picture("codex-zgoda")
-    codex("[...document.querySelectorAll('.dashboard .task-detail button')].find(b => b.textContent === 'Zezwól').click()")
+    codex("[...document.querySelectorAll('.dashboard .task-detail button')].find(b => b.textContent === 'Zezwól jednorazowo').click()")
     tell("[...document.querySelectorAll('.dashboard .task-detail button')].some(b => b.textContent === 'Przejrzyj zmiany')", "zmiany do przejrzenia")
     assert not (folder / "wynik.txt").exists()
     codex("[...document.querySelectorAll('.dashboard .task-detail button')].find(b => b.textContent === 'Przejrzyj zmiany').click()")
@@ -294,6 +294,55 @@ def approve_review_and_apply_in_the_dashboard():
     h.until(lambda: (folder / "wynik.txt").exists(), "scalenie")
     h.input.key("esc")
     h.spin(.3)
+
+
+def worker_takes_instructions_and_full_access():
+    h.app.show_codex()
+    codex("[...document.querySelectorAll('.modes .tab')].find(t => t.textContent === 'Worker').click()")
+    say("codex", "ZGODA CZEKAJ:dalej-e2e")
+    tell("document.querySelectorAll('.task-view .approval button').length === 3", "widok zadania z pytaniem o zgodę")
+    tell("[...document.querySelectorAll('.task-view .approval button')].map(b => b.textContent).join('|') === "
+         "'Odrzuć|Zezwól na wszystko w tej rozmowie|Zezwól jednorazowo'", "trzy odpowiedzi")
+    tell("document.querySelector('.task-foot .task-composer textarea')", "pole instrukcji")
+    h.picture("codex-worker-zgoda")
+    codex("document.querySelector('.task-view .approval .everything').click()")
+    tell("document.querySelector('.task-view .consent') && !document.querySelector('.task-view .approval')", "wskaźnik pełnej zgody")
+    tell("document.querySelector('.sidebar .task-row .consent-mark')", "znak na liście zadań")
+    tid = next(iter(h.app.codex.tasks.running))
+    write = lambda text: codex(f"(() => {{ const t = document.querySelector('.task-composer textarea'); t.focus(); t.value = {text!r}; "
+                               "t.dispatchEvent(new Event('input')); })()")
+    for number, text in enumerate(("pierwsza uwaga", "druga uwaga"), 1):
+        write(text)
+        codex("document.querySelector('.task-composer .send').click()")
+        tell(f"document.querySelectorAll('.task-view .instructions li.sent').length === {number}", "instrukcja przekazana")
+    tell("document.querySelector('.task-composer textarea').value === ''", "puste pole po wysłaniu")
+    h.picture("codex-worker-instrukcje")
+    write("jeszcze nie wysłane")
+    codex("document.querySelector('.task-view .consent .revoke').click()")  # przerysowanie widoku
+    tell("!document.querySelector('.task-view .consent')", "cofnięta zgoda")
+    tell("document.activeElement.value === 'jeszcze nie wysłane'", "tekst i kursor zostają")
+    assert tid not in h.app.codex.tasks.full
+    h.app.codex.tasks.allow_all(tid)
+    codex("document.querySelector('header [aria-label=\"Nowa rozmowa\"]').click()")
+    tell("!document.querySelector('.task-composer') && !document.querySelector('.composer').hidden", "powrót do edytora")
+    h.app.windows.minimize_codex()
+    h.spin(.5)
+    h.app.show_codex()
+    codex("document.querySelector('.sidebar .task-row.running').click()")
+    tell("document.querySelector('.task-view .consent') && document.querySelector('.task-composer textarea').value === 'jeszcze nie wysłane'",
+         "zgoda i szkic po powrocie")
+    write("")
+    (Path(h.app.codex.info["path"]).parent / "dalej-e2e").write_text("")
+    h.until(lambda: h.app.codex.db.task(tid)["status"] == "completed", "koniec zadania")
+    tell("!document.querySelector('.task-composer')", "skończone zadanie nie ma pola")
+    codex("document.querySelector('header [aria-label=\"Nowa rozmowa\"]').click()")
+    say("codex", "CZEKAJ:nigdy")
+    tell("document.querySelector('.task-composer .stop-task:not([hidden])')", "przycisk zatrzymania")
+    tid = next(iter(h.app.codex.tasks.running))
+    codex("document.querySelector('.task-composer .stop-task').click()")
+    h.until(lambda: h.app.codex.db.task(tid)["status"] == "cancelled", "zatrzymane")
+    codex("document.querySelector('header [aria-label=\"Nowa rozmowa\"]').click()")
+    codex("[...document.querySelectorAll('.modes .tab')].find(t => t.textContent === 'Chat').click()")
 
 
 def overlay_keeps_codex_in_the_menu():

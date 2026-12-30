@@ -5,7 +5,10 @@ import { render } from "./markdown.js";
 import { messageActions, selected, showTask, toClaude } from "./codexLink.js";
 import { codex, logo } from "./flavor.js";
 import { call, emit, on } from "./rpc.js";
+import { PROMPT_HINT, insertIntoClaude, promptBody } from "./handoff.js";
 import { open, setting, state, ready, threadNote } from "./state.js";
+import { activity, slot } from "./activity.js";
+import { clean, declinedOffer, offerCard, offered } from "./workerOffer.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -42,10 +45,11 @@ export class Chat {
     new ResizeObserver(() => { if (this.follow) this.toBottom(); }).observe(this.list);
     pane.on("chat", ({ changed }) => { if (changed) { this.nodes.clear(); this.list.replaceChildren(); this.follow = true; this.phase = null; } this.draw(); });
     pane.on("stream", (m) => this.onStream(m.id));
-    on("phase", (p) => { if (p.conversation === this.pane.id) { this.phase = p.text; this.drawStatus(p.message); } });
-    on("ask", (a) => { if (a.conversation === this.pane.id) { this.pane.ask = a.id ? a : null; this.drawStatus(a.message); if (this.follow) this.toBottom(); } });
-    on("generation", (g) => { if (g.conversation === pane.id && g.state === "started") this.phase = null; });
-    on("notice", (n) => { if (n.conversation === this.pane.id) toast(n.text); });
+    const at = (name) => pane.channel + name;
+    on(at("phase"), (p) => { if (p.conversation === this.pane.id) { this.phase = p.text; this.drawStatus(p.message); } });
+    on(at("ask"), (a) => { if (a.conversation === this.pane.id) { this.pane.ask = a.id ? a : null; this.drawStatus(a.message); if (this.follow) this.toBottom(); } });
+    on(at("generation"), (g) => { if (g.conversation === pane.id && g.state === "started") this.phase = null; });
+    on(at("notice"), (n) => { if (n.conversation === this.pane.id) toast(n.text); });
   }
 
   onScroll() {
@@ -84,6 +88,7 @@ export class Chat {
   }
 
   empty() {
+    if (this.pane.panel) return h("div.empty", h("img", { src: "co://app/codex.svg", alt: "" }), h("p", state.codex?.active ? tr(`dock.intro_${this.pane.mode()}`) : tr("codex.unavailable")));
     if (!this.pane.main) return h("div.empty", h("h1", tr("common.thread")), h("p", tr("chat.thread_intro")));
     const project = state.lists.projects.find((p) => p.id === this.pane.pending.project_id);
     const mode = setting("codex.mode") === "worker" ? "worker" : this.pane.mode();
@@ -106,23 +111,26 @@ export class Chat {
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
     node.el = h("article.message", { class: [m.role, ["report", "relay", "codex"].includes(m.kind) && "report"].filter(Boolean).join(" "), tabindex: 0,
-      "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "codex" ? tr("codex.result") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : codex ? tr("codex.reply") : tr("chat.claude_reply"), "data-id": m.id },
+      "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "codex" ? tr("codex.result") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : this.pane.isCodex ? tr("codex.reply") : tr("chat.claude_reply"), "data-id": m.id },
       node.think, node.files, node.body, node.status, node.threads, node.tools);
     return node;
   }
 
   update(node, m, last) {
     this.setText(node, m.role, m.text);
+    if (this.pane.isCodex && m.role === "assistant" && m.status !== "streaming" && PROMPT_HINT.test(m.text)) promptBody(this, node, m);
     node.thinking = m.thinking;
     node.think.hidden = hideThinking(node.thinking);
-    const threads = this.pane.threads.filter((t) => t.anchor_id === m.id);
-    const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id, this.pane.wait]);
+    const threads = this.pane.panel ? [] : this.pane.threads.filter((t) => t.anchor_id === m.id);
+    node.offer = codex && !this.pane.panel && last && m.role === "assistant" && m.kind === "normal" && m.status === "done" && !declinedOffer(m.id)
+      && this.pane.mode() === "chat" && !(this.pane.main && setting("codex.mode") === "worker") && offered(m.text) !== null;
+    const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id, this.pane.wait, node.offer]);
     if (signature === node.signature) return;
     node.signature = signature;
     node.message = m;
     node.files.replaceChildren(...m.attachments.map((a) => attachmentCard(a)));
     const link = (t) => h("button.thread-link", { type: "button", onclick: () => emit("open-thread", { id: t.id }) },
-      t.active ? h("span.pulse") : icon(t.done ? "check" : "thread"), h("span.grow", t.title || tr("common.thread")), h("small", { class: t.attention ? "attention" : "" }, threadNote(t)));
+      slot(() => activity.threads[t.id], { fallback: icon(t.done ? "check" : "thread") }), h("span.grow", t.title || tr("common.thread")), h("small", { class: t.attention ? "attention" : "" }, threadNote(t)));
     const done = threads.filter((t) => t.done);
     const group = done.length ? h("details.thread-done", { open: node.doneOpen }, h("summary", icon("right"), tr("thread.done_group", { count: done.length })), h("div.thread-links", done.map(link))) : null;
     group?.addEventListener("toggle", () => { node.doneOpen = group.open; });
@@ -136,8 +144,9 @@ export class Chat {
   setText(node, role, text) {
     if (node.text === text) return;
     node.text = text;
+    if (node.prompts) { node.prompts = null; node.body.replaceChildren(); node.body._blocks = null; }
     if (role === "user") node.body.textContent = text;
-    else render(node.body, text);
+    else render(node.body, this.pane.isCodex ? clean(text) : text);
     node.body.hidden = !text;
   }
 
@@ -154,25 +163,27 @@ export class Chat {
       parts.push(this.waitCard(this.pane.wait));
     } else if (m.error) {
       parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message, m.error.request_id && h("small", tr("chat.request_id", { id: m.error.request_id })))));
-      if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", codex ? "codex" : "claude") }, tr("chat.connection_settings")));
+      if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", this.pane.isCodex ? "codex" : "claude") }, tr("chat.connection_settings")));
     } else if (m.status === "stopped") parts.push(tr("chat.stopped"));
     else if (m.status === "interrupted") parts.push(tr("chat.interrupted"));
     else if (m.stop_reason === "max_tokens") parts.push(tr("chat.max_tokens"));
     else if (m.stop_reason === "model_context_window_exceeded") parts.push(tr("chat.context_full"));
+    if (node.offer) parts.push(offerCard(this.pane, m, () => this.draw()));
     node.status.replaceChildren(...parts);
     node.status.hidden = !parts.length;
   }
 
   /** Pytanie o zgodę. Żaden przycisk nie dostaje fokusu, żeby Enter z pisania niczego nie zatwierdził. */
   askCard(a) {
-    const answer = (label, decision, cls = "") => h("button.button", { type: "button", class: cls, onclick: act(() => call("chat.answer", { id: a.conversation, ask: a.id, decision })) }, label);
+    const answer = (label, decision, cls = "") => h("button.button", { type: "button", class: cls, onclick: act(() => this.pane.call("chat.answer", { id: a.conversation, ask: a.id, decision })) }, label);
+    const names = a.tool.startsWith("codex_") ? ["codex.ask_deny", "codex.ask_all", "codex.ask_once"] : ["ask.deny", "ask.always", "ask.allow"];
     return h("div.approval", { role: "alert" }, h("b", TOOLS[a.tool] ?? tr("ask.other", { tool: a.tool })), h("pre", { tabindex: 0 }, a.detail),
-      h("div.actions", answer(tr("ask.deny"), "deny"), answer(tr("ask.always"), "always"), answer(tr("ask.allow"), "allow", "primary")));
+      h("div.actions", answer(tr(names[0]), "deny"), answer(tr(names[1]), "always"), answer(tr(names[2]), "allow", "primary")));
   }
 
   /** Praca wstrzymana przez limit: kiedy ruszy sama i jak nią sterować. */
   waitCard(w) {
-    const id = this.pane.id, button = (label, method, cls = "") => h("button.button.small", { type: "button", class: cls, onclick: act(() => call(method, { id })) }, label);
+    const id = this.pane.id, button = (label, method, cls = "") => h("button.button.small", { type: "button", class: cls, onclick: act(() => this.pane.call(method, { id })) }, label);
     const key = !w.resume_at ? "wait.paused" : { limit: "wait.auto", unknown: "wait.unknown", retry: "wait.retry" }[w.reason];
     return h("div.approval.limit-wait", { role: "status" }, h("span", tr(key, { when: w.resume_at ? time(w.resume_at) : "" })),
       h("div.actions", w.resume_at ? button(tr("wait.cancel"), "chat.cancel_wait") : null, button(tr("wait.now"), "chat.resume_now", "primary")));
@@ -182,27 +193,28 @@ export class Chat {
     const cid = this.pane.id, items = [];
     if (m.variants.length > 1) {
       const at = m.variants.indexOf(m.id);
-      const go = (i) => act(() => call("chat.variant", { id: cid, message: m.variants[i] }));
+      const go = (i) => act(() => this.pane.call("chat.variant", { id: cid, message: m.variants[i] }));
       items.push(h("span.variants", iconButton("left", tr("chat.prev_variant"), go(at - 1), at ? "" : "off"), `${at + 1}/${m.variants.length}`,
         iconButton("right", tr("chat.next_variant"), go(at + 1), at < m.variants.length - 1 ? "" : "off")));
     }
     if (m.status !== "streaming") {
-      items.push(iconButton("copy", tr("common.copy"), act(async () => { await call("clipboard.write", { text: m.text }); toast(tr("common.copied")); })));
+      items.push(iconButton("copy", tr("common.copy"), act(async () => { await call("clipboard.write", { text: this.pane.isCodex ? clean(m.text) : m.text }); toast(tr("common.copied")); })));
       if (m.role === "user") items.push(iconButton("edit", tr("common.edit"), () => this.pane.emit("edit", m)));
       else {
         if (m.kind === "codex") items.push(h("button.button.small", { type: "button", onclick: () => showTask(m.ref) }, icon("codex"), tr("codex.open_task")));
         else if (m.kind === "report" || m.kind === "relay") {
           if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), tr("common.open_thread")));
-        } else items.push(iconButton("retry", tr("chat.retry"), act(() => call("chat.retry", { id: cid, message: m.id }))));
+        } else items.push(iconButton("retry", tr("chat.retry"), act(() => this.pane.call("chat.retry", { id: cid, message: m.id }))));
         // Zaznaczony kawałek odpowiedzi idzie zamiast całości.
-        if (codex && m.text) items.push(h("button.button.small", { type: "button", onmousedown: (e) => e.preventDefault(), onclick: act(() => toClaude(selected(m.id) || m.text, [])) }, tr("codex.send_to_claude")));
+        if (this.pane.isCodex && m.text) items.push(h("button.button.small", { type: "button", onmousedown: (e) => e.preventDefault(),
+          onclick: act(() => this.pane.panel ? insertIntoClaude({ text: selected(m.id) || clean(m.text) }) : toClaude(selected(m.id) || clean(m.text), [])) }, tr("codex.send_to_claude")));
         const unfinished = ["stopped", "interrupted", "error"].includes(m.status) || m.stop_reason === "max_tokens";
-        if (last && unfinished && m.text && this.pane.wait?.message !== m.id) items.push(h("button.button.small", { type: "button", onclick: act(() => call("chat.continue", { id: cid })) }, icon("play"), tr("chat.continue")));
+        if (last && unfinished && m.text && this.pane.wait?.message !== m.id) items.push(h("button.button.small", { type: "button", onclick: act(() => this.pane.call("chat.continue", { id: cid })) }, icon("play"), tr("chat.continue")));
       }
       items.push(iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
         this.pane.main && { icon: "thread", label: tr("chat.reply_in_thread"), run: () => emit("new-thread", m.id) },
-        this.pane.main && { icon: "branch", label: tr("chat.duplicate_upto"), run: async () => open((await call("chat.duplicate", { id: cid, upto: m.id })).id) },
-        ...messageActions(cid, m, this.pane.projectId()),
+        this.pane.main && { icon: "branch", label: tr("chat.duplicate_upto"), run: async () => open((await this.pane.call("chat.duplicate", { id: cid, upto: m.id })).id) },
+        ...messageActions(cid, m, this.pane.projectId(), this.pane),
         m.usage && { icon: "info", label: `${m.model}`, note: `${number((m.usage.input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0) + (m.usage.cache_creation_input_tokens ?? 0))} → ${number(m.usage.output_tokens ?? 0)} ${tr("chat.tokens")}`, disabled: true },
         { icon: "info", label: time(m.created_at), disabled: true },
       ])));

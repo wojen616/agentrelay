@@ -8,11 +8,11 @@ from typing import Any
 from ..core.store import Store, auto_title, new_id
 from ..i18n import tr
 
-JSON_FIELDS = {"ops": list, "error": None, "usage": None, "attachments": list, "draft": dict, "tokens": None, "spec": dict, "result": None}
+JSON_FIELDS = {"ops": list, "error": None, "usage": None, "attachments": list, "draft": dict, "tokens": None, "spec": dict, "result": None, "instructions": list}
 CHAT_FIELDS = {"title", "thread_id", "project_id", "cwd", "model", "effort", "pinned", "draft", "prompt", "tokens", "kind"}
 MESSAGE_FIELDS = {"turn_id", "text", "thinking", "ops", "status", "error", "model", "effort", "usage"}
 TASK_FIELDS = {"status", "stage", "sent", "result", "error", "chat_id", "repo", "worktree", "branch", "base", "integration",
-               "model", "usage", "attempts", "delivered", "resume_at", "started_at", "finished_at", "priority", "spec"}
+               "model", "usage", "attempts", "delivered", "resume_at", "started_at", "finished_at", "priority", "spec", "instructions"}
 UNFINISHED = ("queued", "running", "approval", "rate_limited")
 
 
@@ -43,6 +43,9 @@ class CodexStore:
         """Po zamknięciu lub awarii: odpowiedzi w toku są przerwane, a zadania w toku nieudane (można je ponowić)."""
         with self.store.tx() as con:
             con.execute("UPDATE codex_messages SET status='interrupted' WHERE status='streaming'")
+            for row in con.execute("SELECT id, instructions FROM codex_tasks WHERE status='running' AND instructions IS NOT NULL").fetchall():
+                items = [{**i, "status": "dropped" if i["status"] == "waiting" else i["status"]} for i in json.loads(row["instructions"])]
+                con.execute("UPDATE codex_tasks SET instructions=? WHERE id=?", (json.dumps(items, ensure_ascii=False), row["id"]))
             con.execute("UPDATE codex_tasks SET status='failed', stage='', error=?, finished_at=? WHERE status='running'",
                         (json.dumps({"kind": "restart", "message": tr("codex.task_restart")}, ensure_ascii=False), time.time()))
 

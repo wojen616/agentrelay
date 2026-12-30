@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Atrapa Codex CLI: `--version`, `login status` i podzbiór App Server (JSON-RPC po stdio), bez sieci.
 
-Zachowanie wybierają słowa w prompcie (WOLNO, PADNIJ, LIMIT, ZGODA, ZAPISZ:plik, PROMPT) i pliki obok programu:
-`logged_out`, `limits.json`. Każde zapytanie trafia do `codex_calls.jsonl`.
+Zachowanie wybierają słowa w prompcie (WOLNO, PADNIJ, LIMIT, ZGODA, ZAPISZ:plik, PROMPT, ZAGNIEZDZONY) i pliki obok programu:
+`logged_out`, `limits.json`. Dla zgód i instrukcji: ZGODY (po kolei każdy rodzaj prośby), ROWNOLEGLE (dwie prośby naraz),
+CZEKAJ:plik (tura trwa, aż pojawi się plik obok programu), BEZSTERU (turn/steer jest odrzucane). Każde zapytanie trafia do `codex_calls.jsonl`.
 """
 import json
 import os
@@ -28,6 +29,9 @@ assert args == ["app-server"], args
 lock = threading.Lock()
 answers: dict = {}  # odpowiedzi klienta na nasze prośby
 interrupted: set = set()
+steered: dict = {}  # tury w toku → instrukcje przyjęte przez turn/steer
+closed_to_steer: set = set()
+asked = 9000
 counter = 0
 threads: dict = {}
 
@@ -50,6 +54,36 @@ def limits():
     return {"rateLimits": snapshot, "ordinaryUsageAllowed": spec["primary"] < 100}
 
 
+def ask(method, params):
+    """Prośba serwera; zwraca (numer, czekanie na odpowiedź)."""
+    global asked
+    with lock:
+        asked += 1
+        number = asked
+    answers[number] = event = [threading.Event(), None]
+    send({"id": number, "method": method, "params": params})
+
+    def reply():
+        event[0].wait(20)
+        return json.dumps(event[1], sort_keys=True, separators=(",", ":"))
+    return reply
+
+
+def approvals(base, cwd):
+    common = {**base, "itemId": "x1", "startedAtMs": 0}
+    requests = [
+        ("item/commandExecution/requestApproval", {**common, "command": "make deploy", "cwd": cwd}),
+        ("item/fileChange/requestApproval", {**common, "grantRoot": "/poza"}),
+        ("item/permissions/requestApproval", {**common, "cwd": cwd, "permissions": {"network": {"enabled": True}, "fileSystem": None}}),
+        ("mcpServer/elicitation/request", {**base, "serverName": "narzedzia", "mode": "form", "message": "Uruchomić?",
+                                           "requestedSchema": {"type": "object", "properties": {}}}),
+        ("item/tool/requestUserInput", {**common, "questions": [{"id": "mcp_tool_call_approval_1", "header": "MCP", "question": "Zezwolić?"}]}),
+        ("execCommandApproval", {"conversationId": base["threadId"], "callId": "c", "command": ["rm", "x"], "cwd": cwd}),
+        ("applyPatchApproval", {"conversationId": base["threadId"], "callId": "p", "fileChanges": {"/poza/a": {}}}),
+    ]
+    return "".join(f"{method}={ask(method, params)()} " for method, params in requests)
+
+
 def turn(thread, tid, params):
     text = "\n".join(i.get("text", "") for i in params["input"])
     base = {"threadId": thread, "turnId": tid}
@@ -60,12 +94,19 @@ def turn(thread, tid, params):
         return done("failed", {"message": "limit", "codexErrorInfo": "usageLimitExceeded"})
     note("item/reasoning/summaryTextDelta", **base, itemId="r1", summaryIndex=0, delta="Myślę.")
     words = []
+    command = lambda name: ask("item/commandExecution/requestApproval", {**base, "itemId": name, "command": name, "cwd": params["cwd"]})
     if "ZGODA" in text:
-        number = 9000 + int(tid[1:])
-        answers[number] = event = [threading.Event(), None]
-        send({"id": number, "method": "item/commandExecution/requestApproval", "params": {**base, "itemId": "c1", "command": "make deploy", "cwd": params["cwd"]}})
-        event[0].wait(20)
-        words.append(f"decyzja={(event[1] or {}).get('decision')} ")
+        words.append(f"decyzja={json.loads(command('make deploy')()).get('decision')} ")
+    if "ZGODY" in text:
+        words.append(approvals(base, params["cwd"]))
+    if "ROWNOLEGLE" in text:
+        for reply in [command("pierwsze"), command("drugie")]:
+            words.append(f"rownolegle={json.loads(reply()).get('decision')} ")
+    for name in re.findall(r"CZEKAJ:([\w.-]+)", text):
+        for _ in range(600):
+            if tid in interrupted or os.path.exists(os.path.join(here, name)):
+                break
+            time.sleep(.02)
     for name in re.findall(r"ZAPISZ:([\w./-]+)", text):
         path = os.path.join(params["cwd"], name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -80,9 +121,18 @@ def turn(thread, tid, params):
             return done("interrupted")
         note("item/agentMessage/delta", **base, itemId="m1", delta=word)
         time.sleep(.05 if "WOLNO" in text else .01)
+    closed_to_steer.add(tid)
+    words += [f"ster={line} " for line in steered.get(tid, [])]
+    for line in steered.get(tid, []):
+        note("item/agentMessage/delta", **base, itemId="m1", delta=f"ster={line} ")
     final = "".join(words)
+    # Atrapa rozpoznania intencji: znacznik tylko wtedy, gdy rozmowa dostała instrukcję trybu Chat.
+    if "tryb_worker" in (threads.get(thread, {}).get("developerInstructions") or "") and "pokomituj" in text.split("Bieżąca wiadomość:")[-1]:
+        final += '\n\n<tryb_worker operacja="write"/>'
     if "PROMPT" in text:
         final += "\n\n```prompt\nZbuduj moduł X.\n```"
+    if "ZAGNIEZDZONY" in text:
+        final += "\n\nWstęp.\n\n```prompt\nUruchom:\n\n```bash\nmake test\n```\n\nPopraw błędy.\n```\n\nKomentarz po bloku."
     if params.get("outputSchema"):
         final = json.dumps({"summary": "Gotowe: atrapa.", "report": final, "findings": ["jedno"], "tests": [], "errors": [], "next_steps": []}, ensure_ascii=False)
     note("thread/tokenUsage/updated", **base, tokenUsage={"last": {"totalTokens": 120, "inputTokens": 100, "outputTokens": 20},
@@ -121,7 +171,12 @@ def handle(method, params):
         threads[thread] = params
         return {"thread": {"id": thread}}
     if method == "turn/steer":
-        return {"turnId": params["expectedTurnId"]}
+        tid = params["expectedTurnId"]
+        if tid not in steered or tid in closed_to_steer:
+            raise KeyError("no active turn to steer")
+        said = params["input"][0]["text"].split("\n\n", 1)[-1]
+        steered[tid].append(said)
+        return {"turnId": tid}
     if method in ("thread/unsubscribe", "thread/revert"):
         return {}
     if method == "thread/list":
@@ -151,6 +206,8 @@ for line in sys.stdin:
     elif method == "turn/start":
         counter += 1
         tid = f"u{counter}"
+        if "BEZSTERU" not in "".join(i.get("text", "") for i in params["input"]):
+            steered[tid] = []
         send({"id": number, "result": {"turn": {"id": tid}}})
         threading.Thread(target=turn, args=(params["threadId"], tid, params), daemon=True).start()
     else:

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 ACTIVE_SETTINGS = {"codex.enabled", "codex.path", "codex.autodetect"}
-UI_SETTINGS = {"codex.history", "codex.sidebar", "codex.panel", "codex.threads_open", "codex.geometry", "codex.compact_geometry"}  # sam wygląd
+UI_SETTINGS = {"codex.history", "codex.sidebar", "codex.panel", "codex.threads_open", "codex.geometry", "codex.compact_geometry", "codex.claude_panel"}  # sam wygląd
 
 
 class CodexService:
@@ -201,6 +201,10 @@ class CodexService:
     def task_finished(self, task: dict) -> None:
         """Wynik zlecenia z rozmowy Claude trafia do niej jako wiadomość. Nie uruchamia to żadnej odpowiedzi."""
         cid = task["conversation_id"]
+        if cid and task["status"] in ("failed", "blocked") and not self.closing:
+            self.mark_chat(cid, "error")
+        elif cid and task["status"] == "completed" and not self.closing and not getattr(self.app, "watched_chat", lambda _: False)(cid):
+            self.mark_chat(cid, "unread")
         if not cid or task["delivered"] or task["status"] == "cancelled" or self.closing:
             return
         body = (task["result"] or {}).get("summary") or (task["error"] or {}).get("message") or ""
@@ -215,6 +219,22 @@ class CodexService:
             engine._post_reports(cid)
         except KeyError:  # rozmowę usunięto
             engine.reports.pop(cid, None)
+
+    def mark_chat(self, cid: str, mark: str) -> None:
+        """Błąd lub nowy wynik zadania widać na głównym czacie, z którego je zlecono; wątek mógł się już zamknąć.
+        Pusty `mark` zdejmuje oznaczenie."""
+        store = self.app.store
+        try:
+            chat = store.conversation(cid)["thread_of"] or cid
+        except KeyError:  # rozmowę usunięto
+            return
+        if mark == "error":
+            store.mark_error(chat)
+        elif mark == "unread":
+            store.mark_unread(chat)
+        else:
+            store.clear_seen(chat)
+        self.emit("activity_changed", {})
 
     def fetched(self, task: dict) -> None:
         """Claude sam odebrał wynik, więc nie dopisujemy go drugi raz."""

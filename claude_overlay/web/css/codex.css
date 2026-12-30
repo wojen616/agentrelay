@@ -46,6 +46,7 @@
   .workshop .actions { flex-direction: row; flex-wrap: wrap; }
 }
 .worker-bar { display: flex; flex-wrap: wrap; gap: .4rem; padding: .3rem 0; }
+.worker-bar .carried[hidden] { display: none; }
 .composer .folder span { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
 .workshop { width: min(420px, 40vw); flex: none; display: flex; flex-direction: column; gap: .5rem; padding: 8px; border-left: 1px solid rgb(var(--line)); background: rgb(var(--panel)); overflow-y: auto; }
 .workshop .actions { justify-content: flex-start; }
@@ -75,7 +76,11 @@ button.task-row:hover { background: rgb(var(--raised) / .7); }
 .task-row.running .status-dot { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 .task-row.completed .status-dot { background: var(--good); }
 .task-row.failed .status-dot, .task-row.blocked .status-dot { background: var(--danger); }
-.task-row.approval .status-dot, .task-row.rate_limited .status-dot { background: #e0a458; }
+.task-row.approval .status-dot, .task-row.rate_limited .status-dot { background: #e8893a; }
+.task-row:is(.approval, .failed, .blocked) .status-dot { display: grid; place-items: center; width: .85rem; height: .85rem; font: 800 .66rem/1 var(--sans); color: rgb(var(--bg)); }
+.task-row.approval .status-dot::after { content: "?"; }
+.task-row:is(.failed, .blocked) .status-dot { border-radius: 3px; }
+.task-row:is(.failed, .blocked) .status-dot::after { content: "!"; }
 .task-detail { display: grid; gap: .55rem; min-width: 0; -webkit-user-select: text; user-select: text; }
 .task-detail h2 { font-size: 1.05rem; }
 .dashboard .dialog-body { align-content: start; }

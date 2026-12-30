@@ -23,8 +23,11 @@ export function connect() {
 }
 
 // W oknie Codexa te same wywołania trafiają do jego historii i silnika (backend rejestruje je z przedrostkiem „codex.”).
-const SHARED = /^(chat|thread|draft|folder)\.|^(app\.(lists|current|set_current)|data\.export(_pick)?|screen\.(eye|look)|shot\.take)$/;
+const SHARED = /^(chat|thread|draft|folder|activity)\.|^(app\.(lists|current|set_current)|data\.export(_pick)?|screen\.(eye|look)|shot\.take)$/;
 const route = codex ? (method) => (SHARED.test(method) ? `codex.${method}` : method) : (method) => method;
+
+/** Panel „Ask Codex” w oknie Claude woła te same metody co okno Codexa. */
+export const codexCall = (method, args) => call(SHARED.test(method) ? `codex.${method}` : method, args);
 
 /** @returns {Promise<any>} */
 export function call(method, args = {}) {

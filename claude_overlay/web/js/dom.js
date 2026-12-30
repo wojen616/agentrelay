@@ -2,7 +2,7 @@
 import { locale, tr } from "./i18n.js";
 const PATHS = {
   plus: "M12 5v14M5 12h14", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4", close: "M6 6l12 12M18 6L6 18",
-  handoff: "M7 17 17 7M9 7h8v8", send: "M12 19V5M5.5 11.5 12 5l6.5 6.5", stop: "M7 7h10v10H7z", clip: "M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7",
+  handoff: "M7 17 17 7M9 7h8v8", send: "M12 19V5M5.5 11.5 12 5l6.5 6.5", stop: "M7 7h10v10H7z", shield: "M12 3l7 3v5.5c0 4.4-2.9 8-7 9.5-4.1-1.5-7-5.1-7-9.5V6z", clip: "M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7",
   eye: "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",
   camera: "M4 8h3l1.5-2.5h7L17 8h3v11H4zM12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z", paste: "M9 4h6v3H9zM9 5.5H6V20h12V5.5h-3M9 12h6M9 16h4",
   keyboard: "M3 7h18v10H3zM7 10.5h.01M10.3 10.5h.01M13.6 10.5h.01M17 10.5h.01M8 14h8", settings: "M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4M4 12h16",
@@ -90,7 +90,7 @@ export function menu(anchor, items) {
   const entry = (item) => h("button.menu-item", {
     type: "button", role: "menuitem", class: item.danger ? "danger" : "", disabled: !!item.disabled,
     onclick: () => { close(); act(item.run)(); },
-  }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), item.checked ? icon("check") : null, item.note ? h("small", item.note) : null);
+  }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), item.mark, item.checked ? icon("check") : null, item.note ? h("small", item.note) : null);
   for (const item of items.filter(Boolean)) el.append(item === "-" ? h("hr") : entry(item));
   const close = push(shade);
   layers.at(-1).close = close;

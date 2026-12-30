@@ -72,6 +72,8 @@ class State:
     status: str = "streaming"
     error: dict | None = None
     injected: list[str] = field(default_factory=list)  # wtrącenia przyjęte przez Codexa, jeszcze nie pokazane
+    asking: int = 0  # prośby o zgodę w toku; Codex potrafi wysłać kilka naraz
+    before_asking: str = ""
 
     @property
     def text(self) -> str:
@@ -254,24 +256,58 @@ class Runner:
         return False
 
     async def _ask(self, state: State, policy: Policy, changed: Callable, method: str, params: dict) -> dict:
-        """Prośba o wyjście poza przyznane uprawnienia. Bez wyraźnej zgody użytkownika zawsze odmowa."""
+        """Prośba o wyjście poza przyznane uprawnienia. Bez zgody użytkownika zawsze odmowa.
+
+        Zgoda to zawsze jednorazowe „accept” (i uprawnienia tylko na turę): pełną zgodę na rozmowę pamięta nakładka,
+        więc jej cofnięcie działa od następnej prośby. `acceptForSession` obejmowałby tylko podobne działania i nie da się go cofnąć.
+        """
         refusal = REFUSALS[method]
-        if not policy.approve or policy.operation == "none" or method not in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+        if not policy.approve or policy.operation == "none":
             return refusal
-        if method == "item/commandExecution/requestApproval":
-            network = params.get("networkApprovalContext")
-            what = params.get("command") or (f"{network.get('protocol')}://{network.get('host')}" if network else "")
-            kind = "codex_command"
-        else:
-            op = state.ops.get(params.get("itemId"), {})
-            what = "\n".join(x for x in (params.get("grantRoot"), op.get("label"), op.get("output")) if x)
-            kind = "codex_files"
-        detail = "\n".join(x for x in (params.get("reason"), params.get("cwd"), what) if x)
-        previous, state.stage = state.stage, "approval"
+        request = permission_request(state, method, params)
+        if not request:
+            return refusal
+        kind, detail, granted = request
+        if not state.asking:
+            state.before_asking, state.stage = state.stage, "approval"
+        state.asking += 1
         changed(state)
         try:
             allowed = await policy.approve(kind, detail)
         finally:
-            state.stage = previous
+            state.asking -= 1
+            if not state.asking and state.stage == "approval":
+                state.stage = state.before_asking
             changed(state)
-        return {"decision": "accept"} if allowed else refusal
+        return granted if allowed else refusal
+
+
+def permission_request(state: State, method: str, params: dict) -> tuple[str, str, dict] | None:
+    """(rodzaj, opis dla użytkownika, odpowiedź oznaczająca zgodę). None: to nie jest prośba o uprawnienie."""
+    lines = lambda *parts: "\n".join(str(x) for x in parts if x)
+    reason, cwd = params.get("reason"), params.get("cwd")
+    if method == "item/commandExecution/requestApproval":
+        network = params.get("networkApprovalContext")
+        what = params.get("command") or (f"{network.get('protocol')}://{network.get('host')}" if network else "")
+        return "codex_command", lines(reason, cwd, what), {"decision": "accept"}
+    if method == "item/fileChange/requestApproval":
+        op = state.ops.get(params.get("itemId"), {})
+        return "codex_files", lines(reason, cwd, params.get("grantRoot"), op.get("label"), op.get("output")), {"decision": "accept"}
+    if method == "item/permissions/requestApproval":
+        wanted = {k: v for k, v in (params.get("permissions") or {}).items() if v is not None}
+        return "codex_permissions", lines(reason, cwd, json.dumps(wanted, ensure_ascii=False, indent=1)), {"permissions": wanted, "scope": "turn"}
+    if method == "mcpServer/elicitation/request":
+        # Tylko samo potwierdzenie. Formularza z polami albo logowania w przeglądarce nie da się „zatwierdzić” za użytkownika.
+        if params.get("mode") == "url" or (params.get("requestedSchema") or {}).get("properties"):
+            return None
+        return "codex_mcp", lines(params.get("serverName"), params.get("message")), {"action": "accept", "content": {}, "_meta": None}
+    if method == "item/tool/requestUserInput":  # tak o zgodę na narzędzie MCP pytają też niektóre wersje
+        questions = params.get("questions") or []
+        if not questions or not all(str(q.get("id", "")).startswith("mcp_tool_call_approval") for q in questions):
+            return None
+        return "codex_mcp", lines(*(q.get("question") for q in questions)), {"answers": {q["id"]: {"answers": ["Allow"]} for q in questions}}
+    if method == "execCommandApproval":
+        return "codex_command", lines(reason, cwd, " ".join(params.get("command") or [])), {"decision": "approved"}
+    if method == "applyPatchApproval":
+        return "codex_files", lines(reason, params.get("grantRoot"), *(params.get("fileChanges") or {})), {"decision": "approved"}
+    return None

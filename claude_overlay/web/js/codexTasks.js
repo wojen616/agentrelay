@@ -1,12 +1,15 @@
 // Zadania delegowane i panel agentów. Używany w obu oknach.
 import { locale, tr } from "./i18n.js";
-import { act, ask, dialog, h, number, toast } from "./dom.js";
+import { act, ask, dialog, h, icon, number, toast } from "./dom.js";
 import { render } from "./markdown.js";
 import { call, on } from "./rpc.js";
 import { openUsage, tightest, windowName } from "./codexUsage.js";
+import { matches } from "./keys.js";
+import { setting } from "./state.js";
 
 export const OPERATIONS = ["read", "test", "write"];
 export const KINDS = ["analyze", "review", "implement", "test", "docs", "debug", "consult", "plan"];
+const OPEN = ["queued", "running", "approval", "rate_limited"]; // zadanie jeszcze przyjmuje instrukcje
 const button = (label, run, cls = "") => h("button.button.small", { type: "button", class: cls, onclick: act(run) }, label);
 const clock = (t) => new Date(t * 1000).toLocaleString(locale, { hour: "2-digit", minute: "2-digit" });
 
@@ -32,6 +35,7 @@ export function taskRow(t, onclick, current = false) {
     h("span.name", t.title),
     h("span.meta", h("span.status-dot"), h("span", `${t.source === "claude" ? "Claude → Codex" : "Codex"} · ${tr(`operation.${t.operation}`)}`)),
     h("span.meta", h("span.grow", statusLine(t))),
+    t.full_access && h("span.meta.consent-mark", icon("shield"), h("span", tr("codex.full_access"))),
     t.cwd && h("span.meta.path", t.cwd),
     t.error && h("span.meta.bad", t.error.message));
 }
@@ -39,13 +43,77 @@ export function taskRow(t, onclick, current = false) {
 /** Zgoda w trakcie pracy lub przed startem. */
 function approval(t) {
   if (t.status !== "approval") return null;
+  const answer = (method, extra = {}) => () => call(method, { id: t.id, ...(t.ask && { ask: t.ask.id }), ...extra });
   return h("div.approval", { role: "alert" },
     h("b", t.ask ? tr(`ask.${t.ask.tool}`) : tr("codex.approve_start", { operation: tr(`operation.${t.operation}`) })),
     h("pre", { tabindex: 0 }, t.ask ? t.ask.detail : t.cwd || tr("codex.no_folder_needed")),
     h("div.actions",
-      button(tr("ask.deny"), () => call("codex.task_reject", { id: t.id })),
-      !t.ask && t.cwd && button(tr("codex.allow_folder"), () => call("codex.task_approve", { id: t.id, remember: true })),
-      button(tr("ask.allow"), () => call("codex.task_approve", { id: t.id }), "primary")));
+      button(tr("codex.ask_deny"), answer("codex.task_reject"), "deny"),
+      !t.ask && t.cwd && button(tr("codex.allow_folder"), answer("codex.task_approve", { remember: true })),
+      button(tr("codex.ask_all"), answer("codex.task_approve", { everything: true }), "everything"),
+      button(tr("codex.ask_once"), answer("codex.task_approve"), "primary once")));
+}
+
+/** Dyskretny znak pełnej zgody z cofnięciem. */
+function consent(t) {
+  return t.full_access ? h("div.consent", { role: "status" }, icon("shield"), h("span.grow", tr("codex.full_access_hint")),
+    button(tr("codex.revoke"), () => call("codex.task_revoke", { id: t.id }), "revoke")) : null;
+}
+
+function instructions(t) {
+  return t.instructions?.length ? h("ol.instructions", { "aria-label": tr("codex.instructions") }, t.instructions.map((i) => h("li", { class: i.status },
+    h("span.grow", i.text), h("small", tr(`codex.instruction_${i.status}`))))) : null;
+}
+
+// Pole żyje dłużej niż widok zadania, który rysuje się od nowa po każdej zmianie: tekst i kursor zostają.
+const inputs = new Map();
+
+/** Dodatkowe instrukcje dla działającego zadania i osobny przycisk zatrzymania. `place`: gdzie stoi to pole. */
+export function taskInput(t, place, onnew) {
+  const key = `${place}:${t.id}`, open = OPEN.includes(t.status);
+  let box = inputs.get(key);
+  if (!box) {
+    if (!open) return null;
+    const input = h("textarea", { rows: 2, placeholder: tr("codex.instruction_placeholder"), "aria-label": tr("codex.instruction_placeholder"), spellcheck: "false" });
+    const note = h("p.muted", { hidden: true }, tr("codex.task_over"));
+    const send = h("button.send", { type: "button", title: tr("codex.instruction_send"), "aria-label": tr("codex.instruction_send") }, icon("send"));
+    const stop = h("button.button.small.danger.stop-task", { type: "button", onclick: act(() => call("codex.task_cancel", { id: t.id })) }, icon("stop"), h("span", tr("codex.stop_task")));
+    const draw = () => { send.disabled = box.sending || box.over || !input.value.trim(); };
+    const submit = act(async () => {
+      const text = input.value;
+      if (send.disabled) return;
+      box.sending = true;
+      draw();
+      try {
+        await call("codex.task_interject", { id: t.id, text });
+        if (input.value === text) input.value = "";
+      } finally { box.sending = false; draw(); }
+    });
+    send.onclick = submit;
+    input.addEventListener("input", draw);
+    input.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (matches(e, "send") || (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && setting("composer.enter_sends"))) { e.preventDefault(); e.stopPropagation(); submit(); }
+    });
+    box = h("div.task-composer", note, input, h("div.composer-bar",
+      onnew && h("button.button.small.new-task", { type: "button", onclick: onnew }, tr("codex.new_task")), h("span.grow"), stop, send));
+    Object.assign(box, { input, note, stop, draw, submit });
+    inputs.set(key, box);
+  }
+  box.over = !open;
+  box.note.hidden = open;
+  box.stop.hidden = !open;
+  box.draw();
+  // Skończone zadanie bez niewysłanego tekstu nie potrzebuje już pola.
+  if (!open && !box.input.value.trim()) { inputs.delete(key); return null; }
+  return box;
+}
+
+/** Przerysowanie nie może zabrać kursora z pola instrukcji. */
+export function keepFocus(draw) {
+  const focused = document.activeElement;
+  draw();
+  if (focused?.closest?.(".task-composer") && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
 }
 
 function diffView(text) {
@@ -72,7 +140,7 @@ export async function openDiff(id, done) {
 }
 
 /** Szczegóły zadania: co poszło do OpenAI, przebieg, wynik i zmiany. */
-export function taskDetail(t, handoff) {
+export function taskDetail(t, handoff, input = null) {
   const output = h("div.markdown");
   if (t.output?.text) render(output, t.output.text);
   const section = (title, body, open = false) => h("details.thinking", { open }, h("summary", title), body);
@@ -82,7 +150,10 @@ export function taskDetail(t, handoff) {
     h("p", statusLine(t)),
     t.cwd && h("p.muted", t.worktree ? tr("codex.worktree_at", { path: t.cwd, branch: t.branch }) : t.cwd),
     t.files.length > 0 && h("p.muted", tr("codex.scope", { files: t.files.join(", ") })),
+    consent(t),
     approval(t),
+    instructions(t),
+    input,
     t.error && h("p.problem", { role: "alert" }, t.error.message),
     h("div.actions",
       ["queued", "running", "approval", "rate_limited"].includes(t.status) && button(tr("common.cancel"), () => call("codex.task_cancel", { id: t.id }), "danger"),
@@ -117,10 +188,10 @@ export function taskForm(defaults = {}) {
   const kind = h("select", { "aria-label": tr("codex.kind") }, KINDS.map((k) => h("option", { value: k }, tr(`kind.${k}`))));
   operation.value = defaults.operation ?? "read";
   kind.value = defaults.kind ?? "analyze";
-  const where = h("span.muted", defaults.project_id ? tr("codex.project_folder") : tr("codex.default_folder"));
+  const where = h("span.muted", defaults.folder || (defaults.project_id ? tr("codex.project_folder") : tr("codex.default_folder")));
   const preview = h("pre.sent", { hidden: true, tabindex: 0 });
   const spec = () => ({ goal: goal.value, context: context.value, criteria: criteria.value, operation: operation.value, kind: kind.value,
-    files: files.value.split(",").map((f) => f.trim()).filter(Boolean) });
+    files: files.value.split(",").map((f) => f.trim()).filter(Boolean), attachments: defaults.attachments ?? [] });
   const field = (label, el) => h("label.field", h("span", label), el);
   d.body.append(field(tr("codex.task_title_label"), title), field(tr("codex.goal"), goal), field(tr("codex.context_label"), context),
     field(tr("codex.criteria"), criteria), field(tr("codex.files"), files),
@@ -132,7 +203,7 @@ export function taskForm(defaults = {}) {
       button(tr("codex.delegate"), async () => {
         const token = folder;
         folder = null;
-        await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null });
+        await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null });
         d.close();
         toast(tr("codex.task_added"));
       }, "primary")));
@@ -157,7 +228,7 @@ export function openDashboard(openTask) {
       return rows.length ? [h("h3", `${title} (${rows.length})`), ...rows.map((t) => taskRow(t, act(async () => { open = open === t.id ? null : t.id; await draw(); }), open === t.id))] : [];
     };
     const w = tightest(data.usage);
-    d.body.replaceChildren(...[
+    keepFocus(() => d.body.replaceChildren(...[
       h("div.actions",
         h("span.grow", w ? tr("codex.limit_line", { name: windowName(w), left: Math.round(w.left) }) : tr("codex.no_limits")),
         button(tr("codex.limits"), () => openUsage(() => data.usage)),
@@ -173,7 +244,7 @@ export function openDashboard(openTask) {
       ...group(tr("codex.finished"), ["completed", "failed", "blocked", "cancelled"]),
       !data.tasks.length && h("p.muted", tr("codex.no_tasks")),
       detail ? h("hr") : null,
-      detail ? taskDetail(detail, openTask) : null].filter(Boolean));
+      detail ? taskDetail(detail, openTask, taskInput(detail, "dashboard")) : null].filter(Boolean)));
     d.body.scrollTop = top;
   };
   dashboard = act(draw);

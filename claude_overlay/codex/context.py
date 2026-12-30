@@ -4,6 +4,8 @@ Historii rozmów nie przesyłamy automatycznie. Plików nie wklejamy: Codex czyt
 """
 from __future__ import annotations
 
+import re
+
 KINDS = {"analyze": "Analiza", "review": "Code review", "consult": "Konsultacja", "plan": "Planowanie",
          "implement": "Implementacja", "test": "Testy", "docs": "Dokumentacja", "debug": "Analiza błędu"}
 FIELDS = (("goal", "Cel"), ("description", "Opis"), ("context", "Kontekst od zlecającego"), ("constraints", "Ograniczenia"),
@@ -12,6 +14,8 @@ ACCESS = {"read": "Tylko odczyt: nie zmieniaj plików.",
           "test": "Możesz uruchamiać testy i polecenia w katalogu roboczym. Nie zmieniaj kodu źródłowego.",
           "write": "Możesz zmieniać pliki wyłącznie w katalogu roboczym. Nie commituj i nie wypychaj zmian."}
 LIMIT = 12_000  # znaków na jedną sekcję kontekstu projektu
+# Znacznik, którym model w Chat proponuje przejście do Workera (czyta go web/js/workerOffer.js).
+WORKER_MARK = re.compile(r'\n?[ \t]*<tryb_worker(?:\s+operacja="(?:read|test|write)")?\s*/>\s*$')
 
 
 def clip(text: str, limit: int = LIMIT) -> str:
@@ -29,6 +33,8 @@ def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str,
             parts.append(f"## {label}\n{value}")
     if files := spec.get("files"):
         parts.append("## Zakres plików\nPracuj tylko w tych ścieżkach (względem katalogu repozytorium):\n" + "\n".join(f"- {f}" for f in files))
+    if names := spec.get("attachment_names"):
+        parts.append("## Załączniki od użytkownika\nDołączone do tego zlecenia:\n" + "\n".join(f"- {n}" for n in names))
     if policy == "project" and project:
         for key, label in (("instructions", "Instrukcje projektu"), ("context", "Ustalenia i decyzje projektu")):
             if value := (project.get(key) or "").strip():

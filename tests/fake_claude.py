@@ -83,7 +83,7 @@ elif "PADNIJ" not in last:
             ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": part})
     if "PRZEKAZ" in last:  # zlecenie z wnętrza wątku; zlecony wątek dostaje to samo i próbuje dalej
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": 'Oddaję dalej. <watek tytul="Dalsze">zrob C PRZEKAZ</watek>'})
-    for i in range(200 if "WOLNO" in last else 3):
+    for i in range(2400 if "DLUGO" in last else 200 if "WOLNO" in last else 3):
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": f"plan{i} "})
         time.sleep(.05)
     if "ZAPYTAJ" in last:

@@ -64,6 +64,12 @@ Wątek to rozmowa poboczna obok głównego czatu. Otworzysz go przez **Odpowiedz
 - Wątek, który czeka na ciebie (pytanie, zgoda, błąd, przerwanie lub limit planu), zostaje otwarty, jest wyróżniony w kolumnie i zapala pomarańczową kropkę na przycisku wątków.
 - Gdy wątek, na który nie patrzysz, skończy, padnie albo czeka na ciebie, dostajesz też powiadomienie.
 
+### Znaki aktywności
+
+Czaty na liście pokazują, co się w nich dzieje, razem z wątkami i zadaniami Workera zleconymi z nich przez Claude: kręcący się pierścień (praca), zielona kropka (nowa, nieprzeczytana odpowiedź), pomarańczowy **?** (czeka na twoją odpowiedź lub zgodę), czerwony **!** (błąd) albo szary pierścień (kolejka lub limit planu). Gdy w danym stanie jest więcej niż jeden wątek, obok stoi liczba. Te same znaki są przy wątkach, przy projektach i zwiniętych folderach, w menu **⋯** nakładki, a przycisk historii dostaje małą plakietkę, gdy inny czat pracuje lub cię potrzebuje. Błąd w głównym czacie zostaje, aż otworzysz go z listy albo wyślesz coś nowego.
+
+Czaty, które pracują albo czekają na ciebie, niezależnie od wieku przechodzą do zwijalnej grupy **Aktywne** na górze listy: najpierw czekające, potem pracujące, w obu przypadkach od ostatnio używanego. Po zakończeniu pracy wracają do swojej grupy według daty. Lista czatu docelowego na kartach promptów grupuje je tak samo.
+
 ## Zadania w projektach
 
 W projekcie główny czat służy do rozmowy i rozdzielania pracy. Claude zleca każde zadanie do osobnego wątku (najwyżej 5 z jednej odpowiedzi, pracują jednocześnie), a ty możesz w tym czasie pisać dalej. Po skończeniu wątek dopisuje do głównego czatu krótki wynik z przyciskiem **Otwórz wątek**. Prośby o zgodę pojawiają się w wątku, a powiadomienie prowadzi do niego. Po zatrzymaniu lub błędzie wynik nie wraca. Gdy Claude zleci nowe zadanie z wnętrza wątku, otworzy się ono jako kolejny wątek głównego czatu, a w czacie pojawi się informacja, skąd przyszło. Wątek otwarty w ten sposób nie zleci następnych, dopóki czegoś w nim nie napiszesz.
@@ -101,7 +107,11 @@ Otwiera je Ctrl+Alt+Space, przycisk w nagłówku, zasobnik albo `claude-overlay 
 
 - **Chat**: rozmowa. Codex nie ma tu narzędzia do poleceń ani zapisu.
 - **Prompt Workshop**: rozmowa zamieniana w gotowy prompt, z osobnym edytorem, wersjami i szablonami. „Send to Claude” tylko wpisuje tekst w pole Claude; uruchomienie trzeba wybrać osobno.
-- **Worker**: zadanie w osobnej sesji, z uprawnieniami: tylko odczyt, odczyt i testy albo zmiany w plikach.
+- **Panel „Ask Codex”**: zwijany panel nad polem wiadomości Claude, z osobną konsultacją dla każdego czatu (tryb Chat albo Prompt Workshop, zrzuty, wklejanie, pliki). Zwinięcie niczego nie przerywa; pasek pokazuje trwającą albo nieprzeczytaną odpowiedź.
+- **Przekazanie promptu do Claude**: każdy blok ` ```prompt ` w odpowiedzi Codexa (w panelu i w oknie) dostaje przyciski **Wstaw do Claude** (do pola wiadomości, bez wysyłania), **Wyślij do Claude** (do wybranego czatu, z jego ustawieniami) i **Kopiuj**. Razem z nim idą prawdziwe pliki: zrzuty i załączniki, które dostał Codex przy tym zadaniu; każdy można podejrzeć, odznaczyć albo usunąć z zestawu. Po wysłaniu promptu wcześniejsze pliki są przy następnych w tej konsultacji odznaczone. **Nowe zadanie** zaczyna osobną konsultację.
+- **Worker**: zadanie w osobnej sesji, z uprawnieniami: tylko odczyt, odczyt i testy albo zmiany w plikach. Gdy w Chat zlecisz pracę na plikach, terminalu lub Git, Codex zapyta o przełączenie; po zgodzie wiadomość, załączniki, folder i kontekst rozmowy trafiają do edytora Workera, a wysyłasz je sam.
+  - **Prośby o zgodę** mają trzy odpowiedzi: zezwól jednorazowo, zezwól na wszystko w tej rozmowie albo odrzuć. Pełna zgoda obejmuje wszystkie kolejne prośby tego jednego zadania (polecenia, zmiany plików, dodatkowe uprawnienia, narzędzia MCP, scalenie jego zmian), jest oznaczona tarczą i można ją cofnąć w każdej chwili. Obowiązuje do zamknięcia aplikacji; ponowione zadanie pyta od nowa. Zatwierdzone polecenie może działać poza sandboxem, więc pełną zgodę dawaj tylko zadaniom, którym ufasz. Konfiguracja Codexa się nie zmienia.
+  - **Interrupt**: w widoku zadania jest pole wiadomości. Instrukcje trafiają do trwającej tury bez restartu; czego Codex nie zdąży przyjąć, idzie następną turą w tej samej sesji. Przy każdej widać, czy została przekazana. Zatrzymanie zadania to osobny przycisk.
 
 ### Claude zleca pracę Codexowi
 

@@ -17,6 +17,7 @@ from .. import paths
 from ..i18n import tr
 from . import context, isolation, permissions, usage
 from .client import CodexError
+from .provider import attachment_items
 from .runner import Policy, State, failure
 from .store import UNFINISHED
 
@@ -28,6 +29,16 @@ TICK = 3.0
 MAX_UNFINISHED = 25
 DONE = ("completed", "failed", "cancelled", "blocked")
 TEXT_FIELDS = ("goal", "description", "context", "constraints", "criteria", "output")
+INSTRUCTION = ("[Dodatkowa instrukcja od użytkownika do trwającego zadania. Uwzględnij ją przy najbliższej okazji i kontynuuj pracę, "
+               "zachowując to, co już zrobiłeś. Raport końcowy ma obejmować całe zadanie.]")
+
+
+def text_item(text: str) -> dict:
+    return {"type": "text", "text": text, "text_elements": []}
+
+
+def instructed(items: list[dict]) -> dict:
+    return text_item("\n\n".join([INSTRUCTION, *(i["text"] for i in items)]))
 
 
 class Tasks:
@@ -38,6 +49,10 @@ class Tasks:
         self.stages: dict[str, str] = {}
         self.paused = False
         self.granted: set[tuple[str, str]] = set()  # „zawsze w tym folderze”; nie przeżywa zamknięcia aplikacji
+        self.full: set[str] = set()  # zadania z pełną zgodą na wszystko; też tylko do zamknięcia aplikacji
+        self.wakes: dict[str, asyncio.Event] = {}  # działające zadania; sygnał o nowej instrukcji
+        self.sealed: set[str] = set()  # zadania domykające wynik: instrukcji już nie przyjmą
+        self._asking: dict[str, asyncio.Lock] = {}  # jedno pytanie o zgodę naraz w każdym zadaniu
         self._waiters: dict[str, list[asyncio.Event]] = {}
         self._watch: Any = None
 
@@ -88,7 +103,8 @@ class Tasks:
         timeout = spec.get("timeout") or self.config["codex.task_timeout"]
         return {**out, "operation": operation, "kind": str(spec.get("kind") or "analyze"), "files": files[:100], "depends": depends,
                 "cwd": str(Path(folder).resolve()) if folder else "", "timeout": max(60, min(14400, int(timeout))),
-                "model": str(spec.get("model") or ""), "effort": str(spec.get("effort") or "")}
+                "model": str(spec.get("model") or ""), "effort": str(spec.get("effort") or ""),
+                "attachments": [str(a) for a in spec.get("attachments") or []]}
 
     def create(self, title: str, spec: dict, source: str = "user", priority: int = 0, conversation_id: str | None = None,
                roots: list[str] | None = None, project_id: str | None = None) -> dict:
@@ -99,7 +115,7 @@ class Tasks:
         if len(open_tasks) >= MAX_UNFINISHED:
             raise ValueError(tr("codex.too_many"))
         for task in open_tasks:  # to samo zlecenie drugi raz nie tworzy drugiej pracy
-            if all(task["spec"].get(k) == spec.get(k) for k in ("goal", "cwd", "operation", "description")):
+            if all(task["spec"].get(k) == spec.get(k) for k in ("goal", "cwd", "operation", "description", "attachments")):
                 return task
         title = " ".join((title or spec["goal"]).split())[:80]
         status = "queued"
@@ -134,33 +150,108 @@ class Tasks:
             other = self.db.task(dep)
             if other["result"]:
                 reports.append((other["title"], other["result"]["summary"]))
-        return context.build(task["title"], spec, project, reports, self.config["codex.context"], isolated)
+        names = [a["name"] for a in self._files(spec)]
+        return context.build(task["title"], {**spec, "attachment_names": names}, project, reports, self.config["codex.context"], isolated)
 
-    def approve(self, tid: str, remember: bool = False) -> None:
-        if tid in self.asks:
-            return self._answer(tid, True)
+    def _files(self, spec: dict) -> list[dict]:
+        return [self.service.app.store.attachment(a) for a in spec.get("attachments") or []]
+
+    def approve(self, tid: str, remember: bool = False, everything: bool = False, ask: str | None = None) -> None:
+        """`everything`: pełna zgoda na to zadanie. `ask`: numer pytania, na które odpowiada kliknięcie."""
+        if self._stale(tid, ask):
+            return
+        entry = self.asks.get(tid)
         task = self.db.task(tid)
-        if task["status"] != "approval":
+        if not entry and task["status"] != "approval":
             raise ValueError(tr("codex.not_waiting"))
+        if everything:
+            self.allow_all(tid)
+        if entry:
+            return self._answer(tid, entry[0]["id"], True)
         if remember and task["spec"]["cwd"]:
             self.granted.add((task["spec"]["cwd"], task["spec"]["operation"]))
         self.db.update_task(tid, status="queued")
         self._changed(tid)
         self.kick()
 
-    def reject(self, tid: str) -> None:
-        if tid in self.asks:
-            return self._answer(tid, False)
+    def reject(self, tid: str, ask: str | None = None) -> None:
+        if self._stale(tid, ask):
+            return
+        if entry := self.asks.get(tid):
+            return self._answer(tid, entry[0]["id"], False)
         if self.db.task(tid)["status"] != "approval":
             raise ValueError(tr("codex.not_waiting"))
         self._finish(tid, "cancelled", {"kind": "rejected", "message": tr("codex.rejected")})
 
-    def _answer(self, tid: str, allowed: bool) -> None:
+    def _stale(self, tid: str, ask: str | None) -> bool:
+        """Spóźnione kliknięcie nie może zatwierdzić następnego pytania."""
+        entry = self.asks.get(tid)
+        return bool(ask) and (not entry or entry[0]["id"] != ask)
+
+    def _answer(self, tid: str, ask: str, allowed: bool) -> None:
         def resolve() -> None:
             entry = self.asks.get(tid)
-            if entry and not entry[1].done():
+            if entry and entry[0]["id"] == ask and not entry[1].done():
                 entry[1].set_result(allowed)
         self.loop.call_soon_threadsafe(resolve)
+
+    # ---- pełna zgoda --------------------------------------------------------------
+    def allow_all(self, tid: str) -> None:
+        self.db.task(tid)
+        self.full.add(tid)
+        if entry := self.asks.get(tid):
+            self._answer(tid, entry[0]["id"], True)
+        self._changed(tid)
+
+    def revoke(self, tid: str) -> None:
+        """Działa od następnej prośby; już uruchomionych działań nie cofa."""
+        self.full.discard(tid)
+        self._changed(tid)
+
+    # ---- instrukcje w trakcie pracy -------------------------------------------------
+    def interject(self, tid: str, text: str) -> dict:
+        """Dodatkowa instrukcja dla niezakończonego zadania. Zapisana od razu, przekazana przy pierwszej okazji."""
+        text = text.strip()[:40_000]
+        if not text:
+            raise ValueError(tr("common.empty_message"))
+
+        async def add() -> dict:  # w pętli silnika, więc nie minie się z kończeniem zadania
+            task = self.db.task(tid)
+            if task["status"] not in UNFINISHED or tid in self.sealed:
+                raise ValueError(tr("codex.task_over"))
+            item = {"id": uuid.uuid4().hex, "text": text, "status": "waiting", "created_at": time.time()}
+            self.db.update_task(tid, instructions=[*task["instructions"], item])
+            if wake := self.wakes.get(tid):
+                wake.set()
+            self._changed(tid)
+            return item
+        return asyncio.run_coroutine_threadsafe(add(), self.loop).result(10)
+
+    def _waiting(self, tid: str) -> list[dict]:
+        return [i for i in self.db.task(tid)["instructions"] if i["status"] == "waiting"]
+
+    def _mark(self, tid: str, ids: set[str], status: str) -> None:
+        items = self.db.task(tid)["instructions"]
+        self.db.update_task(tid, instructions=[{**i, "status": status} if i["id"] in ids else i for i in items])
+        self._changed(tid)
+
+    async def _steer(self, tid: str, state: State, wake: asyncio.Event, over: asyncio.Event) -> None:
+        """Podaje instrukcje trwającej turze. Odrzucone czekają: spróbujemy ponownie albo pójdą następną turą."""
+        while not over.is_set():
+            wake.clear()
+            if state.turn_id and state.status == "streaming":
+                for item in self._waiting(tid):
+                    try:
+                        await self.service.client.request("turn/steer", {"threadId": state.thread_id, "expectedTurnId": state.turn_id,
+                                                                         "input": [instructed([item])]})
+                    except CodexError as exc:
+                        log.info("Codex nie przyjął instrukcji (%s)", exc.kind)
+                        break
+                    self._mark(tid, {item["id"]}, "sent")
+            try:
+                await asyncio.wait_for(wake.wait(), 1)
+            except asyncio.TimeoutError:
+                pass
 
     def cancel(self, tid: str) -> None:
         task = self.db.task(tid)
@@ -174,6 +265,12 @@ class Tasks:
         if task["status"] not in ("failed", "cancelled", "blocked", "rate_limited"):
             raise ValueError(tr("codex.not_waiting"))
         self._drop_tree(task)
+        self.full.discard(tid)  # ponowienie to nowa sesja Codexa: zgody trzeba udzielić na nowo
+        self.sealed.discard(tid)
+        if task["instructions"]:  # nowa sesja nie pamięta instrukcji, więc dostanie je jeszcze raz
+            self.db.update_task(tid, instructions=[{**i, "status": "waiting"} for i in task["instructions"]])
+        if task["conversation_id"]:
+            self.service.mark_chat(task["conversation_id"], "")
         self.db.update_task(tid, status="queued", error=None, result=None, stage="", resume_at=None, finished_at=None, delivered=0, integration="")
         self._changed(tid)
         self.kick()
@@ -257,6 +354,8 @@ class Tasks:
         task = self.db.task(tid)
         spec = task["spec"]
         self.db.update_task(tid, status="running", stage="prepare", started_at=time.time(), attempts=task["attempts"] + 1, error=None)
+        wake = self.wakes[tid] = asyncio.Event()
+        self.sealed.discard(tid)
         self._changed(tid)
         state = State()
         try:
@@ -271,8 +370,12 @@ class Tasks:
             self.db.update_task(tid, chat_id=chat["id"], sent=prompt, model=model)
             policy = Policy(spec["operation"], cwd, model, effort, schema=context.SCHEMA,
                             approve=lambda kind, detail: self._approve(tid, kind, detail))
+            carried: set[str] = set()  # instrukcje w treści rozpoczynanej tury
 
             def changed(s: State) -> None:
+                if carried and s.turn_id:
+                    self._mark(tid, set(carried), "sent")
+                    carried.clear()
                 stage = s.stage
                 if self.stages.get(tid) != stage:
                     self.stages[tid] = stage
@@ -280,30 +383,64 @@ class Tasks:
                     self.db.update_message(reply["id"], thinking=s.thinking, ops=list(s.ops.values()))
                     self._changed(tid)
 
-            async def work() -> None:
-                state.thread_id, _ = await self.service.runner.open_thread(None, policy)
-                self.db.update_chat(chat["id"], thread_id=state.thread_id)
-                await self.service.runner.run(state, [{"type": "text", "text": prompt, "text_elements": []}], policy, changed)
+            async def work(items: list[dict]) -> None:
+                if not state.thread_id:
+                    state.thread_id, _ = await self.service.runner.open_thread(None, policy)
+                    self.db.update_chat(chat["id"], thread_id=state.thread_id)
+                await self.service.runner.run(state, items, policy, changed)
 
+            async def turn(items: list[dict], instructions: list[dict]) -> None:
+                state.turn_id, state.status, state.error, state.stage = "", "streaming", None, "wait"
+                carried.clear()
+                carried.update(i["id"] for i in instructions)
+                over = asyncio.Event()
+                steering = self.loop.create_task(self._steer(tid, state, wake, over))
+                try:
+                    await asyncio.wait_for(work(items), spec["timeout"])
+                    over.set()
+                    wake.set()
+                    await steering  # wysłana właśnie instrukcja musi dostać odpowiedź, inaczej poszłaby drugi raz
+                except asyncio.TimeoutError:
+                    state.status, state.error = "error", {"kind": "timeout", "message": tr("codex.task_timeout", seconds=spec["timeout"])}
+                finally:
+                    if not steering.done():
+                        steering.cancel()
+                        await asyncio.gather(steering, return_exceptions=True)
+                    self._drop_ask(tid)
+
+            finished_turns = 0
             try:
-                await asyncio.wait_for(work(), spec["timeout"])
-            except asyncio.TimeoutError:
-                state.status, state.error = "error", {"kind": "timeout", "message": tr("codex.task_timeout", seconds=spec["timeout"])}
+                extra = self.db.task(tid)["instructions"]
+                images, files = await asyncio.to_thread(attachment_items, self.service.app.media, self._files(spec))
+                await turn([*images, text_item(prompt), *map(text_item, files), *([instructed(extra)] if extra else [])], extra)
+                while True:
+                    # Instrukcje, których trwająca tura nie zdążyła przyjąć, idą następną w tej samej sesji.
+                    while state.status == "done":
+                        finished_turns += 1
+                        if not (extra := self._waiting(tid)):
+                            break
+                        await turn([instructed(extra)], extra)
+                    result = await asyncio.to_thread(self._collect, tid, state, note)
+                    if state.status != "done" or not self._waiting(tid):
+                        break
             finally:
                 self.db.update_message(reply["id"], text=self._render(self._parse(state.text)) or state.text, thinking=state.thinking,
                                        ops=list(state.ops.values()), usage=state.usage,
                                        status="stopped" if state.status == "streaming" else state.status, error=state.error)
                 if state.tokens:
                     self.db.update_chat(chat["id"], tokens=state.tokens)
-            result = await asyncio.to_thread(self._collect, tid, state, note)
-            if state.status == "done":
-                self._finish(tid, "completed", result=result, usage=state.tokens)
-            elif state.error and state.error["kind"] == "rate_limit":
+            # Po udanej turze nie zaczynamy od zera: zrobiona praca zostaje, a limit kończy zadanie jako nieudane.
+            if state.error and state.error["kind"] == "rate_limit" and not finished_turns:
                 await self.service.refresh_usage()
                 await asyncio.to_thread(self._drop_tree, self.db.task(tid))
                 self.db.update_task(tid, status="rate_limited", stage="exhausted", error=state.error,
                                     resume_at=usage.resets_at(self.service.usage_data) or time.time() + 900)
                 self._changed(tid)
+                return
+            self.sealed.add(tid)
+            await asyncio.to_thread(self._settle, tid, result)
+            if state.status == "done":
+                self._finish(tid, "completed", result=result, usage=state.tokens)
             else:
                 self._finish(tid, "failed", state.error, result=result)
         except asyncio.CancelledError:
@@ -322,6 +459,9 @@ class Tasks:
             log.exception("Zadanie Codexa")
             self._keep_or_drop(tid)
             self._finish(tid, "failed", {"kind": "internal", "message": tr("common.internal_error")})
+        finally:
+            self.wakes.pop(tid, None)
+            self._drop_ask(tid)
 
     def _prepare(self, tid: str) -> tuple[str, list[str]]:
         """Katalog roboczy zadania. Zwraca (cwd, niezapisane w Git pliki użytkownika, których zadanie nie zobaczy)."""
@@ -343,6 +483,7 @@ class Tasks:
         return str(inside), sorted(isolation.dirty(repo))[:30]
 
     def _collect(self, tid: str, state: State, hidden: list[str]) -> dict:
+        """Wynik zadania; niczego jeszcze nie sprząta, bo po nim może przyjść kolejna instrukcja."""
         task = self.db.task(tid)
         data = self._parse(state.text)
         ops = list(state.ops.values())
@@ -355,10 +496,16 @@ class Tasks:
         found = isolation.changes(task["worktree"], task["base"])
         if task["spec"]["operation"] == "write" and found["files"]:
             result.update(files_changed=[f["path"] for f in found["files"]], diff_stat=found["stat"])
+        return result
+
+    def _settle(self, tid: str, result: dict) -> None:
+        task = self.db.task(tid)
+        if not task["worktree"]:
+            return
+        if task["spec"]["operation"] == "write" and result["files_changed"]:
             self.db.update_task(tid, integration="pending")
         else:  # testy zostawiają artefakty: nie są wynikiem i nie trafiają do projektu
             self._drop_tree(task)
-        return result
 
     @staticmethod
     def _parse(text: str) -> dict:
@@ -382,19 +529,32 @@ class Tasks:
         return "\n\n".join(p for p in dict.fromkeys(parts) if p)
 
     async def _approve(self, tid: str, kind: str, detail: str) -> bool:
-        task = self.db.task(tid)
-        future = self.loop.create_future()
-        self.asks[tid] = {"task": tid, "id": uuid.uuid4().hex, "tool": kind, "detail": detail}, future
-        self.db.update_task(tid, status="approval")
-        self._changed(tid)
-        self.service.notify(tr("codex.note_approval", title=task["title"]), tid)
-        try:
-            return await future
-        finally:
-            self.asks.pop(tid, None)
-            if self.db.task(tid)["status"] == "approval":
-                self.db.update_task(tid, status="running")
-                self._changed(tid)
+        if tid in self.full:
+            return True
+        async with self._asking.setdefault(tid, asyncio.Lock()):
+            if tid in self.full:  # zgoda udzielona przy poprzednim pytaniu
+                return True
+            if tid not in self.wakes:  # zadanie już się skończyło
+                return False
+            task = self.db.task(tid)
+            future = self.loop.create_future()
+            self.asks[tid] = {"task": tid, "id": uuid.uuid4().hex, "tool": kind, "detail": detail}, future
+            self.db.update_task(tid, status="approval")
+            self._changed(tid)
+            self.service.notify(tr("codex.note_approval", title=task["title"]), tid)
+            try:
+                return await future
+            finally:
+                self.asks.pop(tid, None)
+                if self.db.task(tid)["status"] == "approval":
+                    self.db.update_task(tid, status="running")
+                    self._changed(tid)
+
+    def _drop_ask(self, tid: str) -> None:
+        """Tura lub zadanie się skończyły: nieodpowiedziane pytanie to odmowa."""
+        entry = self.asks.get(tid)
+        if entry and not entry[1].done():
+            entry[1].set_result(False)
 
     def _keep_or_drop(self, tid: str) -> None:
         """Przerwane zadanie z zapisem: częściowe zmiany zostają do przejrzenia, puste drzewo znika."""
@@ -414,6 +574,8 @@ class Tasks:
 
     def _finish(self, tid: str, status: str, error: dict | None = None, **changes: Any) -> None:
         self.stages.pop(tid, None)
+        if waiting := self._waiting(tid):
+            self._mark(tid, {i["id"] for i in waiting}, "dropped")
         self.db.update_task(tid, status=status, stage="", error=error, finished_at=time.time(), **changes)
         self._changed(tid)
         task = self.db.task(tid)

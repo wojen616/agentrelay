@@ -160,6 +160,18 @@ DROP TABLE codex_prompts;
 ALTER TABLE codex_prompts_new RENAME TO codex_prompts;
 -- W codex_chats zostają tylko sesje robocze zadań Workera.
 DELETE FROM codex_chats WHERE kind!='task';
+""", """
+-- Konsultacja z Codexem w panelu okna Claude: do którego czatu Claude należy ('new': do jeszcze niezapisanego).
+ALTER TABLE conversations ADD COLUMN consult_of TEXT;
+CREATE INDEX conversations_consult ON conversations(consult_of) WHERE consult_of IS NOT NULL;
+-- Przekazywanie gotowego promptu do Claude: wybór załączników i celu dla konkretnej wersji oraz ślad wysłania.
+CREATE TABLE handoffs(
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, block INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT '{}', sent_at REAL, sent_to TEXT,
+  PRIMARY KEY(message_id, block));
+""", """
+-- Dodatkowe instrukcje dla działającego zadania Workera: treść i czy Codex ją już dostał.
+ALTER TABLE codex_tasks ADD COLUMN instructions TEXT;
 """]
 
 

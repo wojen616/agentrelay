@@ -47,7 +47,7 @@ def codex(env, tmp_path, monkeypatch):  # noqa: F811
 
     def calls(method=None):
         path = bin_dir / "codex_calls.jsonl"
-        rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+        rows = [json.loads(x) for x in path.read_text().split("\n")[:-1]] if path.exists() else []  # ostatnia linia bywa w połowie zapisu
         return [r for r in rows if method is None or r.get("method") == method]
 
     def limits(primary, secondary=3):
@@ -279,7 +279,7 @@ def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
     from claude_overlay.core import db
     from claude_overlay.core.store import Store
     every = db.MIGRATIONS
-    monkeypatch.setattr(db, "MIGRATIONS", every[:-1])
+    monkeypatch.setattr(db, "MIGRATIONS", every[:-3])  # bez przenosin do wspólnej historii i nowszych
     old = Store(tmp_path)
     with old.tx() as con:
         con.execute("""INSERT INTO codex_chats(id,kind,title,thread_id,created_at,updated_at,prompt,draft,tokens)
@@ -513,7 +513,7 @@ def test_bridge_limits_and_errors(codex):
     cid = codex.chat()
     asked = []
 
-    async def ask(tool, detail):
+    async def ask(tool, detail, always=None):
         asked.append(tool)
         return False
     bridge = service.claude_tools(cid, ask)

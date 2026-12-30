@@ -170,6 +170,38 @@ class Store:
         with self.tx() as con:
             con.execute("UPDATE conversations SET attention=? WHERE id=? AND thread_of IS NOT NULL", (reason, cid))
 
+    def mark_error(self, cid: str) -> None:
+        """Praca w rozmowie się nie udała; w odróżnieniu od `set_attention` dotyczy też głównego czatu."""
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET attention='error' WHERE id=?", (cid,))
+
+    def mark_unread(self, cid: str) -> None:
+        """Gotowa odpowiedź w głównym czacie, której użytkownik nie widział. Błędu nie przykrywa."""
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET attention='unread' WHERE id=? AND thread_of IS NULL AND attention=''", (cid,))
+
+    def clear_seen(self, cid: str) -> bool:
+        """Użytkownik zajrzał do głównego czatu z błędem lub nową odpowiedzią. Błąd wątku zostaje, aż coś z nim zrobi."""
+        with self.tx() as con:
+            return con.execute("UPDATE conversations SET attention='' WHERE id=? AND thread_of IS NULL AND attention IN ('error','unread')", (cid,)).rowcount > 0
+
+    def marked(self) -> list[dict]:
+        """Rozmowy i wątki, które stoją: czekają na użytkownika, mają błąd albo czekają na odnowienie limitu."""
+        return self._all("""SELECT c.id,c.thread_of,c.attention,w.resume_at IS NOT NULL AS waiting FROM conversations c
+            LEFT JOIN waits w ON w.conversation_id=c.id
+            WHERE c.module=? AND c.archived=0 AND c.done=0 AND (c.attention!='' OR w.resume_at IS NOT NULL)""", self.module)
+
+    def last_activity(self, chats: list[str]) -> dict[str, float]:
+        """Czas ostatniej wiadomości w czacie lub którymś z jego wątków. Fragmenty odpowiedzi go nie zmieniają."""
+        rows = self._all(f"""SELECT COALESCE(thread_of,id) AS chat, max(updated_at) AS at FROM conversations
+            WHERE COALESCE(thread_of,id) IN ({','.join('?' * len(chats))}) GROUP BY chat""", *chats) if chats else []
+        return {r["chat"]: r["at"] for r in rows}
+
+    def chat_tasks(self) -> list[dict]:
+        """Niezakończone zadania Workera zlecone z rozmów tego modułu."""
+        return self._all("""SELECT t.status,c.id,c.thread_of FROM codex_tasks t JOIN conversations c ON c.id=t.conversation_id
+            WHERE c.module=? AND t.status IN ('queued','running','approval','rate_limited')""", self.module)
+
     def user_turns(self, cid: str) -> int:
         return self._one("SELECT count(*) AS n FROM messages WHERE conversation_id=? AND role='user' AND kind='normal'", cid)["n"]
 
@@ -183,6 +215,8 @@ class Store:
     def delete_conversation(self, cid: str) -> None:
         with self.tx() as con:
             con.execute("DELETE FROM drafts WHERE key IN (SELECT id FROM conversations WHERE thread_of=?) OR key IN (?,?,?)", (cid, cid, f"side:{cid}", f"codex:side:{cid}"))
+            con.execute("DELETE FROM drafts WHERE key=?", (f"panel:{cid}",))
+            con.execute("UPDATE conversations SET consult_of=NULL WHERE consult_of=?", (cid,))
             con.execute("DELETE FROM conversations WHERE id=?", (cid,))  # wątki znikają kaskadowo
 
     def delete_empty_conversations(self) -> None:
@@ -213,6 +247,36 @@ class Store:
             title = tr("store.copy_title", title=src["title"] or tr("store.chat"))[:MAX_TITLE]
             self.con.execute("UPDATE conversations SET title=?, title_auto=0 WHERE id=?", (title, conv["id"]))
         return self.conversation(conv["id"])
+
+    # ---- konsultacje i przekazywanie promptów ----------------------------------
+    def consultation(self, chat: str) -> str | None:
+        """Rozmowa z Codexem przypisana do czatu Claude (`chat`: identyfikator albo 'new')."""
+        row = self._one("SELECT id FROM conversations WHERE consult_of=? AND module='codex' AND archived=0 ORDER BY updated_at DESC LIMIT 1", chat)
+        return row["id"] if row else None
+
+    def bind_consultation(self, chat: str, cid: str | None) -> None:
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET consult_of=NULL WHERE consult_of=?", (chat,))
+            if cid:
+                con.execute("UPDATE conversations SET consult_of=? WHERE id=? AND module='codex'", (chat, cid))
+
+    def adopt_consultation(self, chat: str) -> None:
+        """Nowy czat Claude właśnie powstał: przejmuje konsultację i szkic panelu zaczęte przed pierwszą wiadomością."""
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET consult_of=? WHERE consult_of='new'", (chat,))
+            con.execute("UPDATE OR REPLACE drafts SET key=? WHERE key='panel:new'", (f"panel:{chat}",))
+
+    def handoffs(self, cid: str) -> dict[tuple[str, int], dict]:
+        rows = self._all("SELECT h.* FROM handoffs h JOIN messages m ON m.id=h.message_id WHERE m.conversation_id=?", cid)
+        return {(r["message_id"], r["block"]): {**r, "state": json.loads(r["state"])} for r in rows}
+
+    def save_handoff(self, mid: str, block: int, state: dict | None = None, sent_to: str | None = None) -> None:
+        with self.tx() as con:
+            con.execute("INSERT OR IGNORE INTO handoffs(message_id,block) VALUES(?,?)", (mid, block))
+            if state is not None:
+                con.execute("UPDATE handoffs SET state=? WHERE message_id=? AND block=?", (_dump(state), mid, block))
+            if sent_to is not None:
+                con.execute("UPDATE handoffs SET sent_at=?, sent_to=? WHERE message_id=? AND block=?", (time.time(), sent_to, mid, block))
 
     # ---- wiadomości ----------------------------------------------------------
     def add_message(self, cid: str, role: str, text: str = "", parent_id: str | None = None, attachments: list[str] | None = None,
@@ -414,6 +478,7 @@ class Store:
         # Załączniki rozmów z Codexem: w wiadomościach i w szkicach.
         used |= {a for m in self._all("SELECT attachments FROM codex_messages") for a in json.loads(m["attachments"])}
         used |= {a for c in self._all("SELECT draft FROM codex_chats") for a in json.loads(c["draft"]).get("attachments", [])}
+        used |= {a for t in self._all("SELECT spec FROM codex_tasks") for a in json.loads(t["spec"]).get("attachments", [])}
         rows = self._all("""SELECT * FROM attachments a WHERE created_at<? AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE attachment_id=a.id)
                             AND NOT EXISTS(SELECT 1 FROM project_files WHERE attachment_id=a.id)""", older_than)
         return [r for r in rows if r["id"] not in used]

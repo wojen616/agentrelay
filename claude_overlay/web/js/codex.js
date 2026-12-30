@@ -15,11 +15,13 @@ import { ThreadList } from "./threadlist.js";
 import { fresh, open, save, setting, state } from "./state.js";
 import { openUsage, usageBadge } from "./codexUsage.js";
 import { toClaude } from "./codexLink.js";
-import { openDashboard, taskDetail } from "./codexTasks.js";
+import { keepFocus, openDashboard, taskDetail, taskInput } from "./codexTasks.js";
 import { CodexComposer } from "./codexComposer.js";
 import { CodexContext } from "./codexContext.js";
 import { CodexSidebar } from "./codexSidebar.js";
+import { offered } from "./workerOffer.js";
 import { workshop } from "./codexWorkshop.js";
+import { activity as chats, othersSlot, refresh as refreshActivity, repaint, slot } from "./activity.js";
 
 const app = document.getElementById("app");
 const root = document.documentElement;
@@ -47,6 +49,10 @@ const layout = panels({ app, view: "codex", panel, column, buttons: [threads], f
   redraw: () => context.draw(), keys: { sidebar: "codex.sidebar", context: "codex.panel", threads: "codex.threads_open" } });
 
 // ---- nagłówek --------------------------------------------------------------------
+const titleMark = slot(() => task ? null : chats.chats[state.id]);
+const historyButton = iconButton("sidebar", tr("header.history"), layout.togglePanel("sidebar"));
+historyButton.classList.add("badged");
+historyButton.append(othersSlot());
 const dot = h("span.dot");
 const title = h("button.title", { type: "button", title: tr("header.chat_options"), onclick: (e) => state.conversation && !task && chatMenu(e.currentTarget, state.conversation) });
 const badge = h("button.usage-badge", { type: "button", onclick: () => openUsage(() => state.codex.usage, () => state.conversation?.tokens) });
@@ -55,8 +61,8 @@ const activity = h("button.icon-button.with-counter", { type: "button", title: t
 const pin = iconButton("pin", tr("header.on_top"), act(() => windowAction("pin")));
 const dock = iconButton("dock", tr("codex.dock"), act(() => windowAction("dock")));
 const header = h("header.bar",
-  iconButton("sidebar", tr("header.history"), layout.togglePanel("sidebar")),
-  h("span.brand", h("img", { src: "co://app/codex.svg", alt: "" }), h("b", "Codex"), dot), title, h("span.grow"), badge,
+  historyButton,
+  h("span.brand", h("img", { src: "co://app/codex.svg", alt: "" }), h("b", "Codex"), dot), title, titleMark, h("span.grow"), badge,
   iconButton("plus", tr("common.new_chat"), act(() => newChat())), activity, threads,
   iconButton("panel", tr("common.context"), layout.togglePanel("context")),
   iconButton("shrink", tr("codex.compact"), act(() => windowAction("compact"))), pin, dock,
@@ -67,7 +73,8 @@ const header = h("header.bar",
 // ---- układ -----------------------------------------------------------------------
 const taskBody = h("div.messages");
 const taskView = h("section.chat.task-view", { hidden: true }, h("div.scroller", { tabindex: -1 }, taskBody));
-const main = h("main", chat.el, taskView, composer.el);
+const taskFoot = h("div.task-foot", { hidden: true }); // instrukcje dla zadania: poza przewijaniem, jak edytor rozmowy
+const main = h("main", chat.el, taskView, taskFoot, composer.el);
 const notice = h("div.codex-notice", { hidden: true });
 columns = h("div.codex-columns", sidebar.el, layout.divider("sidebar", 1), main, editor.el, layout.divider("context", -1), context.el, panel.el, column.el);
 app.replaceChildren(h("div.codex-shell", header, notice, columns));
@@ -79,7 +86,7 @@ function drawMode() {
   editor.el.hidden = composer.mode !== "workshop" || !!task;
 }
 
-function drawTitle() { title.textContent = task ? "" : state.conversation?.title || tr("common.new_chat"); }
+function drawTitle() { title.textContent = task ? "" : state.conversation?.title || tr("common.new_chat"); repaint(); }
 
 function drawStatus() {
   const s = state.codex, i = s.info;
@@ -114,8 +121,11 @@ async function openTask(id) {
   const scroller = taskView.firstChild, top = task === id ? scroller.scrollTop : 0;
   task = sidebar.task = id;
   taskBody.replaceChildren(taskDetail(data, (text) => toClaude(text, [])));
+  const box = taskInput(data, "view", () => { closeTask(); composer.focus(); });
+  keepFocus(() => { if (taskFoot.firstChild !== box) taskFoot.replaceChildren(...(box ? [box] : [])); });
   chat.el.hidden = composer.el.hidden = true;
   taskView.hidden = false;
+  taskFoot.hidden = !box;
   scroller.scrollTop = top;
   drawMode(); drawTitle(); sidebar.draw();
 }
@@ -124,11 +134,15 @@ function closeTask() {
   if (!task) return false;
   ticket++;
   task = sidebar.task = null;
-  taskView.hidden = true;
+  taskView.hidden = taskFoot.hidden = true;
+  taskFoot.replaceChildren();
   chat.el.hidden = composer.el.hidden = false;
   drawMode(); drawTitle(); sidebar.draw();
   return true;
 }
+
+/** Pole instrukcji otwartego zadania; wtedy to ono, a nie ukryty edytor, przyjmuje „wyślij”. */
+const taskBox = () => task ? taskFoot.firstChild : null;
 
 const loadTasks = act(async () => { sidebar.tasks = (await call("codex.tasks")).tasks; await sidebar.draw(); if (task) await openTask(task); });
 
@@ -188,9 +202,19 @@ on("codex_tasks", (counts) => {
   loadTasks();
 });
 on("codex_note", (n) => toast(n.text, "info", n.task ? act(() => openTask(n.task)) : undefined));
-on("codex-task", (id) => { emit("picked"); act(openTask)(id); });
+on("codex-task", (id) => { emit("picked"); act(async () => { await openTask(id); taskBox()?.input.focus(); })(); });
 on("codex-import", act(importDialog));
-on("codex-mode", () => { drawMode(); if (!state.messages.length) chat.draw(); });
+on("codex-mode", () => { drawMode(); chat.draw(); });
+on("worker-accept", act(async ({ pane, message }) => {
+  const messages = pane.messages.slice(0, pane.messages.findIndex((m) => m.id === message.id));
+  const source = messages.findLast((m) => m.role === "user" && m.kind === "normal");
+  if (!source || !pane.id) return;
+  const context = await call("codex.handover_context", { id: pane.id, message: source.id });
+  closeTask();
+  if (pane !== state) panel.dismiss(); // Worker jest trybem głównego edytora; wątek zostaje w historii
+  composer.setCollapsed(false);
+  await composer.accept({ text: source.text, attachments: source.attachments, context, operation: offered(message.text) ?? "write" });
+}));
 on("chat", ({ changed }) => { if (changed) closeTask(); drawTitle(); drawMode(); editor.sync(); });
 on("options", () => { drawTitle(); drawMode(); editor.sync(); if (!state.messages.length) chat.draw(); });
 on("lists-ready", () => { if (!state.messages.length) chat.draw(); });
@@ -207,6 +231,7 @@ on("shown", () => { if (!topLayer() && !task) writer().focus(); });
 on("codex_prefill", act(async (p) => {
   await started;
   if (p.task) return openTask(p.task);
+  if (p.open) { closeTask(); return open(p.open); }
   composer.worker = false;
   await newChat({ project_id: p.project_id ?? null, mode: p.kind === "workshop" ? "workshop" : "chat" });
   composer.fill(p.text ?? "", []);
@@ -223,12 +248,12 @@ addEventListener("keydown", (e) => {
   else if (matches(e, "clipboard")) { e.preventDefault(); act(async () => writer().harvest(await call("clipboard.read")))(); }
   else if (matches(e, "screenshot")) { e.preventDefault(); act(() => writer().shot("region"))(); }
   else if (matches(e, "look")) { e.preventDefault(); call("screen.look"); }
-  else if (matches(e, "send") && !e.target.closest?.(".composer, .dialog, .workshop")) { e.preventDefault(); act(() => writer().submit())(); }
+  else if (matches(e, "send") && !e.target.closest?.(".composer, .task-composer, .dialog, .workshop")) { e.preventDefault(); if (taskBox()) taskBox().submit(); else act(() => writer().submit())(); }
 });
 setup({
   keyboard: () => setting("gamepad.auto_keyboard") && call("keyboard.show"),
   back: () => { if (goBack()) return; if (root.classList.contains("show-sidebar")) root.classList.remove("show-sidebar"); else windowAction("close"); },
-  send: act(() => writer().submit()), stop: act(() => writer().pane.busy() && writer().stop()), new: act(() => newChat({})),
+  send: act(() => taskBox() ? taskBox().submit() : writer().submit()), stop: act(() => writer().pane.busy() && writer().stop()), new: act(() => newChat({})),
   screenshot: act(() => writer().shot("region")), look: () => call("screen.look"), sidebar: () => layout.togglePanel("sidebar")(), context: () => layout.togglePanel("context")(),
   settings: () => call("codex.open_settings"), prev_chat: act(() => sidebar.step(-1)), next_chat: act(() => sidebar.step(1)),
   compose: () => { writer().focus(); if (setting("gamepad.auto_keyboard")) call("keyboard.show"); },
@@ -247,3 +272,4 @@ drawMode();
 composer.focus();
 root.classList.add("ready");
 await call("window.action", { view: "codex", action: "ready" });
+refreshActivity();
