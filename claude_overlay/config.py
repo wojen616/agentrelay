@@ -38,6 +38,10 @@ def _geometry(v: Any) -> bool:
     return v is None or (isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) for n in v) and v[2] >= 200 and v[3] >= 80)
 
 
+def _pending(v: Any) -> bool:
+    return v is None or (isinstance(v, dict) and set(v) == {"project_id"} and isinstance(v["project_id"], (str, type(None))))
+
+
 def _claude_panel(v: Any) -> bool:
     return isinstance(v, dict) and set(v) == {"open", "mode"} and isinstance(v["open"], bool) and v["mode"] in ("chat", "workshop")
 
@@ -99,6 +103,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.context_open": (False, _bool),
     "appearance.threads_open": (False, _bool),
     "appearance.history": ({"filter": "all", "project": None, "closed": []}, _history),
+    "session.pending": (None, _pending),  # aktywna, niezapisana nowa rozmowa: jej projekt; ustawia aplikacja
     "overlay.opacity": (0.96, _num(0.3, 1.0)),
     "overlay.always_on_top": (True, _bool),
     "overlay.frameless": (True, _bool),

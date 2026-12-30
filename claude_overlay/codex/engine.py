@@ -5,7 +5,9 @@ Historia jest osobna (`conversations.module='codex'`), a silnik widzi ją przez 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -45,6 +47,11 @@ DELEGATION_PROMPT = dispatch.PROMPT.replace(
 ) + " Ani Ty, ani wątki nie macie tu dostępu do plików i poleceń: pracę na plikach zaproponuj w trybie Worker, zamiast zlecać ją wątkowi."
 
 
+# Dopisek tylko w zapytaniu (nie w historii), gdy odpowiedź przerwano kolejną wiadomością.
+FOLLOWUP_NOTE = ("[Użytkownik dopisał wiadomość, zanim poprzednia odpowiedź była gotowa, więc ją przerwano. Odpowiedz od nowa i w całości, "
+                 "uwzględniając wszystkie jego wiadomości. Jeśli powstaje prompt, napisz go od początku jako jeden kompletny blok prompt: "
+                 "uwagi wpleć w jego treść, nie doklejaj ich dosłownie i nie kontynuuj przerwanej wersji.]")
+SUPERSEDED = "superseded"  # stop_reason odpowiedzi, z której zostały tylko gotowe wersje promptu
 extract_prompt = prompts.last  # ostatni prompt z odpowiedzi trafia do edytora warsztatu
 
 
@@ -55,6 +62,11 @@ class CodexEngine(Engine):
         super().__init__(service.config, None, lambda name, payload: app.emit(name, payload, "codex"),
                          getattr(app, "grab_screen", None), loop=app.engine.loop)
         self.providers["codex"] = CodexProvider(self)
+        # Wszystko poniżej zmienia tylko wątek pętli silnika.
+        self.generating: dict[str, str] = {}  # rozmowa → odpowiedź, która właśnie powstaje
+        self.written: dict[str, str] = {}  # odpowiedź → treść od modelu
+        self.heard: dict[str, list[dict]] = {}  # odpowiedź → wiadomości wysłane w jej trakcie
+        self.replacing: dict[str, list[dict]] = {}  # przerywana odpowiedź → wiadomości dla nowej generacji
 
     @property
     def store(self):
@@ -99,9 +111,171 @@ class CodexEngine(Engine):
         self._check(attachments)
         return super().edit(cid, mid, text, attachments)
 
-    def enqueue(self, cid: str, text: str, attachments: list[str]) -> None:
+    def enqueue(self, cid: str, text: str, attachments: list[str]) -> bool:
+        """True: wiadomość przerwała generowanie promptu zamiast czekać w kolejce."""
         self._check(attachments)
-        super().enqueue(cid, text, attachments)
+
+        def put() -> bool:
+            if (text.strip() or attachments) and self._redo(cid, text, attachments):
+                return True
+            Engine.enqueue(self, cid, text, attachments)
+            if (mid := self.generating.get(cid)) and (queued := self.queued(cid)):
+                self.heard.setdefault(mid, []).append({"queued": queued[-1]["id"], "text": text, "attachments": attachments})
+            return False
+        return self._on_loop(put)
+
+    def interject(self, cid: str, text: str) -> bool:
+        def put() -> bool:
+            if not text.strip():
+                return False
+            if self._redo(cid, text, []):
+                return True
+            with self._lock:
+                inbox = self.inboxes.get(cid)
+            if inbox is None:
+                return False
+            uid = str(uuid.uuid4())
+            self.undelivered.setdefault(cid, {})[uid] = text
+            inbox.put_nowait((uid, text))
+            if mid := self.generating.get(cid):
+                self.heard.setdefault(mid, []).append({"text": text, "attachments": []})
+            return True
+        return self._on_loop(put)
+
+    def stop(self, cid: str) -> None:
+        def halt() -> None:
+            said = self.replacing.pop(self.generating.get(cid, ""), None)
+            if said is None:
+                if task := self.tasks.get(cid):
+                    task.cancel()
+                return
+            # Zatrzymanie w trakcie przerywania: nowej generacji nie będzie, a wiadomości czekają w kolejce.
+            with self._lock:
+                self.queue[cid] = [{"id": uuid.uuid4().hex, "text": i["text"], "attachments": i["attachments"]} for i in said] + self.queue.get(cid, [])
+            self._queue_changed(cid)
+        self.loop.call_soon_threadsafe(halt)
+
+    # ---- wiadomość w trakcie generowania promptu -----------------------------------
+    def _on_loop(self, fn):
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self.loop:
+            return fn()
+
+        async def call():
+            return fn()
+        return self.submit(call()).result(30)
+
+    def _launch(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
+        self.written[mid] = self.store.message(mid)["text"] if held else ""
+        self.generating[cid] = mid
+        super()._launch(cid, parent, mid, model, held, auto)
+
+    def stale(self, mid: str) -> bool:
+        return mid in self.replacing
+
+    def wrote(self, cid: str, mid: str, part: str) -> None:
+        self.written[mid] = self.written.get(mid, "") + part
+        # Wiadomość sprzed bloku, który właśnie się zaczął, też go dotyczy.
+        if self.heard.get(mid) and prompts.opened(self.written[mid]):
+            self._restart(cid, mid, self._take_heard(cid, mid))
+
+    def _redo(self, cid: str, text: str, attachments: list[str]) -> bool:
+        """Przerywa generowanie promptu dla nowej wiadomości. False: to nie prompt, obowiązują zwykłe zasady."""
+        mid = self.generating.get(cid)
+        if mid is None:
+            return False
+        item = {"text": text, "attachments": attachments}
+        if mid in self.replacing:
+            self.replacing[mid].append(item)
+            return True
+        if self.store.conversation(cid)["mode"] != "workshop" and not prompts.opened(self.written.get(mid, "")):
+            return False
+        self._restart(cid, mid, [*self._take_heard(cid, mid), item])
+        return True
+
+    def _take_heard(self, cid: str, mid: str) -> list[dict]:
+        """Wcześniejsze wiadomości z tej generacji; te z kolejki z niej znikają (cofniętych przez użytkownika nie bierzemy)."""
+        taken, removed = [], False
+        for item in self.heard.pop(mid, []):
+            if "queued" in item:
+                with self._lock:
+                    queue = self.queue.get(cid, [])
+                    found = next((q for q in queue if q["id"] == item["queued"]), None)
+                    if not found:
+                        continue
+                    queue.remove(found)
+                removed = True
+            taken.append({"text": item["text"], "attachments": item["attachments"]})
+        if removed:
+            self._queue_changed(cid)
+        return taken
+
+    def _restart(self, cid: str, mid: str, said: list[dict]) -> None:
+        if not said:
+            return
+        self.replacing[mid] = said
+
+        def cancel() -> None:  # po kolejce pętli: świeżo zlecone zadanie mogło jeszcze nie powstać
+            if self.generating.get(cid) == mid and (task := self.tasks.get(cid)):
+                task.cancel()
+        self.loop.call_soon(cancel)
+
+    def _replace(self, cid: str, mid: str) -> bool:
+        self.written.pop(mid, None)
+        self.heard.pop(mid, None)
+        said = self.replacing.pop(mid, None)
+        if self.generating.get(cid) == mid:
+            del self.generating[cid]
+        if not said:
+            return False
+        store = self.store
+        reply = store.message(mid)
+        tasks = self.delegations.pop(mid, [])
+        self.asked.discard(mid)
+        complete = reply["status"] == "done" and not reply["error"]  # zdążyła się skończyć: zostaje w całości
+        with self._posting:
+            store.drop_wait(cid)
+            parent = mid if complete else self._discard(cid, reply)
+            for item in said:
+                parent = store.add_message(cid, "user", item["text"], parent, item["attachments"])["id"]
+            model = store.conversation(cid)["model"] or self.default_model()
+            fresh = None if self.closing else store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
+        with self._lock:
+            self.inboxes.pop(cid, None)
+            if not fresh:
+                self._reserved.discard(cid)
+        if fresh:  # bez zdarzenia „finished”: dla okien rozmowa jest cały czas zajęta
+            self._launch(cid, parent, fresh["id"], model)
+        if complete:
+            self._delegate(cid, mid, tasks)
+        self.emit("thread", {"conversation": cid})
+        return True
+
+    def _discard(self, cid: str, reply: dict) -> str:
+        """Usuwa przerwaną odpowiedź, zostawiając z niej najwyżej gotowe bloki. Zwraca rodzica dla dalszych wiadomości."""
+        store = self.store
+        # Sesja Codexa pamięta przerwaną turę, więc następna musi ją rozgałęzić sprzed niej („=”), a nie wznowić.
+        prior = next((m for m in reversed(store.thread(cid, reply["parent_id"])) if m["role"] == "assistant" and m["session"] and m["turn_id"]), None)
+        if prior and not prior["session"].startswith("="):
+            store.update_message(prior["id"], session="=" + prior["session"])
+        if not (found := prompts.blocks(reply["text"])):
+            store.delete_message(reply["id"])
+            return reply["parent_id"]
+        store.update_message(reply["id"], text="\n".join(reply["text"].split("\n")[:found[-1]["to"] + 1]), status="stopped",
+                             stop_reason=SUPERSEDED, error=None, session=None, turn_id=None)
+        if store.conversation(cid)["mode"] == "workshop":
+            self._keep_prompt(cid, found[-1]["text"].strip())
+        return reply["id"]
+
+    def _keep_prompt(self, cid: str, prompt: str) -> None:
+        """Gotowa wersja trafia do edytora warsztatu; poprzednia zawartość edytora zostaje w wersjach."""
+        self.service.db.save_prompt(self.store.conversation(cid)["prompt"], cid)
+        self.store.set_fields(cid, prompt=prompt)
+        self.service.db.save_prompt(prompt, cid)
+        self.emit("conversation", self.store.conversation(cid))
 
     def resume_now(self, cid: str) -> None:
         self.service.require_active()
@@ -120,17 +294,22 @@ class CodexEngine(Engine):
         if conv["thread_of"]:
             chain = store.thread(conv["thread_of"], conv["anchor_id"]) + own
         chain = [{**m, "text": self.live.get(m["id"], m)["text"]} if m["status"] == "streaming" else m for m in chain]
-        current = chain[-1] if chain and chain[-1]["role"] == "user" else None
-        before = chain[:-1] if current else chain
+        # Po przerwanej generacji bez odpowiedzi może zostać kilka wiadomości z rzędu: wszystkie są bieżącą turą.
+        count = next((i for i, m in enumerate(reversed(chain)) if m["role"] != "user"), len(chain))
+        current, before = chain[len(chain) - count:], chain[:len(chain) - count]
         # Tura w toku w innej rozmowie (główny czat pod wątkiem) nie może być punktem rozgałęzienia.
         at = next((i for i in reversed(range(len(before))) if before[i]["role"] == "assistant" and before[i]["session"] and before[i]["turn_id"]
                    and (before[i]["status"] != "streaming" or before[i]["conversation_id"] == cid)), None)
-        turns = []
-        if current:
-            text = current["text"]
-            if conv["thread_of"] and sum(m["role"] == "user" for m in own) == 1:
-                text = f"{dispatch.task_note() if conv['task'] else THREAD_NOTE}\n\n{text}"
-            turns.append(Turn("user", text, current["attachments"]))
+        turns = [Turn("user", m["text"], m["attachments"]) for m in current]
+        if turns:
+            if conv["thread_of"] and not any(m["role"] == "assistant" and m["stop_reason"] != SUPERSEDED for m in own):
+                turns[0].text = f"{dispatch.task_note() if conv['task'] else THREAD_NOTE}\n\n{turns[0].text}"
+            # Załączniki wiadomości, na które zostały tylko urwane odpowiedzi, sesja po rozgałęzieniu by zgubiła.
+            lost = [a for i, m in enumerate(before[:-1]) if i > (-1 if at is None else at) and m["role"] == "user"
+                    and before[i + 1]["stop_reason"] == SUPERSEDED for a in m["attachments"]]
+            turns[0].attachments = lost + list(turns[0].attachments)
+            if len(current) > 1 or (before and before[-1]["stop_reason"] == SUPERSEDED):
+                turns[-1].text = f"{turns[-1].text}\n\n{FOLLOWUP_NOTE}"
 
         developer = [WORKSHOP_NOTE] if conv["mode"] == "workshop" else [CHAT_NOTE, WORKER_NOTE]
         files, folder = [], ""
@@ -164,10 +343,7 @@ class CodexEngine(Engine):
             store = self.store
             reply, conv = store.message(mid), store.conversation(cid)
             if reply["status"] == "done" and conv["mode"] == "workshop" and (prompt := prompts.last(reply["text"])):
-                self.service.db.save_prompt(conv["prompt"], cid)
-                store.set_fields(cid, prompt=prompt)
-                self.service.db.save_prompt(prompt, cid)
-                self.emit("conversation", store.conversation(cid))
+                self._keep_prompt(cid, prompt)
         except Exception:
             log.exception("Nie zapisano promptu z warsztatu")
         super()._release(cid, mid)

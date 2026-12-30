@@ -63,6 +63,12 @@ export class Start {
     this.done();
   }
 
+  /** Wybór padł gdzie indziej (selektor projektu w belce). */
+  skip() {
+    this.answered = state.navigation();
+    this.draw();
+  }
+
   focus() { this.el.querySelector(this.picking ? ".start-list button" : ".start-quick")?.focus({ preventScroll: true }); }
 
   /** Kto po prostu zaczyna pisać albo wkleja, nie musi nic wybierać: znak trafia do pola. */

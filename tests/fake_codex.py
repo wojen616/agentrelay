@@ -3,7 +3,8 @@
 
 Zachowanie wybierają słowa w prompcie (WOLNO, PADNIJ, LIMIT, ZGODA, ZAPISZ:plik, PROMPT, ZAGNIEZDZONY) i pliki obok programu:
 `logged_out`, `limits.json`. Dla zgód i instrukcji: ZGODY (po kolei każdy rodzaj prośby), ROWNOLEGLE (dwie prośby naraz),
-CZEKAJ:plik (tura trwa, aż pojawi się plik obok programu), BEZSTERU (turn/steer jest odrzucane). Każde zapytanie trafia do `codex_calls.jsonl`.
+CZEKAJ:plik (tura trwa, aż pojawi się plik obok programu), BLOK (blok prompt po kawałku: przed etapem 0, 1, 2 i 3 czeka na plik
+`blok<nr tury>-<etap>`), SPOZNIONE (po przerwaniu tura mimo to dosyła fragmenty i kończy się sukcesem), BEZSTERU (turn/steer jest odrzucane). Każde zapytanie trafia do `codex_calls.jsonl`.
 """
 import json
 import os
@@ -33,6 +34,7 @@ steered: dict = {}  # tury w toku → instrukcje przyjęte przez turn/steer
 closed_to_steer: set = set()
 asked = 9000
 counter = 0
+block_turns = 0
 threads: dict = {}
 
 
@@ -84,6 +86,55 @@ def approvals(base, cwd):
     return "".join(f"{method}={ask(method, params)()} " for method, params in requests)
 
 
+def block_turn(thread, tid, params, text):
+    """Odpowiedź z blokiem prompt w etapach: wstęp, początek bloku, środek, zamknięcie, komentarz."""
+    global block_turns
+    with lock:
+        block_turns += 1
+        number = block_turns
+    base = {"threadId": thread, "turnId": tid}
+    remarks = " ".join(dict.fromkeys(re.findall(r"UWAGA-\d+", text)))
+    said = ""
+
+    def gate(stage):
+        path = os.path.join(here, f"blok{number}-{stage}")
+        for _ in range(1500):
+            if tid in interrupted or os.path.exists(path):
+                break
+            time.sleep(.02)
+        return tid not in interrupted
+
+    def emit(part):
+        nonlocal said
+        said += part
+        note("item/agentMessage/delta", **base, itemId="m1", delta=part)
+
+    for stage, parts in enumerate((["Wstęp.\n\n``", "`prom", "pt\n"], [f"POCZĄTEK {number}\n"], [f"Uwagi: {remarks}\n"], ["KONIEC\n```\n\nKomentarz."])):
+        if not gate(stage):
+            break
+        for part in parts:
+            emit(part)
+            time.sleep(.01)
+    else:
+        if not gate(4):
+            return finish(thread, tid, text, said)
+        note("item/completed", **base, item={"id": "m1", "type": "agentMessage", "text": said})
+        return note("turn/completed", threadId=thread, turn={"id": tid, "status": "completed", "error": None})
+    finish(thread, tid, text, said)
+
+
+def finish(thread, tid, text, said):
+    base = {"threadId": thread, "turnId": tid}
+    status = "interrupted"
+    if "SPOZNIONE" in text:
+        time.sleep(.05)
+        for _ in range(3):
+            note("item/agentMessage/delta", **base, itemId="m1", delta="STARE ")
+        note("item/completed", **base, item={"id": "m1", "type": "agentMessage", "text": said + "STARE CAŁOŚĆ"})
+        status = "completed"
+    note("turn/completed", threadId=thread, turn={"id": tid, "status": status, "error": None})
+
+
 def turn(thread, tid, params):
     text = "\n".join(i.get("text", "") for i in params["input"])
     base = {"threadId": thread, "turnId": tid}
@@ -93,6 +144,8 @@ def turn(thread, tid, params):
     if "LIMIT" in text:
         return done("failed", {"message": "limit", "codexErrorInfo": "usageLimitExceeded"})
     note("item/reasoning/summaryTextDelta", **base, itemId="r1", summaryIndex=0, delta="Myślę.")
+    if "BLOK" in text:
+        return block_turn(thread, tid, params, text)
     words = []
     command = lambda name: ask("item/commandExecution/requestApproval", {**base, "itemId": name, "command": name, "cwd": params["cwd"]})
     if "ZGODA" in text:

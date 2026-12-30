@@ -3,6 +3,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 2px; padding: 6px 8px; flex: none; }
 .title { min-width: 0; min-height: var(--control); padding: 0 .55rem; border-radius: 8px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title:hover { background: rgb(var(--raised) / .7); }
+.picker { display: flex; align-items: center; gap: .35rem; flex: 0 1 auto; min-width: 0; max-width: 42%; min-height: var(--control); padding: 0 .4rem; border-radius: 8px; border: 1px solid rgb(var(--line)); font-size: .9em; }
+.picker:hover { background: rgb(var(--raised) / .7); }
+.picker .icon { width: 1.05em; height: 1.05em; flex: none; }
+.picker .glyph { display: flex; flex: none; color: var(--accent); }
+.picker .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* historia */
 .sidebar { width: var(--sidebar); flex: none; display: flex; flex-direction: column; background: rgb(var(--panel)); }
@@ -311,6 +316,11 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 [data-view="overlay"] main { container-type: inline-size; }
 /* wąski nagłówek obok kolumny: szukanie ma skrót klawiszowy, a „na wierzchu” jest też w ustawieniach */
 @container (max-width: 360px) { .bar :is(.find, .pin) { display: none; } }
+/* mini: tytuł ustępuje selektorowi projektu, a obok zostaje miejsce do przeciągania okna */
+[data-mode="mini"] .bar .grow { min-width: 1.5rem; }
+[data-mode="mini"] .bar .title { padding: 0 .35rem; }
+[data-mode="mini"] .bar .title.blank { display: none; }
+@container (max-width: 480px) { [data-mode="mini"] .bar :is(.title, .find, .pin) { display: none; } [data-mode="mini"] .picker { max-width: none; } }
 .closed-thread { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .4rem .8rem; padding: .4rem .6rem .6rem; color: var(--faint); font-size: .93em; }
 .closed-thread[hidden] { display: none; }
 button.toast.link { pointer-events: auto; cursor: pointer; text-align: left; }

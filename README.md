@@ -7,7 +7,7 @@ An unofficial desktop client for Claude with an overlay you can open on top of a
 - **Overlay**: press `Ctrl+Space` anywhere to show or hide it. It remembers its position and size.
 - **Claude can see your screen** when you ask, for example "look at my screen, what should I do here?".
 - **Full window** with chat history, search, projects, folders and a context panel.
-- **Mini mode**: just the text box and the latest answer. A new chat first asks whether to work in one of your projects or ask a quick question outside them.
+- **Mini mode**: just the text box and the latest answer. A new chat first asks whether to work in one of your projects or ask a quick question outside them. The project selector in the top bar switches between projects, creates a new one, or starts a separate chat without a project.
 - **Attachments**: several images, PDFs, text and code files in one message, by paste, drag and drop, or screenshot.
 - **Local history** in SQLite, with export, import and automatic backups.
 - **Gamepad and touch** support.
@@ -42,6 +42,7 @@ The app starts when the installer finishes. You can also open it from the applic
 | `--autostart` | starts the app with Desktop Mode, hidden in the tray |
 | `--steam` | adds the app to your Steam library (Steam must be running) |
 | `--no-start` | does not start the app after installation |
+| `--no-restart` | replaces the files but leaves a running app alone; the new version applies after its next restart |
 
 The installer does not use `sudo` and does not touch the SteamOS system partition, so system updates do not remove the app. It downloads its own Python and libraries (about 250 MB) and verifies their checksums.
 

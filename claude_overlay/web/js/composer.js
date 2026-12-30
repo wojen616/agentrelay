@@ -44,6 +44,7 @@ export class Composer {
     pane.on("edit", (m) => this.startEdit(m));
     pane.on("chat", ({ changed }) => { if (changed) this.restore(); this.drawButtons(); });
     pane.on("chat", () => this.drawQueue());
+    pane.on("moved", () => act(() => this.move())());
     pane.on("queue-ready", () => this.drawQueue());
     on("activity", () => { this.drawButtons(); this.drawQueue(); });
     pane.on("options", () => this.drawButtons());
@@ -71,6 +72,20 @@ export class Composer {
     this.drawTray();
     this.resize();
     this.drawButtons();
+  }
+
+  /** Niezapisana rozmowa trafiła do innego projektu: wpisana treść idzie z nią, puste pole pokazuje tamtejszy szkic. */
+  async move() {
+    const from = this.key, to = this.pane.draftKey;
+    if (this.pane.id || from === to) return;
+    this.key = to;
+    if (this.input.value || this.attachments.length) {
+      this.saveDraft();
+      await this.pane.call("draft.save", { key: from, text: "", attachments: [] });
+      return;
+    }
+    const draft = await this.pane.call("draft.get", { key: to });
+    if (this.key === to && !this.pane.id && !this.input.value && !this.attachments.length) this.fill(draft.text, draft.attachments);
   }
 
   // ---- edycja wysłanej wiadomości --------------------------------------------
@@ -194,7 +209,6 @@ export class Composer {
     if (!text.trim() && !attachments.length) return;
     if (this.editing) return toast(tr("composer.edit_waits"));
     const direct = now && this.canInterject() && !attachments.length;
-    if (now && !direct) toast(attachments.length ? tr("composer.attachments_queued") : tr("composer.model_queued"));
     this.sending = true;
     this.saveDraft.flush();
     const ids = attachments.map((a) => a.id);
@@ -202,7 +216,11 @@ export class Composer {
       if (!direct && this.pane.looks()) ids.push((await call("screen.grab")).id);
       if (this.pane.id !== id) throw new Error(tr("composer.moved"));
       this.fill("", []);
-      try { await (direct ? this.pane.call("chat.interject", { id, text }) : this.pane.call("chat.queue", { id, text, attachments: ids })); }
+      try {
+        const restarted = await (direct ? this.pane.call("chat.interject", { id, text }) : this.pane.call("chat.queue", { id, text, attachments: ids }));
+        // Przy generowaniu promptu wiadomość z załącznikami nie czeka w kolejce, więc o kolejce mówimy dopiero teraz.
+        if (now && !direct && !restarted) toast(attachments.length ? tr("composer.attachments_queued") : tr("composer.model_queued"));
+      }
       catch (error) { this.fill(text, attachments); throw error; }
     } finally { this.sending = false; this.drawButtons(); }
     this.focus();

@@ -6,7 +6,7 @@ Desktopowy klient Claude z nakładką dostępną nad każdą aplikacją. Powsta�
 
 - **Pełne okno**: historia, projekty, foldery, czat, panel kontekstu.
 - **Nakładka**: `Ctrl+Space` nad dowolnym oknem; zapamiętuje pozycję i rozmiar.
-- **Tryb mini**: samo pole tekstowe i ostatnia odpowiedź. Przy nowej rozmowie najpierw pyta, czy pracować w projekcie, czy zadać szybkie pytanie poza nim.
+- **Tryb mini**: samo pole tekstowe i ostatnia odpowiedź. Przy nowej rozmowie najpierw pyta, czy pracować w projekcie, czy zadać szybkie pytanie poza nim. Selektor projektu w górnej belce przełącza między projektami, tworzy nowy albo zaczyna osobną rozmowę bez projektu.
 
 Co zostało sprawdzone, a co nie: [docs/STATUS.md](docs/STATUS.md). Jak to jest zbudowane: [docs/ARCHITEKTURA.md](docs/ARCHITEKTURA.md).
 
@@ -17,7 +17,7 @@ Interfejs jest po polsku, gdy system jest ustawiony po polsku, a w każdym innym
 ```bash
 git clone https://github.com/wojen616/claude_ui_steamos.git
 cd claude_ui_steamos
-packaging/install.sh               # opcje: --desktop (ikona na pulpicie)  --autostart  --steam  --no-start
+packaging/install.sh               # opcje: --desktop (ikona na pulpicie)  --autostart  --steam  --no-start  --no-restart (bez zamykania działającej aplikacji)
 ```
 
 Bez `sudo` i bez zmian w partycji systemowej. Skrypt pobiera własnego Pythona i biblioteki (ok. 250 MB, na dysku ok. 850 MB) i sprawdza ich sumy kontrolne. Aktualizacje SteamOS niczego nie usuwają, bo wszystko leży w katalogu domowym:

@@ -311,6 +311,12 @@ class Store:
             if changes.get("status") == "streaming":  # wznowiona odpowiedź też przywraca wątek
                 con.execute("UPDATE conversations SET done=0, attention='' WHERE id=(SELECT conversation_id FROM messages WHERE id=?)", (mid,))
 
+    def delete_message(self, mid: str) -> None:
+        """Usuwa odpowiedź bez potomków (przerwaną i zastępowaną nową); koniec gałęzi wraca do rodzica."""
+        with self.tx() as con:
+            con.execute("UPDATE conversations SET leaf_id=(SELECT parent_id FROM messages WHERE id=?) WHERE leaf_id=?", (mid, mid))
+            con.execute("DELETE FROM messages WHERE id=?", (mid,))
+
     def attach(self, mid: str, attachment: str) -> None:
         with self.tx() as con:
             con.execute("INSERT INTO message_attachments SELECT ?,?,COALESCE(MAX(position)+1,0) FROM message_attachments WHERE message_id=?", (mid, attachment, mid))
@@ -422,7 +428,9 @@ class Store:
             con.execute("DELETE FROM folders WHERE id=?", (fid,))
 
     def projects(self) -> list[dict]:
-        return self._all("""SELECT p.*, (SELECT count(*) FROM conversations c WHERE c.project_id=p.id AND c.module=? AND c.thread_of IS NULL) AS chats,
+        # used_at: ostatnie użycie projektu, czyli jego zmiana albo otwarcie którejś z jego rozmów (w obu modułach).
+        return self._all("""SELECT p.*, max(p.updated_at, COALESCE((SELECT max(c.opened_at) FROM conversations c WHERE c.project_id=p.id), 0)) AS used_at,
+                            (SELECT count(*) FROM conversations c WHERE c.project_id=p.id AND c.module=? AND c.thread_of IS NULL) AS chats,
                             (SELECT count(*) FROM project_files f WHERE f.project_id=p.id) AS files FROM projects p ORDER BY updated_at DESC""", self.module)
 
     def project(self, pid: str) -> dict:
@@ -449,6 +457,7 @@ class Store:
 
     def delete_project(self, pid: str) -> None:
         with self.tx() as con:  # rozmowy zostają, tracą tylko przypisanie
+            con.execute("DELETE FROM drafts WHERE key IN (?,?)", (f"new:{pid}", f"codex:new:{pid}"))
             con.execute("DELETE FROM projects WHERE id=?", (pid,))
 
     def set_project_files(self, pid: str, ids: list[str]) -> dict:

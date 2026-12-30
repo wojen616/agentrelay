@@ -10,7 +10,7 @@ const PATHS = {
   pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7", folder: "M4 6h5l2 2.5h9V18H4z", box: "M4 5h16v4H4zM5.5 9v10h13V9M10 13h4", trash: "M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7", edit: "M5 19l1-4L16 5l3 3L9 18z",
   copy: "M9 9h10v10H9zM5 15V5h10", retry: "M19 12a7 7 0 1 1-2-5M19 4v4h-4", expand: "M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5", mini: "M4 9h16v6H4zM7 12h6",
   shrink: "M4 5h16v14H4zM12 12h8", left: "M14.5 6l-6 6 6 6", right: "M9.5 6l6 6-6 6", down: "M6 9.5l6 6 6-6", check: "M5 12.5l4.5 4.5L19 7.5", file: "M7 4h7l4 4v12H7zM14 4v4h4", play: "M8 5.5l10 6.5-10 6.5z",
-  thread: "M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12h5",
+  thread: "M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12h5", chat: "M4 5h16v11H10l-5 4v-4H4z",
   codex: "M12 3 20 7.5v9L12 21l-8-4.5v-9zM8.5 9.5l3 2.5-3 2.5M13 15h3", activity: "M3 12h4l2.5-6 4 12 2.5-6h5", dock: "M4 5h16v14H4zM14 5v14M7 10l3 2-3 2",
   branch: "M7 4v10M7 14a3 3 0 0 0 3 3h4M7 4h.01M17 17h.01", project: "M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z", download: "M12 4v11M7 11l5 5 5-5M5 20h14", info: "M12 11v6M12 7.5h.01M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17Z",
 };
@@ -84,24 +84,58 @@ export function closeTop() {
   return true;
 }
 
-export function menu(anchor, items) {
-  const el = h("div.menu", { role: "menu" });
+/** Porównywanie bez wielkości liter i znaków diakrytycznych; U+0142 (przekreślone l) nie rozkłada się na literę i znak. */
+const fold = (text) => text.toLocaleLowerCase(locale).normalize("NFD").replace(/\p{M}/gu, "").replaceAll("\u0142", "l");
+
+/**
+ * @param search pole wyszukiwania nad menu; filtruje pozycje z polem `filter`, które trafiają do osobnej, przewijanej listy
+ *   ({placeholder, empty: tekst, gdy takich pozycji nie ma, none: tekst, gdy nic nie pasuje})
+ */
+export function menu(anchor, items, { search } = {}) {
+  const el = h("div.menu", { role: "menu", class: search ? "searchable" : "" });
   const shade = h("div.menu-shade", { onpointerdown: (e) => { if (e.target === shade) close(); } }, el);
   const entry = (item) => h("button.menu-item", {
     type: "button", role: "menuitem", class: item.danger ? "danger" : "", disabled: !!item.disabled,
     onclick: () => { close(); act(item.run)(); },
   }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), item.mark, item.checked ? icon("check") : null, item.note ? h("small", item.note) : null);
-  for (const item of items.filter(Boolean)) el.append(item === "-" ? h("hr") : entry(item));
-  const close = push(shade);
+  const found = [], note = h("p.muted", { hidden: true });
+  const list = h("div.menu-list");
+  for (const item of items.filter(Boolean)) {
+    if (item === "-") el.append(h("hr"));
+    else if (search && item.filter !== undefined) { const button = entry(item); found.push([button, fold(item.filter)]); list.append(button); }
+    else el.append(entry(item));
+  }
+  let field = null;
+  if (search) {
+    const match = () => {
+      const query = fold(field.value.trim());
+      for (const [button, text] of found) button.hidden = !text.includes(query);
+      note.hidden = found.some(([button]) => !button.hidden);
+      note.textContent = found.length ? search.none : search.empty;
+    };
+    field = h("input.menu-search", { type: "text", placeholder: search.placeholder, "aria-label": search.placeholder, spellcheck: "false", oninput: match,
+      onkeydown: (e) => {
+        const first = found.find(([button]) => !button.hidden)?.[0];
+        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (field.value.trim()) first?.click(); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); el.querySelector("button.menu-item:not([hidden])")?.focus(); }
+      } });
+    el.prepend(field);
+    el.append(list, note);
+    match();
+  }
+  const close = push(shade, () => removeEventListener("resize", place));
   layers.at(-1).close = close;
   function place() {
-    const a = anchor.getBoundingClientRect(), m = el.getBoundingClientRect();
+    const a = anchor.getBoundingClientRect(), below = a.bottom + 4;
+    // Menu z wyszukiwarką zostaje pod przyciskiem i przewija listę; okno mini dopiero rośnie, więc liczymy od nowa.
+    if (search) el.style.maxHeight = `${Math.max(120, innerHeight - below - 8)}px`;
+    const m = el.getBoundingClientRect();
     el.style.left = `${Math.max(8, Math.min(a.left, innerWidth - m.width - 8))}px`;
-    const below = a.bottom + 4;
-    el.style.top = `${below + m.height > innerHeight - 8 ? Math.max(8, a.top - m.height - 4) : below}px`;
+    el.style.top = `${!search && below + m.height > innerHeight - 8 ? Math.max(8, a.top - m.height - 4) : below}px`;
   }
   place();
-  el.querySelector("button:not(:disabled)")?.focus();
+  addEventListener("resize", place);
+  (field ?? el.querySelector("button:not(:disabled)"))?.focus();
 }
 
 /** Zwraca {el, body, close}. */

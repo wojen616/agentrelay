@@ -272,6 +272,11 @@
  "api_err.no_key": ["Brak klucza API. Dodaj go w Ustawieniach → Claude.", "No API key. Add one in Settings → Claude."],
  "api_err.unknown": ["Nieoczekiwany błąd ({type}).", "Unexpected error ({type})."],
 
+ "picker.label": ["Projekt", "Project"],
+ "picker.search": ["Szukaj projektu…", "Search projects…"],
+ "picker.new_chat": ["Nowa rozmowa bez projektu", "New chat without a project"],
+ "picker.empty": ["Nie ma jeszcze projektów.", "No projects yet."],
+ "picker.none": ["Żaden projekt nie pasuje.", "No matching project."],
  "start.where": ["Gdzie pracujemy?", "Where are we working?"],
  "start.in_project": ["W projekcie", "In a project"],
  "start.quick": ["Szybkie pytanie", "Quick question"],
@@ -366,6 +371,7 @@
  "chat.request_id": ["ID żądania: {id}", "Request ID: {id}"],
  "chat.connection_settings": ["Ustawienia połączenia", "Connection settings"],
  "chat.stopped": ["Zatrzymano.", "Stopped."],
+ "chat.superseded": ["Przerwane nową wiadomością; zostały tylko gotowe wersje", "Interrupted by a new message; only finished versions remain"],
  "chat.interrupted": ["Odpowiedź przerwana (aplikacja została zamknięta).", "Reply interrupted (the app was closed)."],
  "chat.max_tokens": ["Osiągnięto limit długości odpowiedzi.", "Reply length limit reached."],
  "chat.context_full": ["Rozmowa wypełniła okno kontekstu modelu. Zacznij nową rozmowę.", "The chat has filled the model's context window. Start a new chat."],
@@ -734,7 +740,7 @@
  "shots.another": ["Kolejny screenshot", "Another screenshot"],
 
  "sh.error": ["Błąd: {message}", "Error: {message}"],
- "sh.install_usage": ["Instaluje lub aktualizuje Claude Overlay w katalogu domowym. Użycie: install.sh [--desktop] [--autostart] [--steam] [--no-start]", "Installs or updates Claude Overlay in your home directory. Usage: install.sh [--desktop] [--autostart] [--steam] [--no-start]"],
+ "sh.install_usage": ["Instaluje lub aktualizuje Claude Overlay w katalogu domowym. Użycie: install.sh [--desktop] [--autostart] [--steam] [--no-start] [--no-restart]", "Installs or updates Claude Overlay in your home directory. Usage: install.sh [--desktop] [--autostart] [--steam] [--no-start] [--no-restart]"],
  "sh.no_sudo": ["uruchom bez sudo; aplikacja instaluje się w katalogu domowym", "run without sudo; the app installs into your home directory"],
  "sh.arch": ["obsługiwana jest architektura x86_64", "only the x86_64 architecture is supported"],
  "sh.no_files": ["brak plików aplikacji w {path}", "no application files in {path}"],

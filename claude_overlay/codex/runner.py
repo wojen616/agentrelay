@@ -178,7 +178,15 @@ class Runner:
                 params["effort"] = policy.effort
             if policy.schema:
                 params["outputSchema"] = policy.schema
-            started = await self.client.request("turn/start", params)
+            starting = asyncio.ensure_future(self.client.request("turn/start", params))
+            try:
+                started = await asyncio.shield(starting)
+            except asyncio.CancelledError:  # prośba już poszła: czekamy na numer tury, żeby było co przerwać
+                try:
+                    state.turn_id = (await asyncio.wait_for(starting, 5))["turn"]["id"]
+                except (CodexError, asyncio.TimeoutError):
+                    pass
+                raise
             state.turn_id = started["turn"]["id"]
             changed(state)  # numer tury trzeba zapisać od razu, żeby po awarii było co wznowić
             last = 0.0

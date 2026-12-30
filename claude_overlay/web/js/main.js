@@ -14,6 +14,7 @@ import { openSettings } from "./settings.js";
 import { activity, chatSlot, liveFirst, othersSlot, refresh as refreshActivity, repaint, slot } from "./activity.js";
 import { addShot } from "./shots.js";
 import { newThreadColumn, panels, threadsButton } from "./layout.js";
+import { ProjectPicker } from "./projectPicker.js";
 import { chatMenu, Sidebar } from "./sidebar.js";
 import { SidePanel } from "./side.js";
 import { Start } from "./start.js";
@@ -36,6 +37,7 @@ const dock = new Dock(composer);
 // Przy pytaniu o projekt fokus jest na wyborze, chyba że coś już jest wpisane.
 const focusInput = () => start.visible && !composer.input.value ? start.focus() : composer.focus();
 const start = new Start(composer, () => { chat.draw(); composer.focus(); });
+const picker = view === "overlay" ? new ProjectPicker({ start, dock, done: () => focusInput() }) : null;
 const threads = threadsButton(() => layout.toggleThreads()), sideThreads = view === "overlay" ? threadsButton(() => layout.toggleThreads()) : null;
 const panel = new SidePanel((e) => view === "overlay" && drag(e), sideThreads);
 let lastUsed = composer; // skróty, pad, zrzuty i upuszczone pliki trafiają do edytora, w którym ostatnio pracowano
@@ -81,7 +83,7 @@ function buildOverlay() {
   root.dataset.mode = mini ? "mini" : "overlay";
   const grips = ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => h("div.grip", { class: edge, onpointerdown: (e) => { e.preventDefault(); windowAction("resize", edge); } }));
   const header = h("header.bar", { onpointerdown: drag },
-    title, titleMark, h("span.grow"), !mini && headerButtons(true), threads, iconButton("plus", tr("common.new_chat"), act(async () => { await fresh(); focusInput(); })),
+    mini && picker.el, title, titleMark, h("span.grow"), !mini && headerButtons(true), threads, iconButton("plus", tr("common.new_chat"), act(async () => { await fresh(); focusInput(); })),
     iconButton("search", tr("common.search_history"), () => emit("search", {}), "find"), pin,
     iconButton(mini ? "down" : "mini", mini ? tr("header.expand") : tr("header.mini"), act(() => windowAction("mode", mini ? "overlay" : "mini"))),
     iconButton("expand", tr("header.full"), act(() => windowAction("full"))),
@@ -141,7 +143,11 @@ function applySettings() {
 light.addEventListener("change", applySettings);
 
 // ---- zdarzenia ---------------------------------------------------------------------
-const drawTitle = () => { title.textContent = state.conversation?.title || tr("common.new_chat"); repaint(); };
+const drawTitle = () => {
+  title.textContent = state.conversation?.title || tr("common.new_chat");
+  title.classList.toggle("blank", !state.conversation); // w mini pusta rozmowa oddaje miejsce selektorowi projektu
+  repaint();
+};
 on("settings-ready", applySettings);
 on("chat", drawTitle);
 on("options", drawTitle);
@@ -173,7 +179,11 @@ on("drag", ({ on }) => root.classList.toggle("dropping", on));
 let settled = null; // pokazanie okna może zmienić rozmowę, a z nią szkic
 on("shown", () => { settled = act(async () => {
   const before = navigation(), id = await call("app.current"); // drugi widok mógł w międzyczasie zmienić rozmowę
-  if (navigation() === before && id !== state.id) await (id ? open(id) : fresh());
+  const pending = id ? null : await call("app.pending"); // albo wybrać inny projekt dla niezapisanej nowej
+  if (navigation() === before) {
+    if (id !== state.id) await (id ? open(id) : fresh(pending ?? {}));
+    else if (!id && !state.target && pending && pending.project_id !== state.pending.project_id) await fresh(pending);
+  }
   if (!topLayer()) writer() === composer ? focusInput() : writer().focus();
 })(); });
 
@@ -206,7 +216,7 @@ let welcomed = false;
 view === "full" ? buildFull() : buildOverlay();
 applySettings();
 sidebar.draw();
-try { await (boot.current ? open(boot.current) : fresh()); } catch { await fresh(); }
+try { await (boot.current ? open(boot.current) : fresh(boot.unsent ?? {})); } catch { await fresh(); }
 focusInput();
 act(() => dock.follow())();
 root.classList.add("ready");

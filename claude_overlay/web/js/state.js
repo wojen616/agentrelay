@@ -30,7 +30,8 @@ export class Pane {
   looks() { return !!state.eye; }
   /** Czat, z którego wyrasta ten wątek; nie musi być tym, który widać obok. */
   get parentId() { return this.conversation?.thread_of ?? this.pending.thread_of; }
-  get draftKey() { return this.main ? "new" : `side:${this.parentId}`; }
+  /** Niezapisana rozmowa ma szkic osobny dla każdego projektu i jeden poza projektami. */
+  get draftKey() { return !this.main ? `side:${this.parentId}` : this.pending.project_id ? `new:${this.pending.project_id}` : "new"; }
   on(name, fn) { on(this.prefix + name, fn); }
   emit(name, data) { emit(this.prefix + name, data); }
   model() { return this.conversation?.model ?? this.pending.model ?? defaultModel(this); }
@@ -62,7 +63,7 @@ export class Pane {
     this.ticket++;
     this.target = null;
     Object.assign(this, this.blank(pending));
-    if (this.main) call("app.set_current", { id: null });
+    if (this.main) this.rememberPending();
     this.draft = await this.call("draft.get", { key: this.draftKey });
     this.emit("chat", { changed: true, fresh: true });
   }
@@ -70,9 +71,15 @@ export class Pane {
   /** Zmienia ustawienie rozmowy niezależnie od tego, czy już istnieje w bazie. */
   async change(changes) {
     if (this.id) this.conversation = await this.call("chat.update", { id: this.id, changes });
-    else Object.assign(this.pending, changes);
+    else {
+      Object.assign(this.pending, changes);
+      if (this.main && "project_id" in changes) { this.rememberPending(); this.emit("moved"); }
+    }
     this.emit("options");
   }
+
+  /** Aktywna jest niezapisana rozmowa: ona też ma wrócić po zamknięciu i w drugim widoku. */
+  rememberPending() { call("app.set_current", { id: null, project: this.pending.project_id }); }
 
   async send(text, attachments) {
     const { conversation } = await this.call("chat.send", { id: this.id, text, attachments, options: this.id ? null : this.pending });
@@ -157,7 +164,12 @@ export function attach(pane) {
 const options = () => [...panes, ...panels].forEach((p) => p.emit("options"));
 const family = (id) => id === side.target || state.threads.some((t) => t.id === id);
 
-on("lists", async () => { state.lists = await call("app.lists"); emit("lists-ready"); });
+on("lists", async () => {
+  state.lists = await call("app.lists");
+  const gone = state.pending.project_id;
+  if (!state.id && !state.target && gone && !state.lists.projects.some((p) => p.id === gone)) await state.change({ project_id: null });
+  emit("lists-ready");
+});
 on("settings", (s) => { state.settings = s; emit("settings-ready"); });
 on("models", (m) => { state.models = m; options(); });
 on("key", (k) => { state.key = k; emit("key-ready"); });

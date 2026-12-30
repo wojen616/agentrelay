@@ -67,7 +67,8 @@ class App(QObject):
         self._notified: str | None = None  # wątek z ostatniego powiadomienia systemowego
         self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
         self.open_store()
-        self.current: str | None = self.store.last_conversation()
+        # Gdy aktywna była niezapisana nowa rozmowa („session.pending”), nie wracamy do poprzedniej.
+        self.current: str | None = None if self.config["session.pending"] else self.store.last_conversation()
 
         self.kwin = KWin(bus, TITLES)
         self.windows = Windows(self)
@@ -432,6 +433,7 @@ class App(QObject):
 
     def _reloaded(self) -> None:
         self.current = self.store.last_conversation()
+        self.config.set("session.pending", None)  # przywrócone dane mogą mieć inne projekty
         self.codex.current = self.store.view("codex").last_conversation()
         self.codex.db.recover()
         self.codex.engine.attach_store()

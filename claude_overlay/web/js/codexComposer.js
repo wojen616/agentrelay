@@ -75,7 +75,7 @@ export class CodexComposer extends Composer {
     this.saveDraft.flush();
     const conversation = await call("codex.chat.create", { options: this.pane.pending });
     await call("draft.save", { key: conversation.id, text, attachments });
-    await call("draft.save", { key: "new", text: "", attachments: [] });
+    await call("draft.save", { key: this.key, text: "", attachments: [] });
     await this.pane.open(conversation.id);
   }
 

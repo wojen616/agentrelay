@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Instaluje lub aktualizuje Claude Overlay wyłącznie w katalogu domowym (bez sudo, bez pacmana).
 # Rozmowy, ustawienia i klucz API pozostają nietknięte.
-#   install.sh [--desktop] [--autostart] [--steam] [--no-start]
+#   install.sh [--desktop] [--autostart] [--steam] [--no-start] [--no-restart]
+#   --no-restart podmienia pliki, a działającej aplikacji nie zamyka ani nie uruchamia nowej.
 set -euo pipefail
 
 UV_VERSION=0.14.0
@@ -12,11 +13,11 @@ src=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 root=$HOME/.local/opt/claude-overlay
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 bin=$HOME/.local/bin
-desktop='' autostart='' steam='' start=1
+desktop='' autostart='' steam='' start=1 restart=1
 # Teksty w języku systemu z tego samego katalogu co w aplikacji; wystarcza do tego systemowy Python.
 t() { python3 "$src/claude_overlay/i18n.py" "$@"; }
 for a in "$@"; do case $a in
-  --desktop) desktop=1;; --autostart) autostart=1;; --steam) steam=1;; --no-start) start='';;
+  --desktop) desktop=1;; --autostart) autostart=1;; --steam) steam=1;; --no-start) start='';; --no-restart) start='' restart='';;
   *) t sh.install_usage; exit 2;; esac; done
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
@@ -59,7 +60,7 @@ PYTHONPATH=$root/app.new "$runtime/venv/bin/python" -m claude_overlay --version 
 running=''
 # Pytamy D-Bus o nazwę aplikacji; szukanie po wierszu poleceń trafia też w obce procesy.
 alive() { busctl --user status org.claudeoverlay.App >/dev/null 2>&1; }
-if [ -x "$bin/claude-overlay" ] && alive; then
+if [ -n "$restart" ] && [ -x "$bin/claude-overlay" ] && alive; then
   running=1; "$bin/claude-overlay" --quit || true
   for _ in $(seq 50); do alive || break; sleep .1; done
 fi
@@ -84,7 +85,8 @@ command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
 
 # Stare środowiska usuwamy dopiero po udanej podmianie.
 rm -rf "$root/app.old"
-for r in "$root"/runtime-*; do [ "$r" = "$runtime" ] || rm -rf "$r"; done
+# Bez restartu działająca aplikacja nadal korzysta ze swojego środowiska.
+[ -z "$restart" ] || for r in "$root"/runtime-*; do [ "$r" = "$runtime" ] || rm -rf "$r"; done
 
 py() { PYTHONPATH=$root/app "$root/runtime/venv/bin/python" -c "from claude_overlay.desktop import integration as i; $1"; }
 # Codex jest opcjonalny: tylko informujemy, niczego nie instalujemy ani nie logujemy.

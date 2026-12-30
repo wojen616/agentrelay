@@ -75,7 +75,7 @@ class Scope:
 
     def draft_key(self, key: str) -> str:
         """Szkic nowej rozmowy i nowego wątku jest osobny w każdym module."""
-        return f"codex:{key}" if not self.claude and (key == "new" or key.startswith("side:")) else key
+        return f"codex:{key}" if not self.claude and (key == "new" or key.startswith(("new:", "side:"))) else key
 
 
 def shared(name: str, gui: bool = False):
@@ -91,7 +91,7 @@ def shared(name: str, gui: bool = False):
 @rpc("app.boot")
 def boot(app: App, view: str) -> dict:
     return {"version": __version__, "view": view, "settings": app.config.all(), "models": app.models, "efforts": EFFORTS,
-            "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "pad_actions": PAD_ACTIONS,
+            "unsent": pending_chat(app), "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "pad_actions": PAD_ACTIONS,
             "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
             "game_mode": app.game_mode, "eye": app.eye, "lists": lists(Scope(app)), "codex": app.codex.state()}
 
@@ -107,13 +107,26 @@ def get_current(s: Scope) -> str | None:
     return s.current
 
 
+@rpc("app.pending")
+def pending_chat(app: App) -> dict | None:
+    """Projekt niezapisanej nowej rozmowy, gdy to ona jest aktywna."""
+    pending = None if app.current else app.config["session.pending"]
+    if not pending:
+        return None
+    known = {p["id"] for p in app.store.projects()}
+    return {"project_id": pending["project_id"] if pending["project_id"] in known else None}
+
+
 @shared("app.set_current")
-def set_current(s: Scope, id: str | None) -> None:
+def set_current(s: Scope, id: str | None, project: str | None = None) -> None:
+    """`project`: projekt niezapisanej jeszcze rozmowy (`id` puste)."""
     if id:
         s.store.mark_opened(id)
         if s.store.clear_seen(id):
             s.emit("activity_changed", {})
     s.current = id
+    if s.claude:
+        s.app.config.set("session.pending", None if id else {"project_id": project})
 
 
 @rpc("app.diagnostics", gui=True)
@@ -269,9 +282,12 @@ def chat_send(s: Scope, id: str | None, text: str, attachments: list, options: d
     if s.claude and not id and not parent:
         s.store.adopt_consultation(cid)
     if id or not options.get("panel"):  # panel ma własny klucz szkicu; „new” należy do okna Codexa
-        s.store.save_draft(id or s.draft_key(f"side:{parent}" if parent else "new"), "", [])
+        project = options.get("project_id")
+        s.store.save_draft(id or s.draft_key(f"side:{parent}" if parent else f"new:{project}" if project else "new"), "", [])
     if not s.store.conversation(cid)["thread_of"] and not options.get("panel"):  # wątek i panel nie zmieniają rozmowy widocznej w oknie
         s.current = cid
+        if s.claude:
+            s.app.config.set("session.pending", None)
     s.emit("lists", {})
     return {"conversation": cid, "message": reply["id"]}
 
@@ -308,9 +324,10 @@ def chat_cancel_wait(s: Scope, id: str) -> None:
 
 
 @shared("chat.queue")
-def chat_queue(s: Scope, id: str, text: str, attachments: list) -> None:
-    s.engine.enqueue(id, text, attachments)
+def chat_queue(s: Scope, id: str, text: str, attachments: list) -> bool:
+    restarted = bool(s.engine.enqueue(id, text, attachments))  # True: zamiast do kolejki poszła do nowej generacji promptu
     s.store.save_draft(id, "", [])
+    return restarted
 
 
 @shared("chat.interject")
@@ -498,7 +515,7 @@ def keyboard_show(app: App) -> bool:
 # ---- ustawienia --------------------------------------------------------------
 @rpc("settings.set", gui=True)
 def settings_set(app: App, values: dict) -> dict:
-    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir")}
+    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir", "session.pending")}
     app.config.update(values)
     app.settings_changed(set(values))
     return app.config.all()

@@ -89,6 +89,21 @@ def blocks(text: str) -> list[dict]:
     return out
 
 
+def opened(text: str) -> bool:
+    """Czy treść ma już początek bloku `prompt`, domkniętego albo nie."""
+    other = ""
+    for line in text.split("\n"):
+        found = _fence(line)
+        if other:
+            if _closes(line, other):
+                other = ""
+        elif found and found[2] == "prompt":
+            return True
+        elif found:
+            other = found[1]
+    return False
+
+
 def last(text: str) -> str:
     found = blocks(text)
     return found[-1]["text"].strip() if found else ""

@@ -164,7 +164,8 @@ export class Chat {
     } else if (m.error) {
       parts.push(h("div.problem", { role: "alert" }, icon("info"), h("div", m.error.message, m.error.request_id && h("small", tr("chat.request_id", { id: m.error.request_id })))));
       if (["no_key", "auth", "no_plan"].includes(m.error.kind)) parts.push(h("button.button", { type: "button", onclick: () => emit("open-settings", this.pane.isCodex ? "codex" : "claude") }, tr("chat.connection_settings")));
-    } else if (m.status === "stopped") parts.push(tr("chat.stopped"));
+    } else if (m.stop_reason === "superseded") parts.push(tr("chat.superseded"));
+    else if (m.status === "stopped") parts.push(tr("chat.stopped"));
     else if (m.status === "interrupted") parts.push(tr("chat.interrupted"));
     else if (m.stop_reason === "max_tokens") parts.push(tr("chat.max_tokens"));
     else if (m.stop_reason === "model_context_window_exceeded") parts.push(tr("chat.context_full"));

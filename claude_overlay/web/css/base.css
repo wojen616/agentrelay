@@ -80,6 +80,12 @@ input[type=checkbox] { width: 1.15rem; height: 1.15rem; }
 .menu-item:hover, .menu-item:focus { background: rgb(var(--line)); }
 .menu-item:disabled { color: var(--faint); cursor: default; background: none; }
 .menu-item.danger { color: var(--danger); }
+.menu.searchable { display: flex; flex-direction: column; width: min(300px, calc(100vw - 16px)); overflow: hidden; }
+.menu.searchable > * { flex: none; }
+.menu-search { width: 100%; min-height: var(--control); margin-bottom: 4px; padding: 0 .65rem; border-radius: 7px; border: 1px solid rgb(var(--line)); background: rgb(var(--bg)); }
+.menu.searchable > .menu-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.menu.searchable > p { padding: .35rem .65rem; }
+.menu-item[hidden] { display: none; }
 
 #toasts { position: fixed; z-index: 40; right: 16px; bottom: 16px; display: grid; gap: 8px; justify-items: end; max-width: min(420px, calc(100vw - 32px)); pointer-events: none; }
 .toast { padding: .6rem .95rem; border-radius: 9px; background: rgb(var(--raised)); border: 1px solid rgb(var(--line)); box-shadow: var(--shadow); overflow-wrap: anywhere; animation: rise .15s; }

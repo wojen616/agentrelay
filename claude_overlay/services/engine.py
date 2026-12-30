@@ -119,6 +119,17 @@ class Engine:
     def prepare_request(self, request: Request, cid: str, mid: str) -> None:
         """Ostatnie uzupełnienie zapytania, gdy znana jest już odpowiedź, którą ono tworzy."""
 
+    def stale(self, mid: str) -> bool:
+        """Czy tę odpowiedź zastępuje już nowa generacja; jej spóźnione zdarzenia są wtedy pomijane."""
+        return False
+
+    def wrote(self, cid: str, mid: str, part: str) -> None:
+        """Porcja treści napisana przez model (bez dopisków aplikacji)."""
+
+    def _replace(self, cid: str, mid: str) -> bool:
+        """Koniec przerwanej odpowiedzi, po której od razu rusza nowa; rozmowa zostaje zajęta."""
+        return False
+
     def submit(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.loop)
 
@@ -441,6 +452,8 @@ class Engine:
             self.store.update_message(mid, status="interrupted" if self.closing else "stopped")
             if not self.closing:
                 self.store.drop_wait(cid)
+        if self._replace(cid, mid):
+            return
         reply = self.store.message(mid)
         with self._lock:
             self.inboxes.pop(cid, None)
@@ -637,9 +650,13 @@ class Engine:
                 self.prepare_request(request, cid, mid)
                 async with aclosing(self.provider(pid).stream(request)) as events:
                     async for event in events:
+                        if self.stale(mid):  # także zdarzenia końcowe: nic ze starej generacji nie może się już zapisać
+                            continue
                         if event.type in ("text", "thinking"):
                             if event.type == "text":
-                                add("text", shown(watcher.feed(event.text) if watcher else event.text))
+                                part = shown(watcher.feed(event.text) if watcher else event.text)
+                                add("text", part)
+                                self.wrote(cid, mid, part)
                             else:
                                 add("thinking", event.text)
                             if watcher and watcher.found:
