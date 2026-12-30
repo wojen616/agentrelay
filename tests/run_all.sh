@@ -2,7 +2,14 @@
 # Pełny zestaw testów, po trzy sesje naraz (~2 min). Wymaga KDE (kwin_wayland, spectacle) i środowiska w .dev/venv:
 #   uv venv --python 3.13 .dev/venv && uv pip install --python .dev/venv/bin/python -r packaging/requirements.txt pytest
 cd "$(dirname "$0")/.." || exit 1
-py=$PWD/.dev/venv/bin/python out=$(mktemp -d); fail=0
+py=$PWD/.dev/venv/bin/python fail=0
+# Resztki po przerwanych i nieudanych przebiegach; tylko starsze niż doba, więc trwające zostają.
+find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'claude-overlay-test.*' -user "$(id -u)" -mmin +1440 -exec rm -rf {} +
+out=$(mktemp -d -t claude-overlay-test.XXXXXX) || exit 1
+# Po udanym lub przerwanym przebiegu katalog znika, po błędzie zostaje do wglądu. KEEP=1 zostawia zawsze.
+cleanup() { if [ "$fail" = 0 ] && [ -z "${KEEP:-}" ]; then rm -rf "$out"; fi; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 export out py
 one() { # nazwa, opcje sesji, skrypt i argumenty
   local name=$1 opts=$2; shift 2
@@ -50,4 +57,5 @@ for rc in "$out"/*.rc; do
   name=$(basename "$rc" .rc); txt=$out/$name.txt
   if [ "$(cat "$rc")" = 0 ] && ! grep -q '^BŁĄD\|: BŁĄD' "$txt"; then echo "OK    $name"; else fail=1; echo "BŁĄD  $name"; grep -E '^BŁĄD|: BŁĄD|failed|Error|przekroczono' "$txt" | head -5; fi
 done
-echo "Logi i zrzuty: $out"; exit $fail
+if [ "$fail" = 0 ] && [ -z "${KEEP:-}" ]; then echo "Logi i zrzuty usunięte (KEEP=1 je zostawia)."; else echo "Logi i zrzuty: $out"; fi
+exit $fail
