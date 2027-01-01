@@ -97,12 +97,14 @@ class Artifacts:
     def folder(self) -> Path:
         return self._store().directory / "artifacts"
 
-    def replace(self, task_id: str, files: list[Path], diff: str = "", transient: str = "") -> list[dict]:
-        """Nowy komplet artefaktów zadania (po ponowieniu stare znikają). `transient`: katalog, który zniknie po zadaniu;
+    def replace(self, task_id: str, attempt: int, files: list[Path], diff: str = "", transient: str = "") -> list[dict]:
+        """Komplet artefaktów jednej próby; wyniki wcześniejszych prób zostają. `transient`: katalog, który zniknie po zadaniu;
         pliki z niego trafiają do danych aplikacji niezależnie od rozmiaru. Duży plik z folderu użytkownika zostaje
         na miejscu, bez trwałej kopii."""
-        self.drop(task_id)
-        target, rows = self.folder / task_id, []
+        with self._store().tx() as con:
+            con.execute("DELETE FROM artifacts WHERE task_id=? AND attempt=?", (task_id, attempt))
+        target, rows = self.folder / task_id / str(attempt), []
+        shutil.rmtree(target, ignore_errors=True)
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
         root = Path(transient).resolve() if transient else None
         for number, source in enumerate(files):
@@ -126,11 +128,11 @@ class Artifacts:
         if diff.strip():
             data = diff.encode("utf-8", "replace")
             (target / "zmiany.patch").write_bytes(data)
-            rows.append(("diff", "zmiany.patch", f"artifacts/{task_id}/zmiany.patch", "", len(data)))
+            rows.append(("diff", "zmiany.patch", f"artifacts/{task_id}/{attempt}/zmiany.patch", "", len(data)))
         with self._store().tx() as con:
-            con.executemany("INSERT INTO artifacts(id,task_id,kind,name,path,source,size,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                            [(new_id()[:12], task_id, *row, time.time()) for row in rows])
-        return self.list(task_id)
+            con.executemany("INSERT INTO artifacts(id,task_id,attempt,kind,name,path,source,size,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                            [(new_id()[:12], task_id, attempt, *row, time.time()) for row in rows])
+        return self.list(task_id, attempt)
 
     def holds(self, task_id: str, folder: str) -> bool:
         """Czy w tym katalogu leży jedyny egzemplarz któregoś artefaktu."""
@@ -142,8 +144,10 @@ class Artifacts:
         stored = Path(row["path"])
         return stored if stored.is_absolute() else self._store().directory / stored
 
-    def list(self, task_id: str) -> list[dict]:
-        rows = self._store()._all("SELECT * FROM artifacts WHERE task_id=? ORDER BY rowid", task_id)
+    def list(self, task_id: str, attempt: int | None = None) -> list[dict]:
+        """Bez `attempt`: wszystkie próby, od najnowszej."""
+        rows = self._store()._all("SELECT * FROM artifacts WHERE task_id=? AND (? IS NULL OR attempt=?) ORDER BY attempt DESC, rowid",
+                                  task_id, attempt, attempt)
         return [{**r, "file": str(self.path(r)), "durable": not Path(r["path"]).is_absolute()} for r in rows if self.path(r).is_file()]
 
     def get(self, aid: str) -> dict:
@@ -151,8 +155,3 @@ class Artifacts:
         if not row or not self.path(row).is_file():
             raise KeyError(aid)
         return {**row, "file": str(self.path(row))}
-
-    def drop(self, task_id: str) -> None:
-        shutil.rmtree(self.folder / task_id, ignore_errors=True)
-        with self._store().tx() as con:
-            con.execute("DELETE FROM artifacts WHERE task_id=?", (task_id,))

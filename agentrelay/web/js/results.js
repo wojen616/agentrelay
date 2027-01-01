@@ -38,7 +38,7 @@ export function gallery(task) {
   return h("ul.artifacts", { "aria-label": tr("result.artifacts") }, task.artifacts.map((a) => {
     const thumb = h("button.artifact-thumb", { type: "button", title: tr("result.preview"), "aria-label": `${tr("result.preview")}: ${a.name}`, onclick: act(() => enlarge(a)) }, icon("file"));
     if (a.kind === "image") preview(a).then((d) => { if (d.image) thumb.replaceChildren(h("img", { src: d.image, alt: a.name })); }).catch(() => {});
-    return h("li.artifact", { class: a.kind }, thumb, h("span.grow", h("b", a.name), h("small", `${tr(`result.kind_${a.kind}`)} · ${bytes(a.size)}`)),
+    return h("li.artifact", { class: a.kind }, thumb, h("span.grow", h("b", a.name), h("small", [tr(`result.kind_${a.kind}`), bytes(a.size), a.attempt < task.attempts && tr("result.attempt", { attempt: a.attempt })].filter(Boolean).join(" · "))),
       a.kind === "build" ? null : button(tr("result.open"), () => call("artifacts.open", { id: a.id })),
       button(tr("result.folder"), () => call("artifacts.open", { id: a.id, folder: true })),
       a.durable === false && h("small.problem", tr("result.not_durable")));

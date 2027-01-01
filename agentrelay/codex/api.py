@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from ..desktop import links
 from ..i18n import tr
 from ..services import handoff  # noqa: F401  (rejestruje metody „handoff.*”)
-from ..services.api import MODES, Scope, lists, rpc
+from ..services.api import MODES, Scope, lists, new_conversation, rpc
 from ..tasks import artifacts
 from . import context, memory
 from .client import CodexError
@@ -234,7 +234,10 @@ def task(app: App, id: str) -> dict:
     messages = s.db.messages(row["chat_id"]) if row["chat_id"] else []
     reply = next((m for m in reversed(messages) if m["role"] == "assistant"), None)
     tokens = s.db.chat(row["chat_id"])["tokens"] if row["chat_id"] else None
-    return {**_summary(app, row), "instructions": row["instructions"], "sent": row["sent"], "artifacts": s.tasks.artifacts.list(id), "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
+    # Dopóki zadanie nie ruszyło, pokazujemy treść, jaka poszłaby teraz, a nie tę z chwili zlecenia.
+    sent = s.tasks.preview(id) if row["status"] in ("queued", "paused", "rate_limited") or row["status"] == "approval" and id not in s.tasks.asks else row["sent"]
+    return {**_summary(app, row), "context_changed": bool(row["spec"].get("context_changed")), "attempts": row["attempts"],
+            "instructions": row["instructions"], "sent": sent, "artifacts": s.tasks.artifacts.list(id), "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
             "branch": row["branch"], "output": reply and {k: reply[k] for k in ("text", "thinking", "ops", "status")},
             "ask": s.tasks.asks[id][0] if id in s.tasks.asks else None}
 
@@ -288,31 +291,23 @@ def handover_context(app: App, id: str, message: str = "") -> str:
 @rpc("codex.task_create")
 def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder: str = "", project_id: str | None = None,
                 conversation_id: str | None = None, source_chat: str | None = None, answer_to: str | None = None, role: str = "worker",
-                provider: str = "", model: str = "", effort: str = "", from_chat: bool = False) -> dict:
+                provider: str = "", model: str = "", effort: str = "", from_chat: bool = False, options: dict | None = None) -> dict:
     """Katalog: `folder` (token z natywnego dialogu), katalog rozmowy `source_chat`, folder projektu, domyślny katalog modułu.
 
     Tę samą kolejność pokazuje przycisk folderu w edytorze. `source_chat` (rozmowa z Codexem) dostaje kartę zadania;
     `conversation_id` to czat Claude, do którego wróci raport. `answer_to`: wiadomość z Chat, którą zadanie wykonuje.
     `from_chat`: zlecenie z edytora czatu — powstaje w rozmowie (w razie potrzeby nowej) jako wiadomość i karta.
+    `options`: ustawienia przygotowanej, jeszcze nieistniejącej rozmowy (model, tryb, wysiłek).
     """
-    spec = {k: v for k, v in spec.items() if k not in ("cwd", "chat", "inherited", "seeded")}
+    chosen = app.desktop.take_paths(folder)[0] if folder else ""
+    spec, conversation_id = _order(app, spec, source_chat, conversation_id, project_id, chosen)
     chat = app.codex.work.conversation(source_chat)
-    if chat:  # wątek nie ma trybu Worker: zadanie należy do czatu, z którego wyrasta
-        source_chat = chat["thread_of"] or chat["id"]
-        spec["chat"], conversation_id = source_chat, source_chat
-    spec["attachments"] = [a["id"] for a in _attachments(app, spec.get("attachments") or [])]
-    cwd = app.desktop.take_paths(folder)[0] if folder else ""
-    if not cwd and source_chat:
-        cwd = scope(app).store.conversation(source_chat)["cwd"]
-    if not cwd and project_id:
-        cwd = app.store.project(project_id)["folder"]
-    if not cwd and (spec.get("kind") not in ("consult", "plan") or spec.get("operation", "read") != "read"):
-        cwd = app.config["codex.workdir"]
     new = None
     if from_chat and not chat and not conversation_id:  # najpierw odbiorca wyniku, potem zlecenie
-        new = conversation_id = app.store.create_conversation(project_id)["id"]
+        # Rozmowa powstaje z tym, co wybrano w edytorze, tak samo jak przy pierwszej wiadomości.
+        new = conversation_id = new_conversation(scope(app), {**(options or {}), "project_id": project_id})["id"]
     try:
-        row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id, role=role,
+        row = app.codex.tasks.create(title, spec, "user", priority, conversation_id, project_id=project_id, role=role,
                                      provider=provider, model=model, effort=effort, answer_to=answer_to, card=True if from_chat else None)
     except Exception:
         if new:
@@ -330,15 +325,30 @@ def task_adopt(app: App, id: str) -> str:
 
 
 @rpc("codex.task_preview")
-def task_preview(app: App, spec: dict, title: str = "", project_id: str | None = None) -> str:
-    """Co zostanie przekazane do OpenAI, zanim zadanie powstanie."""
-    project = app.store.project(project_id) if project_id else None
-    fields = {k: str(spec.get(k) or "") for k in ("goal", "description", "context", "constraints", "criteria", "output")}
-    names = [a["name"] for a in _attachments(app, spec.get("attachments") or [])]
-    spec = {**fields, "operation": spec.get("operation", "read"), "kind": spec.get("kind", "analyze"), "files": spec.get("files") or [],
-            "attachment_names": names}
-    return context.build(title or fields["goal"][:60], spec, project, [], app.config["tasks.context"],
-                         spec["operation"] != "read" and app.config["tasks.isolation"] == "worktree")
+def task_preview(app: App, spec: dict, title: str = "", project_id: str | None = None, conversation_id: str | None = None,
+                 role: str = "worker", provider: str = "", model: str = "", effort: str = "", source_chat: str | None = None,
+                 folder: str = "") -> str:
+    """Co zostanie przekazane wykonawcy, zanim zadanie powstanie: składane tą samą drogą co właściwe zlecenie.
+    `folder`: token folderu wybranego w formularzu (zostaje ważny dla zlecenia)."""
+    spec, conversation_id = _order(app, spec, source_chat, conversation_id, project_id, app.desktop.peek_path(folder) if folder else "")
+    return app.codex.tasks.draft(title, {**spec, "effort": effort}, project_id, conversation_id, role, provider, model)
+
+
+def _order(app: App, spec: dict, source_chat: str | None, conversation_id: str | None, project_id: str | None, cwd: str) -> tuple[dict, str | None]:
+    """Zlecenie z formularza: bez pól zarezerwowanych dla aplikacji, z załącznikami i katalogiem."""
+    spec = {k: v for k, v in spec.items() if k not in ("cwd", "chat", "inherited", "seeded")}
+    chat = app.codex.work.conversation(source_chat)
+    if chat:  # wątek nie ma trybu Worker: zadanie należy do czatu, z którego wyrasta
+        source_chat = chat["thread_of"] or chat["id"]
+        spec["chat"], conversation_id = source_chat, source_chat
+    spec["attachments"] = [a["id"] for a in _attachments(app, spec.get("attachments") or [])]
+    if not cwd and source_chat:
+        cwd = scope(app).store.conversation(source_chat)["cwd"]
+    if not cwd and project_id:
+        cwd = app.store.project(project_id)["folder"]
+    if not cwd and (spec.get("kind") not in ("consult", "plan") or spec.get("operation", "read") != "read"):
+        cwd = app.config["codex.workdir"]
+    return {**spec, "cwd": cwd}, conversation_id
 
 
 @rpc("codex.task_approve")

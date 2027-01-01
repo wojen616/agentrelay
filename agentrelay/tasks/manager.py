@@ -7,6 +7,7 @@ dostają narzędzia do zlecania pracy, a wyniki same nie uruchamiają kolejnych 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -38,6 +39,10 @@ HEARTBEAT = 5.0
 TEXT_FIELDS = ("goal", "description", "context", "constraints", "criteria", "output")
 # Błędy, przy których nie wiadomo nic o pracy: urwało się połączenie z wykonawcą.
 DISCONNECTED = ("closed", "start", "not_installed", "network", "no_plan", "unavailable")
+
+
+def stopped_by_user(spec: dict) -> bool:
+    return bool(spec.get("refused")) or spec.get("cancelled_by") == "user"
 
 
 def process_identity(pid: int) -> str:
@@ -80,6 +85,7 @@ class Tasks:
         self._waiters: dict[str, list[asyncio.Event]] = {}
         self._watch: Any = None
         self.artifacts = Artifacts(lambda: service.app.store)
+        self.undelivered = False  # czyjś wynik nie trafił do rozmowy: pętla spróbuje jeszcze raz
 
     @property
     def db(self):
@@ -160,13 +166,14 @@ class Tasks:
     def create(self, title: str, spec: dict, source: str = "user", priority: int = 0, conversation_id: str | None = None,
                roots: list[str] | None = None, project_id: str | None = None, *, role: str = "worker", provider: str = "",
                model: str = "", effort: str = "", parent_id: str = "", group_id: str = "", answer_to: str | None = None,
-               card: bool | None = None, ask: bool = True) -> dict:
+               card: bool | None = None, ask: bool = True, limit: str | None = None) -> dict:
         """source: user (kliknął sam, więc to jest zgoda) albo agent (`claude`, `agent`: obowiązuje poziom autonomii).
+        `limit`: tryb rozmowy, z której zleca agent; praca ponad niego czeka na zgodę bez względu na poziom autonomii.
         Dostawcę i model bierzemy z roli, chyba że zlecający podał je sam. Rozmowa z Codexem zawsze dostaje kartę
         zadania; zwykła tylko na życzenie (`card`), a bez karty wynik wraca do niej jako wiadomość."""
         spec = {**self.normalize(spec), "project": project_id}
-        if any(self.db.task(d)["spec"].get("project") != project_id for d in spec["depends"]):
-            raise ValueError(tr("task.other_project"))
+        for dep in spec["depends"]:
+            self._check_dependency(self.db.task(dep), project_id, conversation_id, source)
         model = model or spec["model"]
         provider, model, effort, instructions = self.executor(role, project_id, provider, model, effort or spec["effort"], spec["operation"])
         spec.update(model=model, effort=effort, instructions_text=instructions)
@@ -189,10 +196,12 @@ class Tasks:
         refused = source != "user" and self._refused(parent_id, spec)
         if refused:
             spec["refused"] = True
-        status = "approval" if source != "user" and (refused or self._needs_consent(spec, roots)) else "queued"
+        agent = source != "user"
+        status = "approval" if agent and (refused or permissions.exceeds(spec["operation"], limit) or self._needs_consent(spec, roots)) else "queued"
         task = self.db.create_task(title, spec, status, source, max(-2, min(2, int(priority))), conversation_id,
                                    provider=provider, role=role, model=model, effort=effort, parent_id=parent_id, group_id=group_id)
-        self.db.update_task(task["id"], sent=self.preview(task["id"]))
+        text, seen = self.shown(task)
+        self.db.update_task(task["id"], sent=text, spec={**task["spec"], "seen_context": seen})
         self.service.event("task.created", task["id"])
         if conversation_id and (card or card is None and self.service.work.conversation(conversation_id)):
             self.service.work.link(conversation_id, task["id"], answer_to, ask)
@@ -203,6 +212,17 @@ class Tasks:
         self.kick()
         return self.db.task(task["id"])
 
+    def _check_dependency(self, other: dict, project_id: str | None, conversation_id: str | None, source: str) -> None:
+        """Zależność przenosi wynik, więc nie wychodzi poza projekt, a bez projektu poza rozmowę."""
+        if other["spec"].get("project") != project_id:
+            raise ValueError(tr("task.other_project"))
+        if project_id:
+            return
+        mine, theirs = self.service.root(conversation_id), self.service.root(other["conversation_id"])
+        # Dwa zadania bez rozmowy łączy tylko sam użytkownik; agent zawsze zleca z rozmowy.
+        if mine != theirs or not mine and source != "user":
+            raise ValueError(tr("task.other_chat"))
+
     def _needs_consent(self, spec: dict, roots: list[str] | None = None) -> bool:
         """Bramka dla pracy, którą uruchamia agent (zlecenie i ponowienie)."""
         roots = [*(roots or []), self.config["codex.workdir"]]
@@ -210,11 +230,11 @@ class Tasks:
         return verdict == "ask" or spec["operation"] == "write" and self.config["tasks.isolation"] == "shared"
 
     def _refused(self, parent_id: str, spec: dict) -> bool:
-        """Czy użytkownik odmówił już tej pracy: tego samego zlecenia albo zadania, z którego ono wyrasta."""
-        if any(self.db.task(t)["spec"].get("refused") for t in self.chain(parent_id)):
+        """Czy użytkownik zatrzymał już tę pracę (odmową albo anulowaniem): to samo zlecenie albo zadanie, z którego
+        ono wyrasta."""
+        if any(stopped_by_user(self.db.task(t)["spec"]) for t in self.chain(parent_id)):
             return True
-        return any(t["spec"].get("refused") and all(t["spec"].get(k) == spec.get(k) for k in ("goal", "cwd", "operation", "project"))
-                   for t in self.db.tasks(("cancelled",), 200))
+        return self.db.stopped_by_user(spec)
 
     def chain(self, tid: str) -> list[str]:
         """Zadanie i jego przodkowie (przekazania, przeglądy, poprawki)."""
@@ -285,11 +305,30 @@ class Tasks:
         self.kick()
 
     def preview(self, tid: str) -> str:
-        """Dokładnie to, co dostanie Codex; użytkownik może to obejrzeć przed zgodą i po fakcie."""
-        task = self.db.task(tid)
-        return self._prompt(task, self.config["tasks.isolation"] == "worktree" and task["spec"]["operation"] != "read")
+        """To, co dostanie wykonawca; użytkownik może to obejrzeć przed zgodą i po fakcie."""
+        return self.shown(self.db.task(tid))[0]
 
-    def _prompt(self, task: dict, isolated: bool) -> str:
+    def draft(self, title: str, spec: dict, project_id: str | None, conversation_id: str | None, role: str, provider: str, model: str) -> str:
+        """Podgląd zlecenia, które jeszcze nie powstało."""
+        spec = {**self.normalize(spec), "project": project_id}
+        *_, instructions = self.executor(role, project_id, provider, model or spec["model"], spec["effort"], spec["operation"])
+        spec["instructions_text"] = instructions
+        return self.shown({"id": "", "title": " ".join((title or spec["goal"]).split())[:80], "spec": spec,
+                           "conversation_id": conversation_id, "group_id": ""})[0]
+
+    def isolated(self, operation: str) -> bool:
+        return operation == "test" or operation == "write" and self.config["tasks.isolation"] == "worktree"
+
+    def shown(self, task: dict) -> tuple[str, str]:
+        """(treść do wglądu razem z instrukcjami roli, odcisk tego, co mogło się w niej zmienić bez udziału użytkownika)."""
+        text, moving = self._compose(task, self.isolated(task["spec"]["operation"]))
+        instructions = task["spec"].get("instructions_text", "")
+        if instructions:
+            text += f"\n\n## Instrukcje roli (przekazywane osobno)\n{instructions}"
+        return text, hashlib.sha256(json.dumps([*moving, instructions], ensure_ascii=False, default=str).encode()).hexdigest()[:16]
+
+    def _compose(self, task: dict, isolated: bool) -> tuple[str, tuple]:
+        """(treść dla wykonawcy, części zależne od stanu aplikacji)."""
         spec, project = task["spec"], None
         if spec.get("project"):
             try:
@@ -315,9 +354,11 @@ class Tasks:
                                "\n\n".join(p for p in dict.fromkeys(body) if p)))
         names = [a["name"] for a in self._files(spec)]
         text = context.build(task["title"], {**spec, "attachment_names": names}, project, reports, self.config["tasks.context"], isolated, inputs)
-        if spec.get("diff_of") and (diff := self.service.collab.diff_text(spec["diff_of"])):
+        diff = self.service.collab.diff_text(spec["diff_of"]) if spec.get("diff_of") else ""
+        if diff:
             text += f"\n\n## Zmiany do przejrzenia\n```diff\n{diff}\n```"
-        return text
+        rules = [(project or {}).get(k) or "" for k in ("instructions", "context")] if self.config["tasks.context"] == "project" else []
+        return text, (rules, reports if rules else [], inputs, diff)
 
     def _files(self, spec: dict) -> list[dict]:
         return [self.service.app.store.attachment(a) for a in spec.get("attachments") or []]
@@ -336,7 +377,11 @@ class Tasks:
             return self._answer(tid, entry[0]["id"], True)
         if remember and task["spec"]["cwd"]:
             self.granted.add((task["spec"]["cwd"], task["spec"]["operation"]))
-        self.db.update_task(tid, status="queued", spec={k: v for k, v in task["spec"].items() if k != "refused"})
+        spec = {k: v for k, v in task["spec"].items() if k not in ("refused", "cancelled_by", "rerun")}
+        spec["seen_context"] = self.shown({**task, "spec": spec})[1]  # to użytkownik miał przed oczami
+        if "rerun" in task["spec"]:  # dopiero teraz poprzedni wynik ustępuje nowej próbie
+            return self._rerun({**task, "spec": spec}, "user", False, False)
+        self.db.update_task(tid, status="queued", spec=spec)
         self._changed(tid)
         self.kick()
 
@@ -348,6 +393,8 @@ class Tasks:
         task = self.db.task(tid)
         if task["status"] != "approval":
             raise ValueError(tr("codex.not_waiting"))
+        if "rerun" in task["spec"]:
+            return self._keep_previous(task, True)
         self.db.update_task(tid, spec={**task["spec"], "refused": True})  # odmowa zostaje przy zadaniu i jego następcach
         self._finish(tid, "cancelled", {"kind": "rejected", "message": tr("codex.rejected")})
 
@@ -429,32 +476,55 @@ class Tasks:
         self._changed(tid)
 
     def cancel(self, tid: str, by: str = "user") -> None:
-        """`by`: kto anuluje. Po anulowaniu przez użytkownika agent nie ponowi zadania bez nowej zgody."""
+        """`by`: kto anuluje. „user” i „moved” (użytkownik przekazał pracę dalej) blokują ponowienie przez agenta."""
         task = self.db.task(tid)
+        if task["status"] == "approval" and "rerun" in task["spec"] and tid not in self.running:
+            return self._keep_previous(task, by == "user")
         if task["status"] in UNFINISHED:
             self.db.update_task(tid, spec={**task["spec"], "cancelled_by": by})
             task = self.db.task(tid)
         if running := self.running.get(tid):
             self.loop.call_soon_threadsafe(running.cancel)
         elif task["status"] in UNFINISHED:
-            if task["status"] == "approval":  # rezygnacja przed startem to też odmowa
+            if task["status"] == "approval" and by == "user":  # rezygnacja przed startem to też odmowa
                 self.db.update_task(tid, spec={**task["spec"], "refused": True})
             self._finish(tid, "cancelled")
 
-    def retry(self, tid: str, source: str = "user", roots: list[str] | None = None, fresh: bool = False) -> None:
+    def _keep_previous(self, task: dict, refused: bool) -> None:
+        """Ponowienie, na które nie ma zgody: zadanie wraca do poprzedniego stanu z wynikiem i plikami bez zmian."""
+        spec = {k: v for k, v in task["spec"].items() if k != "rerun"}
+        if refused:
+            spec["refused"] = True
+        self.db.update_task(task["id"], status=task["spec"]["rerun"], spec=spec)
+        self.service.event("task.message", task["id"], {"text": tr("task.rerun_rejected")})
+        self.service.work.sync(task["id"])
+        self._changed(task["id"])
+
+    def retry(self, tid: str, source: str = "user", roots: list[str] | None = None, fresh: bool = False, limit: str | None = None) -> None:
         """`source` inny niż „user”: ponowienie od agenta. Obowiązują je te same zgody co zlecenie, a po odmowie
-        albo anulowaniu przez użytkownika zawsze czeka na nową."""
+        albo anulowaniu przez użytkownika zawsze czeka na nową. Dopóki jej nie ma, poprzedni wynik zostaje."""
         task = self.db.task(tid)
         if not retryable(task):
             raise ValueError(tr("codex.not_waiting"))
-        spec = dict(task["spec"])
-        stopped = task["status"] == "cancelled" and spec.pop("cancelled_by", "user") == "user"
-        ask = source != "user" and (spec.get("refused") or stopped or self._needs_consent(spec, roots))
+        spec = task["spec"]
+        stopped = task["status"] == "cancelled" and spec.get("cancelled_by", "user") in ("user", "moved")
+        if source != "user" and (stopped or spec.get("refused") or permissions.exceeds(spec["operation"], limit)
+                                 or self._needs_consent(spec, roots)):
+            self.db.update_task(tid, status="approval", spec={**spec, "rerun": task["status"]})
+            self.service.event("task.approval_required", tid, key=f"approval:{tid}:{task['attempts']}")
+            self.service.notify(tr("codex.note_approval", title=task["title"]), tid, "approval")
+            self._changed(tid)
+            return
+        self._rerun(task, source, fresh, stopped)
+
+    def _rerun(self, task: dict, source: str, fresh: bool, stopped: bool) -> None:
+        tid, spec = task["id"], dict(task["spec"])
+        if stopped or source == "user":
+            spec.pop("cancelled_by", None)
         if source == "user":
             spec.pop("refused", None)
         # Częściowa praca zostaje w drzewie i następna próba ją rozwija. Zaczęcie od zera (`fresh`) to osobna
-        # decyzja użytkownika: tylko ona odrzuca niezastosowane zmiany.
-        self.artifacts.drop(tid)
+        # decyzja użytkownika: tylko ona odrzuca niezastosowane zmiany. Artefakty poprzednich prób zostają zawsze.
         fresh = fresh and source == "user"
         kept = not fresh and self._has_changes(task)
         if fresh:
@@ -471,15 +541,12 @@ class Tasks:
             self.db.update_task(tid, instructions=[{**i, "status": "waiting"} for i in task["instructions"]])
         if task["conversation_id"]:
             self.service.mark_chat(task["conversation_id"], "")
-        self.db.update_task(tid, status="approval" if ask else "queued", spec=spec, error=None, result=None, stage="", resume_at=None,
+        self.db.update_task(tid, status="queued", spec=spec, error=None, result=None, stage="", resume_at=None,
                             finished_at=None, started_at=None, delivered=0, seen=0, outcome="", question="",
                             source="agent" if source != "user" else task["source"],
                             integration="pending" if kept or spec.get("inherited") and task["worktree"] else "")
         self.service.work.sync(tid)
         self._changed(tid)
-        if ask:
-            self.service.event("task.approval_required", tid, key=f"approval:{tid}:{task['attempts']}")
-            self.service.notify(tr("codex.note_approval", title=task["title"]), tid, "approval")
         self.kick()
 
     def _has_changes(self, task: dict) -> bool:
@@ -535,6 +602,9 @@ class Tasks:
     def pump(self) -> None:
         if self.service.closing:
             return
+        if self.undelivered:
+            self.undelivered = False
+            self._tell(self.service.deliver_missed)
         now = time.time()
         for task in self.db.tasks(("rate_limited",)):
             blocked = self._limit_block(task, now)
@@ -661,7 +731,11 @@ class Tasks:
             self.db.update_task(tid, spec={**{k: v for k, v in spec.items() if k != "resume"}, "session_provider": task["provider"]})
             cwd, note = await asyncio.to_thread(self._prepare, tid)
             task = self.db.task(tid)
-            prompt = self._prompt(task, bool(task["worktree"]))
+            prompt = self._compose(task, bool(task["worktree"]))[0]
+            seen = task["spec"].get("seen_context")
+            if seen and seen != self.shown(task)[1]:
+                self.db.update_task(tid, spec={**task["spec"], "context_changed": True})
+                self.service.event("task.message", tid, {"text": tr("task.context_changed")})
             chat = self.db.create_chat("task", cwd=cwd, model=task["model"], effort=task["effort"], project_id=spec.get("project"), title=task["title"])
             self.db.add_message(chat["id"], "user", prompt)
             reply = self.db.add_message(chat["id"], "assistant", status="streaming", model=task["model"], effort=task["effort"])
@@ -718,8 +792,8 @@ class Tasks:
                 self.db.update_task(tid, question=result["question"], result=result, usage=out.tokens, stage="", finished_at=None)
                 self.db.update_task(tid, status="input")
                 self.service.event("task.input_required", tid, {"question": result["question"]})
-                self.service.notify(tr("task.note_input", title=task["title"]), tid, "input")
-                self.service.task_finished(self.db.task(tid))
+                self._tell(lambda: self.service.notify(tr("task.note_input", title=task["title"]), tid, "input"))
+                self._tell(lambda: self.service.task_finished(self.db.task(tid)))
                 self._changed(tid)
             elif out.status == "done":
                 verdict = self.outcome(result)
@@ -796,14 +870,13 @@ class Tasks:
         if task["worktree"] and Path(task["worktree"]).is_dir() and (spec.get("inherited") or task["integration"] == "pending"):
             return task["worktree"], set()  # ponowienie: praca poprzedników została przy tym zadaniu
         chat = spec.get("chat")
-        # Drzewo przejęte przez następne zadanie nosi dalej nazwę poprzedniego: jego ponowienie nie może go skasować.
-        taken = {t["worktree"] for t in self.db.tasks(limit=1000) if t["id"] != tid and t["worktree"]}
+        # Drzewo przejęte przez następne zadanie nosi dalej nazwę poprzedniego, a po przerwaniu mógł zostać katalog,
+        # o którym baza nie wie. Nowa próba nigdy nie dostaje zajętej ścieżki.
         name = tid
-        while str(self.service.worktrees_dir() / name) in taken:
-            name += "r"
-        takeover = spec.get("takeover")
-        history = [t for t in self.db.tasks(limit=200) if t["id"] != tid and t["repo"] == repo
-                   and (chat and t["spec"].get("chat") == chat or t["id"] == takeover)]
+        folder = self.service.worktrees_dir()
+        while self.db.owns_tree(str(folder / name)) or (folder / name).exists() or isolation.has_branch(repo, name):
+            name = f"{tid}-{uuid.uuid4().hex[:6]}"
+        history = self.db.related(tid, repo, chat, spec.get("takeover"))
         pending = next((t for t in sorted(history, key=lambda t: t["finished_at"] or 0, reverse=True)
                         if t["integration"] == "pending" and t["worktree"] and t["id"] not in self.running and Path(t["worktree"]).is_dir()), None)
         if pending and spec["operation"] == "write":  # przejmuje drzewo: do integracji trafi całość zmian
@@ -854,7 +927,7 @@ class Tasks:
         return result
 
     def _keep_artifacts(self, task: dict, files: list[Path], diff: str, transient: str) -> None:
-        rows = self.artifacts.replace(task["id"], files, diff, transient)
+        rows = self.artifacts.replace(task["id"], task["attempts"], files, diff, transient)
         for row in rows:
             self.service.event("task.artifact_created", task["id"], {"name": row["name"], "kind": row["kind"], "durable": row["durable"]},
                                key=f"artifact:{task['id']}:{task['attempts']}:{row['name']}:{row['size']}")
@@ -872,17 +945,19 @@ class Tasks:
     @staticmethod
     def _parse(text: str) -> dict:
         """Raport z odpowiedzi. `structured` tylko wtedy, gdy zgadza się ze schematem i wprost ocenia wynik."""
-        lists = ("findings", "tests", "errors", "next_steps", "artifacts")
+        lists = [k for k, v in context.SCHEMA["properties"].items() if v["type"] == "array"]
+        texts = [k for k, v in context.SCHEMA["properties"].items() if v["type"] == "string"]
         try:  # ostatnia wiadomość tury ma postać ze schematu; wcześniejsze to komentarze w trakcie
             start = text.rindex('{"summary"') if '{"summary"' in text else text.index("{")
             data = json.JSONDecoder().raw_decode(text[start:])[0]
             if isinstance(data, dict) and isinstance(data.get("summary"), str):
                 found = {k: [str(i) for i in data[k]] if isinstance(data.get(k), list) else [] for k in lists}
-                found.update({k: data[k] if isinstance(data.get(k), str) else "" for k in ("summary", "report", "question", "outcome")})
+                found.update({k: data[k] if isinstance(data.get(k), str) else "" for k in texts})
                 if found["outcome"] not in OUTCOMES:
                     found["outcome"] = ""
-                valid = found["outcome"] and all(isinstance(data.get(k, []), list) for k in lists) \
-                    and all(isinstance(data.get(k, ""), str) for k in ("report", "question"))
+                valid = (found["outcome"] and found["summary"].strip() and all(k in data for k in context.SCHEMA["required"])
+                         and all(isinstance(data[k], str) for k in texts)
+                         and all(isinstance(data[k], list) and all(isinstance(i, str) for i in data[k]) for k in lists))
                 return {**found, "structured": bool(valid)}
         except ValueError:
             pass
@@ -955,17 +1030,29 @@ class Tasks:
         self.db.update_task(tid, pid="")
         self.service.event(f"task.{status}", tid, {"outcome": task["outcome"], **({"error": error["message"]} if error else {})},
                            key=f"{status}:{tid}:{task['attempts']}")
+        for event in self._waiters.pop(tid, []):
+            self.loop.call_soon_threadsafe(event.set)
+        self._tell(lambda: self._announce(task, status))
+        self._tell(lambda: self.service.task_finished(task))
+
+    def _tell(self, deliver) -> None:
+        """Wynik jest już zapisany. Błąd przekazania go dalej zostawia go do ponownej wysyłki i niczego w nim nie zmienia."""
+        try:
+            deliver()
+        except Exception:
+            log.exception("Nie dostarczono wyniku zadania")
+            self.undelivered = True
+
+    def _announce(self, task: dict, status: str) -> None:
+        tid = task["id"]
         if status in ("completed", "failed", "blocked", "disconnected", "interrupted") and not self.service.closing:
             note = "failed" if status in ("disconnected", "interrupted") else status
             if status == "completed" and task["outcome"] in ("partial", "unknown"):
                 note = task["outcome"]
-            files = len(self.artifacts.list(tid)) if status == "completed" else 0
+            files = len(self.artifacts.list(tid, task["attempts"])) if status == "completed" else 0
             text = tr(f"codex.note_{note}", title=task["title"]) + (f" · {tr('task.note_files', count=files)}" if files else "")
             kind = "completed" if status == "completed" else "crash" if status in ("disconnected", "interrupted") else "failed"
             self.service.notify(text, tid, kind, files)
-        for event in self._waiters.pop(tid, []):
-            self.loop.call_soon_threadsafe(event.set)
-        self.service.task_finished(task)
 
     def _done(self, tid: str) -> None:
         self.running.pop(tid, None)

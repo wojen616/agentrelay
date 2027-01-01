@@ -234,7 +234,8 @@ def turn(thread, tid, params):
     if "not_checked" in ((params.get("outputSchema") or {}).get("properties") or {}):  # code review
         return review_turn(thread, tid, text)
     if params.get("outputSchema"):
-        final = json.dumps({"summary": "Gotowe: atrapa.", "report": final, "findings": ["jedno"], "tests": [], "errors": [], "next_steps": []}, ensure_ascii=False)
+        final = json.dumps({"summary": "Gotowe: atrapa.", "report": final, "findings": ["jedno"], "tests": [], "errors": [], "next_steps": [],
+                            "outcome": "success", "question": "", "artifacts": []}, ensure_ascii=False)
     note("thread/tokenUsage/updated", **base, tokenUsage={"last": {"totalTokens": 120, "inputTokens": 100, "outputTokens": 20},
                                                           "total": {"totalTokens": 120, "inputTokens": 100, "outputTokens": 20}, "modelContextWindow": 1000})
     note("item/completed", **base, item={"id": "m1", "type": "agentMessage", "text": final})

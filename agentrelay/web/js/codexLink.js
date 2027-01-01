@@ -1,5 +1,6 @@
 // Codex w oknie Claude: przyciski w nagłówku, akcje przy wiadomościach, przekazywanie treści i ustawienia.
 import { tr } from "./i18n.js";
+import { reviewer } from "./review.js";
 import { act, h, icon, toast } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { openDashboard, taskForm } from "./codexTasks.js";
@@ -59,14 +60,18 @@ export function selected(id) {
 }
 
 export function messageActions(cid, m, projectId, pane) {
-  if (!active() || m.status === "streaming" || !m.text && !m.attachments.length) return [];
+  if (m.status === "streaming" || !m.text && !m.attachments.length) return [];
+  // Prośba o review idzie do roli Recenzenta, więc nie zależy od tego, czy działa Codex.
+  const askReview = !pane.isCodex && m.role === "assistant" && reviewer(projectId).ready &&
+    { icon: "check", label: tr("codex.ask_review"), run: async () => { await call("codex.review_message", { conversation: cid, message: m.id }); toast(tr("codex.task_added"), "info", dashboard); } };
+  if (!active()) return askReview ? [askReview] : [];
   const delegate = { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId,
     conversation_id: pane.isCodex ? null : cid, source_chat: pane.isCodex && !pane.panel ? cid : null }) };
   if (pane.isCodex) return [delegate]; // w oknie Codexa „wyślij do Codexa” i przegląd przez Codexa nie mają sensu
   const fragment = selected(m.id);
   const send = { icon: "codex", label: tr(fragment ? "codex.send_fragment" : "codex.send_to_codex"), run: () => call("codex.from_claude", { conversation: cid, message: m.id, fragment }) };
   return [send,
-    m.role === "assistant" && { icon: "check", label: tr("codex.ask_review"), run: async () => { await call("codex.review_message", { conversation: cid, message: m.id }); toast(tr("codex.task_added"), "info", dashboard); } },
+    askReview,
     delegate,
   ];
 }

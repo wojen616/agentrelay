@@ -18,8 +18,9 @@ log = logging.getLogger(__name__)
 INSTRUCTION = ("[Dodatkowa instrukcja od użytkownika do trwającego zadania. Uwzględnij ją przy najbliższej okazji i kontynuuj pracę, "
                "zachowując to, co już zrobiłeś. Raport końcowy ma obejmować całe zadanie.]")
 RESULT_FORMAT = ("Zakończ odpowiedź jednym obiektem JSON (bez bloku kodu) o polach: summary (2–3 zdania), report (pełny raport, markdown), "
-                 "findings, tests, errors, next_steps (listy napisów), outcome (success, partial albo failed) i question (pytanie do "
-                 "użytkownika, gdy bez jego decyzji nie da się skończyć; inaczej pusty napis).")
+                 "findings, tests, errors, next_steps, artifacts (listy napisów; artifacts to ścieżki plików będących rezultatem), "
+                 "outcome (success, partial albo failed) i question (pytanie do użytkownika, gdy bez jego decyzji nie da się "
+                 "skończyć; inaczej pusty napis). Wszystkie pola są wymagane, także puste listy.")
 def result_format(schema: dict | None) -> str:
     """Claude nie ma wymuszania schematu, więc kształt wyniku dostaje w instrukcji: zadania albo wskazany."""
     if not schema or "report" in schema.get("properties", {}):

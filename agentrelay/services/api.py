@@ -366,22 +366,29 @@ def chat_search(s: Scope, query: str) -> list:
     return s.store.search(query)
 
 
+def new_conversation(s: Scope, options: dict) -> dict:
+    """Rozmowa z tego, co przygotowano w edytorze: przy pierwszej wiadomości i przy pierwszym zadaniu tak samo."""
+    mode = options.get("mode") or "chat"
+    if mode not in MODES:
+        raise ValueError(tr("common.unknown_mode"))
+    parent = options.get("thread_of")
+    conv = s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
+                                       thread_of=parent, anchor_id=options.get("anchor_id"), mode=mode)
+    if s.claude and not parent:
+        s.store.adopt_consultation(conv["id"])
+    return conv
+
+
 @shared("chat.send")
 def chat_send(s: Scope, id: str | None, text: str, attachments: list, options: dict | None = None) -> dict:
     options = options or {}
     if not text.strip() and not attachments:
         raise ValueError(tr("common.empty_message"))
     parent = options.get("thread_of")
-    mode = options.get("mode") or "chat"
-    if mode not in MODES:
-        raise ValueError(tr("common.unknown_mode"))
     if not id and not s.claude:
         s.app.codex.require_active()  # bez tego zostałaby pusta rozmowa
-    cid = id or s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
-                                            thread_of=parent, anchor_id=options.get("anchor_id"), mode=mode)["id"]
+    cid = id or new_conversation(s, options)["id"]
     reply = s.engine.send(cid, text, attachments)
-    if s.claude and not id and not parent:
-        s.store.adopt_consultation(cid)
     if id or not options.get("panel"):  # panel ma własny klucz szkicu; „new” należy do okna Codexa
         project = options.get("project_id")
         s.store.save_draft(id or s.draft_key(f"side:{parent}" if parent else f"new:{project}" if project else "new"), "", [])

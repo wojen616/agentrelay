@@ -1435,5 +1435,19 @@
   "result.session_command": ["Nie znaleziono terminala. Uruchom sam: {command}", "No terminal found. Run it yourself: {command}"],
   "result.not_durable": ["za duży na kopię — plik istnieje tylko w folderze źródłowym", "too large to copy — the file exists only in its source folder"],
   "center.newer": ["Nowsze", "Newer"],
-  "center.older": ["Starsze", "Older"]
+  "center.older": ["Starsze", "Older"],
+  "codex.tree_taken": ["Katalog roboczy {folder} jest już zajęty; nie nadpisuję go.", "The working folder {folder} is already in use; it will not be overwritten."],
+  "migration.conflict": ["W nowym miejscu jest już inna baza, której nie można uznać za przeniesioną. Nic nie zmieniono. Stare dane: {old}. Nowe: {new}. Przenieś jeden z tych katalogów w inne miejsce i uruchom aplikację ponownie.", "The new location already holds a different database that cannot be treated as migrated. Nothing was changed. Old data: {old}. New: {new}. Move one of these folders elsewhere and start the app again."],
+  "task.other_chat": ["Zależność pochodzi z innej rozmowy. Bez projektu zadania łączy tylko wspólna rozmowa.", "The dependency comes from another chat. Without a project, tasks can only depend on tasks from the same chat."],
+  "task.out_of_scope": ["To zadanie należy do innego projektu lub rozmowy. Otwórz je tam albo w Task Center.", "This task belongs to another project or chat. Open it there or in the Task Center."],
+  "task.rerun_rejected": ["Nie wyrażono zgody na ponowienie; poprzedni wynik został bez zmian.", "The rerun was not approved; the previous result is unchanged."],
+  "task.context_changed": ["Kontekst zmienił się między podglądem a startem: wykonawca dostał treść pokazaną w zadaniu.", "The context changed between the preview and the start: the worker received the text shown in the task."],
+  "task.all_projects_ask": ["Konsultant chce zobaczyć listę zadań ze wszystkich projektów i rozmów (tytuły i stany, bez wyników).", "The consultant wants to list tasks from all projects and chats (titles and states, no results)."],
+  "result.attempt": ["z próby {attempt}", "from attempt {attempt}"],
+  "set.delegated": ["Zlecenia konsultanta z projektu", "Consultant delegations in projects"],
+  "set.delegated_tasks": ["Zadania w tle (Worker)", "Background tasks (Worker)"],
+  "set.delegated_threads": ["Wątki rozmowy", "Chat threads"],
+  "set.delegated_hint": ["Zadania mają kolejkę, izolację zmian i zgody. Wątki działają jak zwykła rozmowa.", "Tasks get a queue, isolated changes and approvals. Threads behave like a normal chat."],
+  "ask.tasks_all_projects": ["Konsultant chce zobaczyć zadania spoza tej rozmowy", "The consultant wants to see tasks outside this chat"],
+  "ask.task_instruct": ["Konsultant chce dopisać instrukcję do zadania o większych uprawnieniach", "The consultant wants to add an instruction to a task with wider access"]
 }

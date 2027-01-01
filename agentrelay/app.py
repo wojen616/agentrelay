@@ -378,6 +378,9 @@ class App(QObject):
             found[pid] = {"model": model, "problem": problem, "ready": ready,
                           "effort": self.engine.effort_for({"params": {}, "project_id": pid or None}, model)}
         found["@reviewer"] = self.codex.reviews.describe()
+        for project in self.store.projects():
+            if self.store.project_roles(project["id"]).get("reviewer"):
+                found.setdefault(f"@reviewer:{project['id']}", self.codex.reviews.describe(project["id"]))
         return found
 
     def refresh_plan(self) -> None:

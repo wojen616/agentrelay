@@ -9,6 +9,12 @@ from pathlib import Path
 
 OPERATIONS = ("read", "test", "write")
 LEVELS = ("manual", "semi", "autonomous")
+REACH = ("chat", *OPERATIONS)  # od najmniejszych uprawnień; tryb rozmowy to jeden z nich
+
+
+def exceeds(operation: str, level: str | None) -> bool:
+    """Czy praca wymaga więcej, niż ma rozmowa, która ją zleca. `level` None: zlecający nie jest rozmową."""
+    return level is not None and REACH.index(operation) > REACH.index(level)
 
 
 def inside(folder: str, roots: list[str]) -> bool:

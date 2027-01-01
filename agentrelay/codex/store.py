@@ -42,7 +42,8 @@ class CodexStore(TaskStore):
         Zadanie czekające na zgodę przed startem czeka dalej; to, które pytało w trakcie, też zostało przerwane."""
         with self.store.tx() as con:
             con.execute("UPDATE codex_messages SET status='interrupted' WHERE status='streaming'")
-            lost = "status IN ('starting','running') OR status='approval' AND started_at IS NOT NULL"
+            # Zgoda na ponowienie też jest zgodą przed startem, choć zadanie kiedyś już biegło.
+            lost = "status IN ('starting','running') OR status='approval' AND started_at IS NOT NULL AND json_extract(spec,'$.rerun') IS NULL"
             for row in con.execute(f"SELECT id, instructions FROM tasks WHERE ({lost}) AND instructions IS NOT NULL").fetchall():
                 items = [{**i, "status": "dropped" if i["status"] == "waiting" else i["status"]} for i in json.loads(row["instructions"])]
                 con.execute("UPDATE tasks SET instructions=? WHERE id=?", (json.dumps(items, ensure_ascii=False), row["id"]))

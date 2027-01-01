@@ -25,7 +25,8 @@ def git_status(folder: Path) -> str:
 
 
 def report_text(**extra) -> str:
-    base = {"summary": "Zrobione.", "report": "r", "findings": [], "tests": [], "errors": [], "next_steps": [], "outcome": "success", "question": ""}
+    base = {"summary": "Zrobione.", "report": "r", "findings": [], "tests": [], "errors": [], "next_steps": [], "outcome": "success", "question": "",
+            "artifacts": []}
     return json.dumps({**base, **extra}, ensure_ascii=False)
 
 
@@ -172,6 +173,7 @@ def test_03_claude_test_mode_asks_for_every_command(env):  # noqa: F811
         return False
     env.engine._ask = refuse
     run = lambda access, tool: env.engine.submit(env.engine._approve("c", "m", tool, {"command": "touch x"}, access)).result(5)
+    env.engine.scopes["c"] = ("plan", "write")  # `tools.mode` dotyczy narzędzi Claude
     assert run("write", "Bash") is True and run("test", "Read") is True and not asked
     assert run("test", "Bash") is False and asked == ["Bash"]
 
@@ -300,7 +302,8 @@ def test_10_23_consultant_marker_reaches_the_assigned_worker(app):
     roles.set("consultant", {"provider": "trzeci"})
     talker.answer = 'Zlecam.\n<watek tytul="Audyt">Sprawdź pliki.</watek>'
     app.cfg.set("tools.folder", str(app.folder))
-    cid = chat(app, project_id=project)
+    app.cfg.set("tools.mode", "ask")
+    cid = chat(app, project_id=project, params={"access": "read"})
     app.engine.send(cid, "zrób audyt", [])
     app.wait()
     task = until(lambda: (found := app.db.tasks()) and found[0], "brak zadania")
@@ -316,10 +319,10 @@ def test_10_23_consultant_marker_reaches_the_assigned_worker(app):
     assert talker.requests[0].model == "big"
 
 
-def test_10_without_an_assigned_worker_threads_stay(app):
+def test_10_threads_stay_when_the_user_chooses_them(app):
     talker = third(app)
     roles = app.service.app.roles
-    roles.set("worker", {"provider": ""})
+    app.cfg.set("tasks.delegated", "threads")
     project = app.store.save_project({"name": "p"})["id"]
     roles.set("consultant", {"provider": "trzeci"})
     talker.answer = '<watek tytul="Wątek">treść</watek>'
@@ -363,7 +366,9 @@ def reports(app, cid):
 
 def test_12_reading_a_result_does_not_take_it_from_the_user(app):
     delivering(app)
-    source, elsewhere = chat(app), chat(app)
+    source = chat(app)
+    asked = app.store.add_message(source, "user", "pytanie")
+    elsewhere = chat(app, thread_of=source, anchor_id=asked["id"])  # wątek tej samej rozmowy
     app.engine._reserved.add(source)  # rozmowa źródłowa właśnie odpowiada
     task = app.create("praca", conversation_id=source)
     app.finished(task["id"])

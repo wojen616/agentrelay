@@ -184,6 +184,7 @@ export function taskDetail(t, handoff, input = null) {
       t.integration === "pending" && !["running", "queued"].includes(t.status) && button(tr("codex.review_changes"), () => openDiff(t.id), "primary"),
       t.output?.text && button(tr("common.copy"), () => call("clipboard.write", { text: t.output.text })),
       t.output?.text && handoff && button(tr("codex.send_to_claude"), () => handoff(`${tr("codex.result_of", { title: t.title })}\n\n${t.output.text}`))),
+    t.context_changed && h("p.muted", tr("task.context_changed")),
     section(tr("codex.sent"), h("pre.sent", { tabindex: 0 }, t.sent)),
     t.output?.ops?.length ? section(tr("codex.operations", { count: t.output.ops.length }), h("div.ops", opList(t.output.ops))) : null,
     t.output?.thinking ? section(tr("codex.reasoning"), h("pre.sent", { tabindex: 0 }, t.output.thinking)) : null,
@@ -234,11 +235,11 @@ export function taskForm(defaults = {}) {
     h("div.actions", h("span.grow", where), button(tr("access.choose"), async () => { const c = await call("codex.task_folder"); if (c) { folder = c.token; where.textContent = c.path; } })),
     preview,
     h("div.actions",
-      button(tr("codex.preview"), async () => { preview.textContent = await call("codex.task_preview", { spec: spec(), title: title.value, project_id: defaults.project_id ?? null }); preview.hidden = false; }),
+      button(tr("codex.preview"), async () => { preview.textContent = await call("codex.task_preview", { spec: spec(), title: title.value, folder: folder ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, ...executor() }); preview.hidden = false; }),
       button(tr("codex.delegate"), async () => {
         const token = folder;
         folder = null;
-        const task = await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, from_chat: !!defaults.done, ...executor() });
+        const task = await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, from_chat: !!defaults.done, options: defaults.options ?? null, ...executor() });
         d.close();
         toast(tr("codex.task_added"));
         await defaults.done?.(task);

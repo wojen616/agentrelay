@@ -89,10 +89,14 @@ def test_interrupted_migration_resumes(old, monkeypatch, stage):
 
 
 def test_never_overwrites_existing_new_data(old):
+    """Obca baza w nowym miejscu to konflikt: obie zostają, konfiguracja się nie przełącza."""
     store = Store(paths.default_data_dir())
     store.save_draft("new", "nowa aplikacja", [])
     store.close()
-    assert migration.run()["data"] == "kept-existing"
+    with pytest.raises(migration.MigrationError, match="inna baza"):
+        migration.run()
+    assert migration.status().get("state") != "done" and not (paths.config_dir() / "settings.json").exists()
+    assert (old["data"] / "history.sqlite3").is_file()
     store = Store(paths.default_data_dir())
     assert store.draft("new")["text"] == "nowa aplikacja"
     store.close()

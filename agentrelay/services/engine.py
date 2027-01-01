@@ -11,7 +11,7 @@ from contextlib import aclosing
 from dataclasses import asdict, replace
 from typing import Any, Callable
 
-from ..config import Config
+from ..config import DEFAULT_MODEL, Config
 from ..core import context
 from ..core.media import Media
 from ..core.secrets import Vault
@@ -83,7 +83,9 @@ class Engine:
         self._lock = threading.Lock()
         self.live: dict[str, dict[str, str]] = {}  # treść już wysłana do okien; baza bywa o sekundę starsza
         self.asks: dict[str, tuple[dict, asyncio.Future]] = {}  # rozmowy czekające na zgodę użytkownika
-        self.trusted: set[str] = set()  # „zezwalaj w tej rozmowie”; celowo nie przeżywa zamknięcia aplikacji
+        # „Zezwalaj w tej rozmowie” dotyczy dostawcy i trybu, przy których zapadło; celowo nie przeżywa zamknięcia aplikacji.
+        self.trusted: dict[str, tuple[str, str]] = {}  # rozmowa → (dostawca, tryb)
+        self.scopes: dict[str, tuple[str, str]] = {}  # rozmowa → dostawca i tryb bieżącej odpowiedzi
         self.grants: dict[str, Callable[[], None]] = {}  # pytania, przy których „zawsze” znaczy coś węższego niż cała rozmowa
         self.limits: dict[str, str] = {}
         self.queue: dict[str, list[dict]] = {}  # wiadomości czekające na koniec odpowiedzi; żyją do zamknięcia aplikacji
@@ -144,6 +146,8 @@ class Engine:
         claude = self.config["claude.model"]
         if not self.roles:
             return claude
+        if "claude" in self.roles.adapters and not self.roles.adapters["claude"].owns(claude):
+            claude = DEFAULT_MODEL  # zapisany wcześniej model innego dostawcy nie przekierowuje rozmowy
         entry, adapters = self.roles.entry("consultant", project_id), self.roles.adapters
         named = entry["model"] and adapters.for_model(entry["model"])
         wanted = entry["provider"] or (named.id if named else "")
@@ -509,7 +513,10 @@ class Engine:
             if owner := self.reserved_by(str(args.get("file_path") or args.get("notebook_path") or "")):
                 return f"Ten plik jest zarezerwowany przez działające zadanie Codexa „{owner}”. Poczekaj na jego wynik albo je anuluj."
         guarded = access == "test" and tool not in ("Read", "Glob", "Grep")
-        if not guarded and (self.config["tools.mode"] == "full" or cid in self.trusted):
+        scope = self.scopes.get(cid)
+        # `tools.mode` to ustawienie narzędzi Claude; innemu dostawcy niczego nie zatwierdza.
+        full = self.config["tools.mode"] == "full" and scope is not None and scope[0] == "plan"
+        if not guarded and (full or scope is not None and self.trusted.get(cid) == scope):
             return True
         return await self._ask(cid, mid, tool, describe(tool, args))
 
@@ -544,8 +551,8 @@ class Engine:
                 if decision == "always":
                     if grant := self.grants.get(ask):
                         grant()
-                    else:
-                        self.trusted.add(cid)
+                    elif scope := self.scopes.get(cid):
+                        self.trusted[cid] = scope
                 entry[1].set_result(decision != "deny")
         self.loop.call_soon_threadsafe(resolve)
 
@@ -812,6 +819,9 @@ class Engine:
                     request.turns.append(Turn("user", resume_prompt(prior["thinking"], tasks)))
                 if auto:  # pod nieobecność użytkownika nie robimy zrzutów jego ekranu
                     request.system = request.system.replace(look.PROMPT, "").strip()
+                scope = self.scopes[cid] = (pid, request.access or f"auto:{self.config['tools.mode']}")
+                if self.trusted.get(cid, scope) != scope:  # inny wykonawca albo tryb: dawna zgoda przepada
+                    del self.trusted[cid]
                 request.approve = lambda tool, args, access=request.access: self._approve(cid, mid, tool, args, access)
                 if pid == "plan" and self.app_tools:
                     request.mcp = self.app_tools(cid, lambda tool, detail, always=None: self._ask(cid, mid, tool, detail, always))

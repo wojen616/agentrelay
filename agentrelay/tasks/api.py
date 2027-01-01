@@ -28,7 +28,7 @@ def row(app: App, task: dict) -> dict:
     session = app.codex.tasks.session_actions({**task, "spec": {"session_provider": task["session_provider"]}})
     return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "provider", "role", "model", "outcome", "question", "heartbeat", "seen",
-                                     "conversation_id", "group_id", "parent_id", "resume_at", "project", "operation", "kind", "cwd")},
+                                     "conversation_id", "group_id", "parent_id", "resume_at", "project", "operation", "kind", "cwd", "attempts")},
             **session, "summary": task["summary"] or "", "ask": asking[0] if asking else None,
             "full_access": app.codex.tasks.has_full(task["id"])}
 

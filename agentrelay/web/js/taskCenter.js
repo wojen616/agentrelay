@@ -49,6 +49,7 @@ async function detailView(id) {
     section(tr("center.history", { count: events.length }), log),
     t.output?.ops?.length ? section(tr("codex.operations", { count: t.output.ops.length }), h("div.ops", opList(t.output.ops))) : null,
     t.output?.text ? section(tr("center.output"), h("pre.sent", { tabindex: 0 }, t.output.text)) : null,
+    t.context_changed && h("p.muted", tr("task.context_changed")),
     section(tr("center.sent"), h("pre.sent", { tabindex: 0 }, t.sent)));
 }
 

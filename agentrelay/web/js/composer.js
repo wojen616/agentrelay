@@ -62,7 +62,7 @@ export class Composer {
       [["", "composer.mode_auto"], ["chat", "composer.mode_chat"], ["read", "operation.read"], ["test", "operation.test"], ["write", "operation.write"]].map(([value, key]) => h("option", { value }, tr(key))));
     return [this.access, h("button.button.small.new-task", { type: "button", title: tr("composer.new_task_hint"), onclick: () => taskForm({ goal: this.input.value,
       attachments: this.attachments.map((a) => a.id), project_id: this.pane.conversation?.project_id ?? this.pane.pending?.project_id ?? null,
-      conversation_id: this.pane.id, done: (task) => this.delegated(task) }) }, icon("plus"), h("span", tr("composer.new_task")))];
+      conversation_id: this.pane.id, options: this.pane.id ? null : this.pane.pending, done: (task) => this.delegated(task) }) }, icon("plus"), h("span", tr("composer.new_task")))];
   }
   actions() { return []; }
   /** Treść i załączniki poszły do zadania: edytor i szkic są puste, a widać rozmowę, do której wróci wynik. */

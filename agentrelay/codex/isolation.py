@@ -56,11 +56,15 @@ def create(repo: str, task: str, base_dir: Path, start: str = "") -> tuple[str, 
     base_dir.mkdir(parents=True, exist_ok=True)
     base_dir.chmod(0o700)
     tree, branch = base_dir / task, f"codex/task-{task}"
-    if tree.exists():
-        remove(repo, str(tree), branch)
+    if tree.exists():  # może w nim leżeć niezastosowana praca: tego nie kasuje nikt poza jawnym odrzuceniem
+        raise GitError(tr("codex.tree_taken", folder=tree))
     base = start or git(repo, "rev-parse", "HEAD").stdout.decode().strip()
     git(repo, "worktree", "add", "-q", "-b", branch, str(tree), base)
     return str(tree), branch, base
+
+
+def has_branch(repo: str, task: str) -> bool:
+    return git(repo, "rev-parse", "--verify", "-q", f"refs/heads/codex/task-{task}", check=False).returncode == 0
 
 
 def changes(tree: str, base: str) -> dict:

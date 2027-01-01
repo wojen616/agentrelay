@@ -17,7 +17,7 @@ import { opinionForm } from "./codexTasks.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-const TOOLS = Object.fromEntries(["Bash", "Edit", "Write", "NotebookEdit", "Read", "WebFetch", "WebSearch", "codex_integrate"].map((tool) => [tool, tr(`ask.${tool}`)]));
+const TOOLS = Object.fromEntries(["Bash", "Edit", "Write", "NotebookEdit", "Read", "WebFetch", "WebSearch", "codex_integrate", "tasks_all_projects", "task_instruct"].map((tool) => [tool, tr(`ask.${tool}`)]));
 // Dziennik działań (⚙) pokazujemy także wtedy, gdy tok rozumowania jest wyłączony.
 const hideThinking = (text) => !text || !(setting("claude.show_thinking") || text.includes("⚙"));
 

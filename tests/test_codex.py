@@ -279,7 +279,7 @@ def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
     from agentrelay.core import db
     from agentrelay.core.store import Store
     every = db.MIGRATIONS
-    monkeypatch.setattr(db, "MIGRATIONS", every[:-10])  # bez przenosin do wspólnej historii i nowszych
+    monkeypatch.setattr(db, "MIGRATIONS", every[:-11])  # bez przenosin do wspólnej historii i nowszych
     old = Store(tmp_path)
     with old.tx() as con:
         con.execute("""INSERT INTO codex_chats(id,kind,title,thread_id,created_at,updated_at,prompt,draft,tokens)
@@ -390,7 +390,8 @@ def test_manual_approval_and_rejection(codex):
 
 def test_runtime_approval_needs_the_user(codex, tmp_path):
     service = codex.start()
-    task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "read"})
+    codex.cfg.set("tasks.isolation", "shared")
+    task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "write"})
     codex.finished(task["id"], ("approval",))
     assert service.tasks.asks[task["id"]][0]["detail"].endswith("make deploy")
     service.tasks.reject(task["id"])
@@ -492,6 +493,7 @@ def test_claude_delegates_through_mcp(codex, tmp_path, monkeypatch):
     shutil.copy(Path(__file__).with_name("fake_claude.py"), claude)
     monkeypatch.setenv("AGENTRELAY_CLAUDE", str(claude))
     codex.cfg.set("claude.model", "plan:claude-sonnet-5-6")
+    codex.cfg.set("tools.mode", "ask")  # rozmowa z plikami: odczyt można zlecić bez osobnej zgody
     service = codex.start()
     cid = codex.chat()
     spec = {"title": "Druga opinia", "goal": "oceń plan", "kind": "consult", "operation": "read"}
@@ -510,6 +512,7 @@ def test_claude_delegates_through_mcp(codex, tmp_path, monkeypatch):
 
 
 def test_bridge_limits_and_errors(codex):
+    codex.cfg.set("tools.mode", "ask")
     service = codex.start()
     cid = codex.chat()
     asked = []

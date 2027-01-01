@@ -38,4 +38,4 @@ class FakeAdapter(Adapter):
             return await self.script(job)
         await asyncio.sleep(.01)
         return Outcome(text='{"summary": "Zrobione.", "report": "Raport.", "findings": [], "tests": [], "errors": [], "next_steps": [], '
-                            '"outcome": "success", "question": ""}', finished_turns=1)
+                            '"outcome": "success", "question": "", "artifacts": []}', finished_turns=1)

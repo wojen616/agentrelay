@@ -23,6 +23,12 @@ const numeric = (key, label, min, max, hint) => row(label, h("input", { type: "n
   onchange: act(async (e) => { const v = Math.max(min, Math.min(max, Number(e.target.value) || min)); e.target.value = v; await save({ [key]: v }); }) }), hint);
 const button = (label, run, cls = "") => h("button.button", { type: "button", class: cls, onclick: act(run) }, label);
 const heading = (text) => h("h3", text);
+// Domyślny model Claude wybiera się tylko spośród modeli Claude; cudzy, zapisany wcześniej, nie jest pokazywany jako wybór.
+function claudeModels() {
+  const found = state.models.filter((m) => (m.provider ?? "claude") === "claude");
+  const current = setting("claude.model");
+  return found.some((m) => m.id === current) || !/^(plan:|anthropic:|[^:]+$)/.test(current) ? found : [{ id: current, name: current }, ...found];
+}
 
 // Sekcje ustawień. Zaawansowane rzeczy są w swoich sekcjach, żeby główny widok ich nie niósł.
 const pages = {
@@ -49,7 +55,7 @@ const pages = {
   providers: [tr("set.providers"), () => [
     providerList(),
     heading("Claude"), heading(tr("set.plan_heading")), plan(), heading(tr("set.key_heading")), apiKey(),
-    row(tr("set.default_model"), select(setting("claude.model"), (state.models.some((m) => m.id === setting("claude.model")) ? state.models : [{ id: setting("claude.model"), name: setting("claude.model") }, ...state.models]).map((m) => [m.id, m.name]), put("claude.model")),
+    row(tr("set.default_model"), select(setting("claude.model"), claudeModels().map((m) => [m.id, m.name]), put("claude.model")),
       tr("set.default_model_hint")),
     state.key.present && row(tr("set.api_models"), button(tr("set.fetch_models"), async () => { state.models = await call("models.refresh"); toast(tr("set.models_count", { count: state.models.length })); draw(); })),
     pick("claude.effort", tr("set.default_effort"), [["low", tr("effort_title.low")], ["medium", tr("effort_title.medium")], ["high", tr("effort_title.high")], ["xhigh", tr("effort_title.xhigh")], ["max", tr("effort_title.max")]], tr("set.effort_hint")),
@@ -60,6 +66,7 @@ const pages = {
   profiles: [tr("set.profiles"), () => [profilesPage()]],
   tasks: [tr("set.tasks"), () => [
     toggle("codex.delegation", tr("set.delegation"), tr("set.delegation_hint")),
+    pick("tasks.delegated", tr("set.delegated"), [["tasks", tr("set.delegated_tasks")], ["threads", tr("set.delegated_threads")]], tr("set.delegated_hint")),
     pick("tasks.autonomy", tr("codex.autonomy"), [["manual", tr("codex.manual")], ["semi", tr("codex.semi")], ["autonomous", tr("codex.autonomous")]], tr(`codex.autonomy_hint_${setting("tasks.autonomy")}`)),
     numeric("tasks.workers", tr("codex.workers"), 1, 8),
     numeric("tasks.timeout", tr("codex.timeout"), 60, 14400),

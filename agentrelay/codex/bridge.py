@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ..tasks.store import ACTIVE, DONE, ERRORS, UNFINISHED
 from .. import __version__
 from ..i18n import tr
-from . import context, isolation, usage
+from . import context, isolation, permissions, usage
 
 if TYPE_CHECKING:
     from .service import CodexService
@@ -147,7 +147,18 @@ class Bridge:
                 "autonomy": s.config["tasks.autonomy"], "max_parallel": s.config["tasks.workers"], "paused": s.tasks.paused,
                 "limits_known": data["available"], "limit_exhausted": usage.exhausted(data),
                 "windows": [{"minutes": w["minutes"], "used_percent": w["used"], "resets_at": w["resets"]} for w in data["windows"]],
-                "reserve_percent_for_user": s.config["codex.reserve_percent"], "unfinished": [brief(t) for t in s.unfinished()]}
+                "reserve_percent_for_user": s.config["codex.reserve_percent"],
+                "unfinished": [brief(t) for t in s.unfinished() if s.in_scope(t, self.conversation)]}
+
+    def _task(self, task_id: str) -> dict:
+        """Zadanie, którego wolno dotykać z tej rozmowy: z jej projektu, a bez projektu zlecone z niej."""
+        task = self.service.db.task(task_id)
+        if not self.service.in_scope(task, self.conversation):
+            raise ValueError(tr("task.out_of_scope"))
+        return task
+
+    def _level(self) -> str:
+        return self.service.level(self.conversation)
 
     def _defaults(self) -> tuple[str, list[str], str | None]:
         """(domyślny katalog, katalogi wskazane przez użytkownika, projekt)."""
@@ -173,7 +184,7 @@ class Bridge:
         task = self.service.tasks.create(title, {
             "goal": goal, "kind": kind, "operation": operation, "description": description, "context": context, "cwd": folder, "files": files,
             "constraints": constraints, "criteria": criteria, "output": output_format, "timeout": timeout_seconds, "depends": depends_on},
-            "claude", priority, self.conversation, roots, project_id, provider=provider, role=role)
+            "claude", priority, self.conversation, roots, project_id, provider=provider, role=role, limit=self._level())
         self.delegated += 1
         note = tr("codex.tool_waiting_user") if task["status"] == "approval" else tr("codex.tool_queued")
         return {**brief(task), "note": note}
@@ -185,31 +196,54 @@ class Bridge:
         since = self.service.now() - int(since_hours) * 3600 if since_hours else 0
         db = self.service.db
         where = [f"status IN ({','.join(map(repr, FILTERS[status]))})"] if status else []
-        terms = {"project": None if scope == "all" else project_id, "provider": provider, "query": query, "since": since}
-        return {"tasks": [brief(db.task(t["id"])) for t in db.summaries(*where, **terms, limit=30)], "total": db.count(*where, **terms)}
+        terms = {"provider": provider, "query": query, "since": since}
+        everything = scope == "all"
+        if everything:
+            await self._allow_everything()
+        elif project_id:
+            terms["project"] = project_id
+        else:
+            terms.update(project="none", conversations=self.service.family(self.conversation))
+        tasks = []
+        for row in db.summaries(*where, **terms, limit=30):
+            task = db.task(row["id"])
+            if self.service.in_scope(task, self.conversation):
+                tasks.append(brief(task))
+            else:  # cudzy projekt lub rozmowa: tyle, ile trzeba, żeby użytkownik wiedział, gdzie zajrzeć
+                tasks.append({k: row[k] for k in ("id", "title", "status", "provider")} | {"other_scope": True})
+        return {"tasks": tasks, "total": db.count(*where, **terms)}
+
+    async def _allow_everything(self) -> None:
+        """Spojrzenie poza projekt (rozmowę) to wybór użytkownika, nie modelu."""
+        if self.conversation in self.service.wide:
+            return
+        if not await self.ask("tasks_all_projects", tr("task.all_projects_ask"), lambda: self.service.wide.add(self.conversation)):
+            raise ValueError(tr("codex.rejected"))
 
     async def task_status(self, task_id: str) -> dict:
-        return brief(self.service.db.task(task_id))
+        return brief(self._task(task_id))
 
     async def task_result(self, task_id: str, wait_seconds: int = 0) -> dict:
-        self.service.db.task(task_id)
+        self._task(task_id)
         await self.service.tasks.wait(task_id, max(0, min(MAX_WAIT, int(wait_seconds))))
         task = self.service.db.task(task_id)
         out = brief(task)
         if task["result"]:
             out["result"] = task["result"]
         if files := self.service.tasks.artifacts.list(task_id):
-            out["artifacts"] = [{"name": a["name"], "kind": a["kind"], "path": a["file"]} for a in files]
+            out["artifacts"] = [{"name": a["name"], "kind": a["kind"], "path": a["file"], "attempt": a["attempt"]} for a in files]
         return out
 
     async def task_cancel(self, task_id: str) -> dict:
+        self._task(task_id)
         self.service.tasks.cancel(task_id, "agent")
         await asyncio.sleep(.1)
         return brief(self.service.db.task(task_id))
 
     async def task_retry(self, task_id: str) -> dict:
+        self._task(task_id)
         self._count()
-        self.service.tasks.retry(task_id, "claude", self._defaults()[1])
+        self.service.tasks.retry(task_id, "claude", self._defaults()[1], limit=self._level())
         return brief(self.service.db.task(task_id))
 
     def _count(self) -> None:
@@ -218,41 +252,52 @@ class Bridge:
         self.delegated += 1
 
     async def task_handoff(self, task_id: str, provider: str = "", note: str = "") -> dict:
+        self._task(task_id)
         self._count()
-        return brief(await asyncio.to_thread(self.service.collab.handoff, task_id, provider, note, "", "claude"))
+        return brief(await asyncio.to_thread(self.service.collab.handoff, task_id, provider, note, "", "claude", self._level()))
 
     async def task_review(self, task_id: str, provider: str = "") -> dict:
+        self._task(task_id)
         self._count()
-        return brief(self.service.collab.review(task_id, provider, source="claude"))
+        return brief(self.service.collab.review(task_id, provider, source="claude", limit=self._level()))
 
     async def task_fix(self, task_id: str, note: str = "", verify: bool = False) -> dict:
+        self._task(task_id)
         self._count()
-        return brief(self.service.collab.fix(task_id, note, bool(verify), source="claude"))
+        return brief(self.service.collab.fix(task_id, note, bool(verify), source="claude", limit=self._level()))
 
     async def task_compare(self, goal: str, providers: list) -> dict:
         self._count()
         default, _, project_id = self._defaults()
-        made = self.service.collab.compare(goal, [str(p) for p in providers], self.conversation, project_id, default, source="claude")
+        made = self.service.collab.compare(goal, [str(p) for p in providers], self.conversation, project_id, default, source="claude",
+                                           limit=self._level())
         return {"tasks": [brief(t) for t in made]}
 
     async def project_summary(self) -> dict:
-        return self.service.project_summary(self.service.app.store.conversation(self.conversation)["project_id"])
+        return self.service.project_summary(self.service.app.store.conversation(self.conversation)["project_id"], self.conversation)
 
     async def task_instruct(self, task_id: str, text: str) -> dict:
+        task = self._task(task_id)
+        # Instrukcja z rozmowy o mniejszych uprawnieniach nie może pokierować pracą, która ma większe.
+        if permissions.exceeds(task["spec"]["operation"], self._level()):
+            if not await self.ask("task_instruct", f"{task['title']}\n\n{text}", lambda: None):
+                raise ValueError(tr("codex.rejected"))
         await asyncio.to_thread(self.service.tasks.interject, task_id, text)
         return brief(self.service.db.task(task_id))
 
     async def task_changes(self, task_id: str) -> dict:
+        self._task(task_id)
         state = await asyncio.to_thread(self.service.tasks.review, task_id)
         return {**state, "diff": context.clip(state["diff"], 60_000)}
 
     async def task_integrate(self, task_id: str) -> dict:
+        self._task(task_id)
         state = await asyncio.to_thread(self.service.tasks.review, task_id)
         if state["conflicts"] or state["outside"] or not state["applies"]:
             raise ValueError(tr("codex.not_clean", conflicts=", ".join(state["conflicts"]) or "-", outside=", ".join(state["outside"]) or "-"))
         task = self.service.db.task(task_id)
         roots = self._defaults()[1]
-        trusted = self.service.config["tasks.autonomy"] == "autonomous" and any(Path(task["repo"]).is_relative_to(r) or Path(r).is_relative_to(task["repo"]) for r in roots)
+        trusted = self.service.config["tasks.autonomy"] == "autonomous" and not permissions.exceeds("write", self._level()) and any(Path(task["repo"]).is_relative_to(r) or Path(r).is_relative_to(task["repo"]) for r in roots)
         tasks = self.service.tasks
         if not trusted and not tasks.has_full(task_id):
             detail = "\n".join([task["repo"], state["stat"], *(f"{f['status']} {f['path']}" for f in state["files"])])

@@ -49,8 +49,12 @@ class Policy:
         return {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False,
                 "excludeTmpdirEnvVar": under(os.environ.get("TMPDIR")), "excludeSlashTmp": under("/tmp")}
 
+    def escalates(self) -> bool:
+        """Czy ten tryb w ogóle pozwala prosić o wyjście poza piaskownicę. Read i Test: nigdy."""
+        return self.operation == "write"
+
     def approval(self) -> str:
-        return "never" if self.operation == "none" or not self.approve else "on-request"
+        return "on-request" if self.escalates() and self.approve else "never"
 
     def config(self) -> dict[str, Any]:
         off = ALWAYS_OFF + (NO_COMMANDS if self.operation == "none" else ())
@@ -321,10 +325,9 @@ class Runner:
         więc jej cofnięcie działa od następnej prośby. `acceptForSession` obejmowałby tylko podobne działania i nie da się go cofnąć.
         """
         refusal = REFUSALS[method]
-        if not policy.approve or policy.operation == "none":
-            return refusal
-        # Test nie zmienia plików poza swoim katalogiem: takich próśb nie ma nawet po co pokazywać.
-        if policy.operation == "test" and method in ("item/fileChange/requestApproval", "applyPatchApproval", "item/permissions/requestApproval"):
+        # Nadrzędnie nad zgodami i pełnym dostępem: każda taka prośba to więcej niż Read i Test (polecenie poza
+        # piaskownicą może pisać gdziekolwiek), więc nie trafia nawet do użytkownika.
+        if not policy.approve or not policy.escalates():
             return refusal
         request = permission_request(state, method, params)
         if not request:

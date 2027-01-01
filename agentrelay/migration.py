@@ -25,9 +25,11 @@ from pathlib import Path
 from typing import Iterator
 
 from . import legacy, paths
+from .i18n import tr
 
 log = logging.getLogger(__name__)
 MARKER = "migration.json"
+STAGING = ".agentrelay-migrating-"  # w nazwie każdego katalogu przejściowego, który sami tworzymy
 DATABASE = "history.sqlite3"
 SKIP_DATA = {DATABASE, f"{DATABASE}-wal", f"{DATABASE}-shm", f"{DATABASE}-journal"}
 
@@ -144,11 +146,47 @@ def _backup(old: dict[str, Path], target: Path) -> str:
     return str(archive)
 
 
+def _digest(database: Path) -> str:
+    """Odcisk zawartości bazy: wszystkie wiersze wszystkich tabel, niezależnie od układu pliku."""
+    con = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        total = hashlib.sha256()
+        for (table,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'messages_fts%' "
+                                    "AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall():
+            rows = sum(int.from_bytes(hashlib.sha256(repr(tuple(r)).encode("utf-8", "surrogatepass")).digest(), "big")
+                       for r in con.execute(f'SELECT * FROM "{table}"'))
+            total.update(f"{table}:{rows % 2 ** 256:x};".encode())
+        return total.hexdigest()
+    finally:
+        con.close()
+
+
+def _fingerprint(folder: Path) -> dict[str, str]:
+    files = {k: v for k, v in _files(folder).items() if k not in SKIP_DATA}
+    return {"database": _digest(folder / DATABASE), "files": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()}
+
+
+def _staging(target: Path, report: dict) -> Path:
+    """Nowy, prywatny katalog obok celu. Zapisany w znaczniku, więc po przerwaniu wiadomo, że jest nasz."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=f".{target.name}{STAGING}", dir=target.parent))
+    report["staging"].append(str(folder))
+    _mark(report)
+    return folder
+
+
+def _clean_staging(previous: list[str]) -> None:
+    """Usuwa wyłącznie pozostałości wcześniejszych prób tej migracji, wymienione w znaczniku."""
+    for name in previous:
+        folder = Path(name)
+        if STAGING in folder.name and folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def _copy_tree(source: Path, target: Path, report: dict, what: str) -> None:
     """Kopiuje katalog przez miejsce przejściowe i porównuje sumy; gotowy katalog pojawia się w jednym kroku."""
-    staging = target.with_name(f"{target.name}.migrating")
-    shutil.rmtree(staging, ignore_errors=True)
-    shutil.copytree(source, staging, symlinks=True)
+    staging = _staging(target, report)
+    shutil.copytree(source, staging, symlinks=True, dirs_exist_ok=True)
     copied = _files(staging)
     if copied != _files(source):
         raise MigrationError(f"{what}: copy differs")
@@ -161,16 +199,19 @@ def _data(old: dict[str, Path], target: Path, report: dict) -> None:
     source = old["data"]
     if not (source / DATABASE).is_file():
         return
-    if (target / DATABASE).exists():  # poprzednia próba przeniosła już dane albo AgentRelay był używany: nie nadpisujemy
-        report["data"] = report.get("data") or "kept-existing"
-        return
+    if (target / DATABASE).exists():
+        # Za przeniesione uznajemy tylko to, co sami tu położyliśmy i co nadal zgadza się ze źródłem.
+        manifest = report.get("manifest") or {}
+        if (manifest.get("source"), manifest.get("target")) == (str(source), str(target)) \
+                and _fingerprint(source) == manifest.get("content") == _fingerprint(target):
+            report["data"] = "copied"
+            return
+        raise MigrationError(tr("migration.conflict", old=str(source), new=str(target)))
     if target.exists():
         if any(target.iterdir()):
             raise MigrationError(f"target is not empty: {target}")
         target.rmdir()
-    staging = target.with_name(f"{target.name}.migrating")
-    shutil.rmtree(staging, ignore_errors=True)
-    paths.private_dir(staging)
+    staging = _staging(target, report)
     shutil.copytree(source, staging, symlinks=True, dirs_exist_ok=True,
                     ignore=lambda folder, names: [n for n in names if Path(folder) == source and n in SKIP_DATA])
     _snapshot(source / DATABASE, staging / DATABASE)
@@ -182,6 +223,11 @@ def _data(old: dict[str, Path], target: Path, report: dict) -> None:
     if original != copied:
         raise MigrationError("attachments differ")
     report["rows"], report["files"]["data"] = after, len(copied)
+    content = _fingerprint(staging)
+    if content != _fingerprint(source):
+        raise MigrationError("database differs")
+    report["manifest"] = {"source": str(source), "target": str(target), "content": content}
+    _mark(report)  # przed podmianą: przerwanie zaraz po niej ma być rozpoznane jako ta sama migracja
     staging.chmod(0o700)
     os.replace(staging, target)
     report["data"] = "copied"
@@ -222,7 +268,10 @@ def run() -> dict:
             if not (custom / DATABASE).is_file():  # np. odłączony dysk: lepiej nie startować niż pokazać starą historię
                 raise MigrationError(f"data folder from settings is not available: {custom}")
             old["data"], target = custom, beside(custom)
-        report = {"state": "copying", "from": {k: str(v) for k, v in old.items()}, "files": {}, "started": time.time(), "backup": status().get("backup", "")}
+        previous = status()
+        _clean_staging(previous.get("staging") or [])
+        report = {"state": "copying", "from": {k: str(v) for k, v in old.items()}, "files": {}, "started": time.time(),
+                  "backup": previous.get("backup", ""), "manifest": previous.get("manifest"), "staging": []}
         if not report["backup"]:
             # Obok znacznika, nie w katalogu danych: ten powstaje dopiero jako gotowa, sprawdzona całość.
             report["backup"] = _backup(old, paths.config_dir() / "backups")
@@ -235,7 +284,7 @@ def run() -> dict:
         if review.is_dir() and not (paths.state_dir() / "review").exists():
             _copy_tree(review, paths.state_dir() / "review", report, "review")
         report["worktrees_left_in_place"] = _worktrees(old)
-        report.update(state="done", finished=time.time())
+        report.update(state="done", finished=time.time(), staging=[])
         _mark(report)
         log.info("Przeniesiono dane Claude Overlay (pliki: %s)", report["files"])
         return report

@@ -42,6 +42,12 @@ class Desktop(QObject):
         self._tokens[token] = value
         return token
 
+    def peek_path(self, token: str) -> str:
+        """Ścieżka wybrana przez użytkownika, bez zużywania tokenu (podgląd przed zleceniem)."""
+        if token not in self._tokens:
+            raise ValueError(tr("files.expired"))
+        return self._tokens[token][0]
+
     def take_paths(self, token: str) -> list[str]:
         if token not in self._tokens:
             raise ValueError(tr("files.expired"))

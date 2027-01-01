@@ -57,7 +57,7 @@ class Collaboration:
         """Przekazanie działającego zadania jest kontrolowane: najpierw je zatrzymujemy, potem bierzemy jego stan."""
         task = self.db.task(tid)
         if task["status"] in UNFINISHED:
-            self.tasks.cancel(tid, "user" if by == "user" else "agent")
+            self.tasks.cancel(tid, "moved" if by == "user" else "agent")
             end = time.monotonic() + 15
             while self.db.task(tid)["status"] in UNFINISHED or tid in self.tasks.running:
                 if time.monotonic() > end:
@@ -65,12 +65,14 @@ class Collaboration:
                 time.sleep(.05)
         return self.db.task(tid)
 
-    def _follow(self, task: dict, title: str, spec: dict, role: str, provider: str, model: str, source: str) -> dict:
+    def _follow(self, task: dict, title: str, spec: dict, role: str, provider: str, model: str, source: str,
+                limit: str | None = None) -> dict:
         spec = {"cwd": task["spec"]["cwd"], "files": task["spec"]["files"], **spec}
         return self.tasks.create(title, spec, source, task["priority"], task["conversation_id"], project_id=task["spec"].get("project"),
-                                 role=role, provider=provider, model=model, parent_id=task["id"])
+                                 role=role, provider=provider, model=model, parent_id=task["id"], limit=limit)
 
-    def handoff(self, tid: str, provider: str = "", note: str = "", model: str = "", source: str = "user") -> dict:
+    def handoff(self, tid: str, provider: str = "", note: str = "", model: str = "", source: str = "user",
+                limit: str | None = None) -> dict:
         task = self.db.task(tid)
         if len(self.tasks.chain(tid)) >= self.tasks.max_chain:  # sprawdzone przed zatrzymaniem pracy
             raise ValueError(tr("task.chain_too_long", count=self.tasks.max_chain))
@@ -79,9 +81,10 @@ class Collaboration:
         provider = provider or self._other(task["provider"], task["role"], task["spec"].get("project"))
         return self._follow(task, tr("task.title_handoff", title=task["title"]),
                             {"goal": goal, "operation": task["spec"]["operation"], "kind": task["spec"]["kind"],
-                             "previous": state_of(task), "takeover": tid}, task["role"], provider, model, source)
+                             "previous": state_of(task), "takeover": tid}, task["role"], provider, model, source, limit)
 
-    def review(self, tid: str, provider: str = "", model: str = "", source: str = "user", depends: list[str] | None = None) -> dict:
+    def review(self, tid: str, provider: str = "", model: str = "", source: str = "user", depends: list[str] | None = None,
+               limit: str | None = None) -> dict:
         """Przegląd wyniku (i diffu) przez innego wykonawcę; zawsze tylko odczyt."""
         task = self.db.task(tid)
         if task["status"] in UNFINISHED and not depends:
@@ -90,9 +93,9 @@ class Collaboration:
         return self._follow(task, tr("task.title_review", title=task["title"]),
                             {"goal": tr("task.review_goal"), "operation": "read", "kind": "review", "diff_of": tid,
                              "previous": "" if depends else state_of(task), "depends": depends or []},
-                            "reviewer", provider, model, source)
+                            "reviewer", provider, model, source, limit)
 
-    def fix(self, tid: str, note: str = "", verify: bool = False, source: str = "user") -> dict:
+    def fix(self, tid: str, note: str = "", verify: bool = False, source: str = "user", limit: str | None = None) -> dict:
         """Poprawki u autora. `tid` to przegląd (wtedy autorem jest jego rodzic) albo samo zadanie do poprawienia."""
         found = self.db.task(tid)
         if found["status"] in UNFINISHED:
@@ -106,9 +109,9 @@ class Collaboration:
         operation = author["spec"]["operation"]
         task = self._follow({**author, "id": (review or author)["id"]}, tr("task.title_fix", title=author["title"]),
                             {"goal": goal, "operation": operation, "kind": "implement" if operation == "write" else author["spec"]["kind"],
-                             "previous": previous, "takeover": author["id"]}, author["role"], author["provider"], "", source)
+                             "previous": previous, "takeover": author["id"]}, author["role"], author["provider"], "", source, limit)
         if verify:
-            self.review(task["id"], review["provider"] if review else "", source=source, depends=[task["id"]])
+            self.review(task["id"], review["provider"] if review else "", source=source, depends=[task["id"]], limit=limit)
         return task
 
     def opinion(self, question: str, provider: str = "", context: str = "", conversation_id: str | None = None,
@@ -119,19 +122,21 @@ class Collaboration:
                                  source, 0, conversation_id, project_id=project_id, role="auditor", provider=provider)
 
     def compare(self, goal: str, providers: list[str], conversation_id: str | None = None, project_id: str | None = None,
-                cwd: str = "", summarize: bool = True, source: str = "user") -> list[dict]:
+                cwd: str = "", summarize: bool = True, source: str = "user", limit: str | None = None) -> list[dict]:
         """Niezależne analizy tego samego przez kilku wykonawców i (opcjonalnie) zestawienie, gdy wszyscy skończą."""
         providers = list(dict.fromkeys(providers))[:MAX_COMPARE]
         if len(providers) < 2:
             raise ValueError(tr("task.compare_two"))
         group, spec = new_id()[:12], {"goal": goal, "operation": "read", "kind": "analyze", "cwd": cwd}
         made = [self.tasks.create(tr("task.title_compare", provider=self.tasks.adapter_for(p).name, title=goal[:40]), spec, source, 0,
-                                  conversation_id, project_id=project_id, role="auditor", provider=p, group_id=group) for p in providers]
+                                  conversation_id, project_id=project_id, role="auditor", provider=p, group_id=group, limit=limit)
+                for p in providers]
         if summarize:
             made.append(self.tasks.create(tr("task.title_summary", title=goal[:50]),
                                           {"goal": tr("task.summary_goal", goal=goal), "operation": "read", "kind": "analyze", "cwd": cwd,
                                            "depends": [t["id"] for t in made]},
-                                          source, 0, conversation_id, project_id=project_id, role="summarizer", group_id=group))
+                                          source, 0, conversation_id, project_id=project_id, role="summarizer", group_id=group,
+                                          limit=limit))
         return made
 
     def diff_text(self, tid: str) -> str:

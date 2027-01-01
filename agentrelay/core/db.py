@@ -256,6 +256,10 @@ END;
 CREATE TRIGGER task_search_removed AFTER DELETE ON tasks BEGIN
   DELETE FROM task_search WHERE id=old.id;
 END;
+""", """
+-- Wyniki i pliki każdej próby zadania osobno: ponowienie nie kasuje poprzednich.
+ALTER TABLE artifacts ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+UPDATE artifacts SET attempt=coalesce((SELECT attempts FROM tasks WHERE tasks.id=artifacts.task_id), 0);
 """
 ]
 

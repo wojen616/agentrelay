@@ -37,7 +37,7 @@ FILTERS = {"all": "1", "active": _in("status", ACTIVE), "waiting": _in("status",
            "attention": ATTENTION, "completed": "status='completed'", "failed": _in("status", ERRORS)}
 # Wiersz listy: bez pełnego zlecenia, raportu i treści wysłanej do wykonawcy.
 SUMMARY = ("id,title,status,stage,source,priority,integration,created_at,started_at,finished_at,error,provider,role,model,outcome,question,"
-           "heartbeat,seen,conversation_id,group_id,parent_id,resume_at,chat_id,worktree,"
+           "heartbeat,seen,conversation_id,group_id,parent_id,resume_at,chat_id,worktree,attempts,"
            f"{PROJECT} AS project,json_extract(spec,'$.operation') AS operation,json_extract(spec,'$.kind') AS kind,"
            "json_extract(spec,'$.cwd') AS cwd,json_extract(spec,'$.session_provider') AS session_provider,"
            "substr(json_extract(result,'$.summary'),1,400) AS summary")
@@ -67,8 +67,10 @@ class TaskStore:
         return [self._load(r) for r in self.store._all(f"SELECT * FROM tasks {where} ORDER BY created_at DESC, rowid DESC LIMIT ?", *statuses, limit)]
 
     @staticmethod
-    def _where(where: tuple[str, ...], project: str | None, provider: str, query: str, since: float) -> tuple[str, list]:
-        """`project`: identyfikator, „none” (bez projektu) albo None lub pusty (wszystkie)."""
+    def _where(where: tuple[str, ...], project: str | None, provider: str, query: str, since: float,
+               conversations: list[str] | None = None) -> tuple[str, list]:
+        """`project`: identyfikator, „none” (bez projektu) albo None lub pusty (wszystkie). `conversations`: tylko zadania
+        zlecone z tych rozmów lub mające w nich kartę."""
         parts, args = list(where) or ["1"], []
         if project == "none":
             parts.append(f"{PROJECT} IS NULL")
@@ -84,19 +86,26 @@ class TaskStore:
         if since:
             parts.append("created_at>=?")
             args.append(since)
+        if conversations is not None:
+            marks = ",".join("?" * len(conversations))
+            parts.append(f"conversation_id IN ({marks}) OR id IN (SELECT ref FROM messages WHERE kind='task' AND conversation_id IN ({marks}))")
+            args += [*conversations, *conversations]
         return " AND ".join(f"({p})" for p in parts), args
 
     def summaries(self, *where: str, project: str | None = None, provider: str = "", query: str = "", since: float = 0,
-                  limit: int = 100, offset: int = 0) -> list[dict]:
-        sql, args = self._where(where, project, provider, query, since)
-        rows = self.store._all(f"SELECT {SUMMARY} FROM tasks WHERE {sql} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                  limit: int = 100, offset: int = 0, conversations: list[str] | None = None, urgent: bool = False) -> list[dict]:
+        """`urgent`: najpierw czekające na użytkownika, potem trwające i w kolejce, na końcu reszta."""
+        sql, args = self._where(where, project, provider, query, since, conversations)
+        first = f"CASE WHEN {ATTENTION} THEN 0 WHEN {_in('status', UNFINISHED)} THEN 1 ELSE 2 END," if urgent else ""
+        rows = self.store._all(f"SELECT {SUMMARY} FROM tasks WHERE {sql} ORDER BY {first} created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                                *args, limit, offset)
         for row in rows:
             row["error"] = json.loads(row["error"]) if row["error"] else None
         return rows
 
-    def count(self, *where: str, project: str | None = None, provider: str = "", query: str = "", since: float = 0) -> int:
-        sql, args = self._where(where, project, provider, query, since)
+    def count(self, *where: str, project: str | None = None, provider: str = "", query: str = "", since: float = 0,
+              conversations: list[str] | None = None) -> int:
+        sql, args = self._where(where, project, provider, query, since, conversations)
         return self.store._one(f"SELECT count(*) AS n FROM tasks WHERE {sql}", *args)["n"]
 
     def tally(self, sums: dict[str, str], project: str | None = None) -> dict[str, int]:
@@ -104,6 +113,23 @@ class TaskStore:
         sql, args = self._where((), project, "", "", 0)
         columns = ",".join(f"coalesce(sum({condition}),0) AS {name}" for name, condition in sums.items())
         return self.store._one(f"SELECT {columns} FROM tasks WHERE {sql}", *args)
+
+    # ---- pytania, które muszą widzieć całą historię, nie tylko ostatnie zadania ----
+    def owns_tree(self, path: str) -> bool:
+        return bool(self.store._one("SELECT 1 AS x FROM tasks WHERE worktree=? LIMIT 1", path))
+
+    def related(self, tid: str, repo: str, chat: str | None, takeover: str | None) -> list[dict]:
+        """Wcześniejsze kroki tej samej pracy w tym repozytorium: z tej rozmowy i przejmowane zadanie."""
+        rows = self.store._all("SELECT * FROM tasks WHERE id!=? AND repo=? AND (id=? OR json_extract(spec,'$.chat')=?) ORDER BY created_at DESC",
+                               tid, repo, takeover or "", chat or None)
+        return [self._load(r) for r in rows]
+
+    def stopped_by_user(self, spec: dict) -> bool:
+        """Czy identyczne zlecenie zostało już przez użytkownika odrzucone lub anulowane."""
+        return bool(self.store._one(
+            "SELECT 1 AS x FROM tasks WHERE (json_extract(spec,'$.refused') OR json_extract(spec,'$.cancelled_by')='user') "
+            "AND json_extract(spec,'$.goal') IS ? AND json_extract(spec,'$.cwd') IS ? AND json_extract(spec,'$.operation') IS ? "
+            f"AND {PROJECT} IS ? LIMIT 1", spec.get("goal"), spec.get("cwd"), spec.get("operation"), spec.get("project")))
 
     def update_task(self, tid: str, **changes: Any) -> dict:
         self._update("tasks", TASK_FIELDS, tid, changes)

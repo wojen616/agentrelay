@@ -174,6 +174,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "tasks.autonomy": ("semi", _choice("manual", "semi", "autonomous")),
     "codex.delegation": (True, _bool),  # czy Claude w ogóle dostaje narzędzia Codexa
     "tasks.context": ("project", _choice("minimal", "project")),
+    "tasks.delegated": ("tasks", _choice("tasks", "threads")),  # zlecenia ze znacznika <watek>: kolejka zadań albo wątki
     "tasks.isolation": ("worktree", _choice("worktree", "shared")),
     "tasks.git": (True, _bool),
     "tasks.timeout": (1200, _num(60, 14400)),

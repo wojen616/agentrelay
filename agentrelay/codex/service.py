@@ -49,6 +49,7 @@ class CodexService:
         self.engine = CodexEngine(self)
         self.current: str | None = app.store.view("codex").last_conversation()
         self.eye = False  # celowo nie przeżywa zamknięcia aplikacji
+        self.wide: set[str] = set()  # rozmowy, którym użytkownik pozwolił widzieć zadania spoza ich zakresu
         self.tasks = Tasks(self)
         self.reviews = Reviews(self)
         self.work = Work(self)
@@ -231,36 +232,76 @@ class CodexService:
     def emit_lists(self) -> None:
         self.emit("lists", {}, "codex")
 
+    # ---- zakres i uprawnienia rozmowy zlecającej -------------------------------
+    def root(self, cid: str | None) -> str:
+        """Rozmowa razem z jej wątkami to jedno miejsce; zwraca numer czatu głównego („” dla braku rozmowy)."""
+        row = cid and self.app.store._one("SELECT coalesce(thread_of, id) AS root FROM conversations WHERE id=?", cid)
+        return row["root"] if row else cid or ""
+
+    def family(self, cid: str) -> list[str]:
+        root = self.root(cid)
+        return [root, *(r["id"] for r in self.app.store._all("SELECT id FROM conversations WHERE thread_of=?", root))]
+
+    def in_scope(self, task: dict, conversation: str) -> bool:
+        """Czy zadanie należy do projektu tej rozmowy, a bez projektu: do samej rozmowy."""
+        project = self.app.store.conversation(conversation)["project_id"]
+        if project or task["spec"].get("project"):
+            return task["spec"].get("project") == project
+        family = self.family(conversation)
+        return task["conversation_id"] in family or any(c["conversation_id"] in family for c in self.work.cards(task["id"]))
+
+    def level(self, cid: str) -> str:
+        """Tryb rozmowy, czyli najwięcej, ile wolno zlecić z niej bez osobnej zgody. Okno Codexa rozmawia bez narzędzi."""
+        conv = self.app.store.conversation(cid)
+        if conv["module"] == "codex":
+            return "chat"
+        access = conv["params"].get("access")
+        return access if access in permissions.REACH else "write" if self.config["tools.mode"] != "off" else "chat"
+
     def _worker_assigned(self, project_id: str | None) -> bool:
         entry = self.role_entry("worker", project_id)
         return bool(entry.get("provider") or entry.get("model"))
 
+    def _routes(self, project_id: str | None) -> bool:
+        """Czy zlecenia ze znacznika idą do kolejki zadań. Wątkami zostają, gdy użytkownik tak ustawił, wyłączył
+        delegowanie albo nie ma kto wykonać zadania w tle."""
+        if not self.config["codex.delegation"] or self.config["tasks.delegated"] != "tasks":
+            return False
+        if self._worker_assigned(project_id):  # wybrany, ale niedostępny Worker to błąd zlecenia, nie cicha zamiana na wątek
+            return True
+        try:
+            self.assignment("worker", project_id, "")
+        except (ValueError, KeyError):
+            return False
+        return True
+
     def worker_note(self, project_id: str | None) -> str:
-        if not self._worker_assigned(project_id):
+        if not self._routes(project_id):
             return ""
-        return ("Zlecenia ze znacznikiem <watek> przejmuje przypisany Worker jako zadanie w tle, nie wątek: dostaje tylko skrót "
+        return ("Zlecenia ze znacznikiem <watek> przejmuje Worker jako zadanie w tle, nie wątek: dostaje tylko skrót "
                 "rozmowy, więc opisz zadanie w pełni. Stan i wynik pojawią się na karcie zadania w tej rozmowie.")
 
     def dispatch_delegated(self, chat: str, conv: dict, title: str, body: str) -> bool:
-        """Zlecenie konsultanta przy przypisanym Workerze idzie do kolejki zadań: obowiązują go limit równoległych,
-        izolacja zmian, zgody i dziennik. Bez przypisania zostają zwykłe wątki rozmowy."""
+        """Zlecenie konsultanta z czatu idzie do kolejki zadań: obowiązują go limit równoległych, izolacja zmian,
+        zgody i dziennik. Praca ponad tryb rozmowy czeka na zgodę. False: zostaje zwykłym wątkiem."""
         project_id = conv["project_id"]
-        if not self._worker_assigned(project_id):
-            return False
+        level = self.level(conv["id"])
+        if self.app.store.conversation(chat)["module"] == "codex" or not self._routes(project_id):
+            return False  # okno Codexa ma własny tryb Worker, a jego wątki to z założenia rozmowy
         project = self.app.store.project(project_id)["folder"] if project_id else ""
         tools = self.config["tools.mode"] != "off"
         folder = project or (self.config["tools.folder"] if tools else "")
         folder = folder if folder and Path(folder).is_dir() else ""
-        operation = conv["params"].get("access")
-        if operation == "chat" or not folder:
-            operation = "read"
-        elif operation not in permissions.OPERATIONS:  # zwykła praca na plikach: zmiany tylko w osobnym drzewie Git
-            operation = "write" if tools and isolation.repo_of(folder) else "read"
+        writable = bool(folder) and bool(self.config["tasks.git"] and isolation.repo_of(folder) or self.config["tasks.isolation"] == "shared")
+        if level in ("test", "write") and not (writable if level == "write" else folder and isolation.repo_of(folder)):
+            return False  # bez repozytorium Git kolejka nie ma gdzie zrobić kopii, a rozmowa może pracować wprost
+        # Rozmowa bez plików: zadanie dostaje to, czego wymaga praca, ale rusza dopiero po zgodzie.
+        operation = level if level != "chat" else "write" if writable else "read"
         spec = {"goal": body, "context": self.work.brief(chat), "cwd": folder, "operation": operation,
                 "kind": "implement" if operation == "write" else "analyze"}
         try:
             self.tasks.create(title, spec, "claude", 0, chat, [project, self.config["tools.folder"] if tools else ""], project_id,
-                              card=True, ask=False)
+                              card=True, ask=False, limit=level)
         except (ValueError, KeyError, isolation.GitError) as exc:
             engine = self.app.engine
             with engine._posting:
@@ -295,18 +336,23 @@ class CodexService:
             return None
         return Bridge(self, conversation, ask)
 
-    def project_summary(self, project_id: str | None) -> dict:
-        """Stan projektu po powrocie: co skończone, co trwa, co padło, co czeka na decyzję i czego użytkownik nie widział."""
+    def project_summary(self, project_id: str | None, conversation: str | None = None) -> dict:
+        """Stan projektu po powrocie: co skończone, co trwa, co padło, co czeka na decyzję i czego użytkownik nie widział.
+        `conversation` bez projektu (pytanie konsultanta): tylko ta rozmowa i jej wątki."""
+        family = self.family(conversation) if conversation and not project_id else None
+
         def brief(*where: str) -> list[dict]:
-            rows = self.db.summaries(*where, project=project_id or "none", limit=8)
+            rows = self.db.summaries(*where, project=project_id or "none", conversations=family, limit=8)
             return [{"id": t["id"], "title": t["title"], "status": t["status"], "provider": t["provider"],
                      "summary": (t["summary"] or (t["error"] or {}).get("message") or t["question"])[:300]} for t in rows]
         of = lambda *states: brief(f"status IN ({','.join(map(repr, states))})")
-        threads = self.app.store._all("""SELECT id,title,module,updated_at,thread_of FROM conversations
-                                        WHERE project_id IS ? AND done=0 AND archived=0 AND thread_of IS NOT NULL
-                                        ORDER BY updated_at DESC LIMIT 8""", project_id)
-        chats = self.app.store._all("""SELECT id,title,module,updated_at FROM conversations
-                                      WHERE project_id IS ? AND archived=0 AND thread_of IS NULL ORDER BY updated_at DESC LIMIT 5""", project_id)
+        only = f" AND id IN ({','.join('?' * len(family))})" if family else ""
+        threads = self.app.store._all(f"""SELECT id,title,module,updated_at,thread_of FROM conversations
+                                        WHERE project_id IS ? AND done=0 AND archived=0 AND thread_of IS NOT NULL{only}
+                                        ORDER BY updated_at DESC LIMIT 8""", project_id, *(family or ()))
+        chats = self.app.store._all(f"""SELECT id,title,module,updated_at FROM conversations
+                                      WHERE project_id IS ? AND archived=0 AND thread_of IS NULL{only} ORDER BY updated_at DESC LIMIT 5""",
+                                    project_id, *(family or ()))
         return {"completed": of("completed"), "running": of("queued", "starting", "running", "paused", "rate_limited"),
                 "errors": of(*ERRORS), "waiting": of("approval", "input"), "unseen": brief("status='completed' AND seen=0"),
                 "threads": threads, "chats": chats}
@@ -320,9 +366,11 @@ class CodexService:
         if conv["thread_of"]:
             return ""
         project = conv["project_id"]
-        tasks = [t for t in self.db.tasks(limit=200)
-                 if (t["spec"].get("project") == project if project else t["conversation_id"] == conversation)]
-        return consult.snapshot(tasks, {a.id: a.name for a in getattr(self.app, "adapters", None) or [self.adapter]})
+        scope = {"project": project} if project else {"project": "none", "conversations": self.family(conversation)}
+        # Filtr i kolejność w bazie: czekające na decyzję i trwające nie mogą wypaść przez nowsze zadania z innych miejsc.
+        rows = self.db.summaries(**scope, urgent=True, limit=consult.LIMIT)
+        total = len(rows) if len(rows) < consult.LIMIT else self.db.count(**scope)
+        return consult.snapshot(rows, {a.id: a.name for a in getattr(self.app, "adapters", None) or [self.adapter]}, total)
 
     def task_finished(self, task: dict) -> None:
         """Wynik zlecenia trafia do rozmowy: na kartę zadania, a gdy rozmowa jej nie ma, jako wiadomość.
