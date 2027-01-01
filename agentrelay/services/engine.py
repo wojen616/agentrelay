@@ -12,6 +12,7 @@ from dataclasses import asdict
 from typing import Any, Callable
 
 from ..config import Config
+from ..core import context
 from ..core.media import Media
 from ..core.secrets import Vault
 from ..core.store import Store
@@ -99,6 +100,7 @@ class Engine:
         self._watch: Any = None  # pilnowanie godzin wznowienia
         self.stages: dict[str, str] = {}  # co teraz robi każda odpowiedź (panel agentów)
         self.started: dict[str, float] = {}
+        self.roles: Any = None  # `core.roles.Roles`: model i instrukcje konsultanta dla głównych rozmów
         self.external: Callable[[str], Provider] | None = None  # dostawcy spoza rejestru (Codex), z adaptera
         self.app_tools: Callable[[str, Callable], Any] | None = None  # (rozmowa, pytanie o zgodę) → serwer narzędzi aplikacji
         self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
@@ -129,7 +131,22 @@ class Engine:
 
     # ---- to, czym różnią się silniki modułów ----------------------------------
     def default_model(self) -> str:
-        return self.config["claude.model"]
+        """Model konsultanta; bez przypisania roli obowiązuje model Claude z ustawień, jak dotąd."""
+        if self.roles and self.roles.entry("consultant")["provider"]:
+            try:
+                found = self.roles.resolve("consultant")
+            except ValueError:
+                return self.config["claude.model"]
+            if found.model:
+                return found.model
+            if models := found.adapter.models():
+                return next((m for m in models if m.get("default")), models[0])["id"]
+        return self.roles and self.roles.entry("consultant")["model"] or self.config["claude.model"]
+
+    def role_instructions(self, conv: dict) -> str:
+        if not self.roles or conv["thread_of"]:
+            return ""
+        return self.roles.entry("consultant", conv["project_id"])["instructions"]
 
     def provider_id(self, model: str) -> str:
         return provider_for(model)
@@ -651,6 +668,7 @@ class Engine:
             system += [project["instructions"], project["context"] and f"Kontekst projektu „{project['name']}”:\n{project['context']}"]
             files, folder = project["files"], project["folder"]
         system.append(params.get("system", ""))
+        system.append(self.role_instructions(conv))
         if conv["project_id"]:  # także w wątkach: ten sam początek zapytania trafia w pamięć podręczną
             system.append(self.delegation_prompt())
         if self.grab and self.config["claude.can_look"]:
@@ -666,6 +684,7 @@ class Engine:
             # Dopisek w treści, nie w instrukcji systemowej: początek zapytania zostaje ten sam co w głównym czacie i trafia w pamięć podręczną.
             turns[0].text = f"{dispatch.task_note() if conv['task'] else THREAD_NOTE}\n\n{turns[0].text}"
             turns = base + turns
+        turns, _ = context.fit(turns, int(self.config["context.budget"]))
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
                        context_files=files, folder=folder, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
                        effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],

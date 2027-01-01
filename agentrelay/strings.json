@@ -1238,5 +1238,19 @@
   "sh.legacy_removed": ["Usunięto program Claude Overlay. Jego dane zostały w: {path}", "Removed the Claude Overlay program. Its data is still in: {path}"],
   "provider.api_key": ["Klucz API", "API key"],
   "provider.claude_tasks_need_plan": ["Zadania w tle dla Claude wymagają zalogowanego Claude Code (sam klucz API nie daje narzędzi).", "Claude background tasks need a signed-in Claude Code (an API key alone provides no tools)."],
-  "provider.denied_by_mode": ["Tryb tego zadania nie pozwala na to działanie.", "This task's mode does not allow that action."]
+  "provider.denied_by_mode": ["Tryb tego zadania nie pozwala na to działanie.", "This task's mode does not allow that action."],
+  "role.consultant": ["Konsultant", "Consultant"],
+  "role.worker": ["Wykonawca", "Worker"],
+  "role.reviewer": ["Recenzent", "Reviewer"],
+  "role.planner": ["Planista", "Planner"],
+  "role.auditor": ["Audytor", "Auditor"],
+  "role.debugger": ["Diagnosta", "Debugger"],
+  "role.prompt_writer": ["Autor zleceń", "Prompt Writer"],
+  "role.summarizer": ["Streszczanie", "Summarizer"],
+  "role.unknown": ["Nie ma takiej roli: {role}", "No such role: {role}"],
+  "role.no_provider": ["Nie ma takiego dostawcy: {provider}", "No such provider: {provider}"],
+  "role.not_ready": ["{role}: {provider} nie jest teraz dostępny. {detail}", "{role}: {provider} is not available right now. {detail}"],
+  "role.nobody": ["{role}: żaden dostawca nie jest teraz dostępny", "{role}: no provider is available right now"],
+  "role.bad_name": ["Identyfikator roli: małe litery, cyfry i _, bez powtórzeń; nazwa nie może być pusta", "Role id: lowercase letters, digits and _, unique; the name cannot be empty"],
+  "role.no_profile": ["Nie ma profilu „{name}”", "No profile “{name}”"]
 }

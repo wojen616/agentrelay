@@ -203,6 +203,9 @@ UPDATE conversations SET memory_of=(SELECT h.sent_to FROM handoffs h JOIN messag
 ALTER TABLE messages ADD COLUMN memory TEXT;
 ALTER TABLE handoffs ADD COLUMN sent_text TEXT;
 CREATE TABLE memory_cleared(scope TEXT PRIMARY KEY, at REAL NOT NULL);
+""", """
+-- Role (dostawca, model, wysiłek, instrukcje) ustawione tylko dla projektu; JSON jak w ustawieniu `roles`.
+ALTER TABLE projects ADD COLUMN roles TEXT NOT NULL DEFAULT '{}';
 """]
 
 

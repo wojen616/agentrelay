@@ -89,6 +89,9 @@ class CodexEngine(Engine):
             self.queue.clear()
             self.queue.update(queued)
 
+    def role_instructions(self, conv: dict) -> str:
+        return ""
+
     def default_model(self) -> str:
         return self.config["codex.model"]
 

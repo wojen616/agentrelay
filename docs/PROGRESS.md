@@ -6,7 +6,7 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - [x] 1. Audyt, branch, testy bazowe, pomiary „przed”
 - [x] 2. Rebranding, ścieżki, instalacja, migracja (testy: komplet 32 grup + test_migration, test_install)
 - [x] 3. Adaptery dostawców i wykrywanie możliwości (testy: 337 jednostkowych)
-- [ ] 4. Role, profile, uprawnienia, wspólny kontekst
+- [x] 4. Role, profile, uprawnienia, wspólny kontekst (interfejs w etapie 7; testy: test_roles)
 - [ ] 5. Task Manager niezależny od dostawcy
 - [ ] 6. Zdarzenia, wyniki, artefakty, konsultant
 - [ ] 7. UI, Task Center, ustawienia, powiadomienia, usunięcie obsługi pada
@@ -46,3 +46,8 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - `providers/adapter.py` (`Adapter`, `Capabilities`, `Job`, `Outcome`), `providers/adapters.py` (lista), `providers/claude_adapter.py`, `codex/adapter.py`.
 - Codex może prowadzić rozmowę w głównym oknie (`codex:model`): sesja na odpowiedź, historia w treści, więc zmiana dostawcy nie gubi rozmowy.
 - Tryby chat/read/test/write: Claude dostaje tylko narzędzia trybu (`--tools`), Codex sandbox. Claude nie ma sandboxa poleceń, więc `Capabilities.sandbox = False` i każde polecenie zadania wymaga zgody.
+
+### Etap 4
+- `core/roles.py`: 8 ról wbudowanych i własne; `provider` pusty = automatycznie; profile; nadpisania projektu (`projects.roles`, migracja 14).
+- Konsultant: domyślny model nowych rozmów i instrukcje roli. Uprawnienia rozmowy (`params.access`) są niezależne od modelu.
+- `core/context.py`: historia ponad budżet (`context.budget`, 60 tys. tokenów) dostaje deterministyczny skrót najstarszych tur; granica przesuwa się skokami co 8.

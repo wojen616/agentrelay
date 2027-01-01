@@ -456,6 +456,14 @@ class Store:
                             (SELECT count(*) FROM conversations c WHERE c.project_id=p.id AND c.module=? AND c.thread_of IS NULL) AS chats,
                             (SELECT count(*) FROM project_files f WHERE f.project_id=p.id) AS files FROM projects p ORDER BY updated_at DESC""", self.module)
 
+    def project_roles(self, pid: str) -> dict:
+        row = self._one("SELECT roles FROM projects WHERE id=?", pid)
+        return json.loads(row["roles"]) if row else {}
+
+    def save_project_roles(self, pid: str, roles: dict) -> None:
+        with self.tx() as con:
+            con.execute("UPDATE projects SET roles=?, updated_at=? WHERE id=?", (json.dumps({k: v for k, v in roles.items() if v}, ensure_ascii=False), time.time(), pid))
+
     def project(self, pid: str) -> dict:
         row = self._one("SELECT * FROM projects WHERE id=?", pid)
         if not row:

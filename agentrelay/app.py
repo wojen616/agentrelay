@@ -20,6 +20,7 @@ from .config import Config
 from .codex import api as codex_api  # noqa: F401  (rejestruje metody modułu dla interfejsu)
 from .codex.service import CodexService
 from .core import transfer
+from .core.roles import Roles
 from .core.media import Media
 from .core.secrets import Vault
 from .core.store import Store
@@ -87,6 +88,8 @@ class App(QObject):
                                              lambda: self.api_models))
         self.adapters.register(self.codex.adapter)
         self.engine.external = lambda pid: self.adapters[pid].provider()
+        self.roles = Roles(self.config, self.adapters, lambda pid: self.store.project_roles(pid))
+        self.engine.roles = self.roles
         self.engine.app_tools = self.codex.claude_tools
         self.engine.reserved_by = self.codex.tasks.reserved
         self.engine.work = self.codex.reviews

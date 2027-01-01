@@ -111,6 +111,78 @@ def providers_refresh(app: App) -> list:
     return app.adapters.describe()
 
 
+# ---- role i profile -------------------------------------------------------------
+@rpc("roles.get")
+def roles_get(app: App, project_id: str | None = None) -> dict:
+    return app.roles.describe(project_id)
+
+
+def _roles_changed(app: App) -> dict:
+    state = app.roles.describe()
+    app.emit("roles", state)
+    app.emit("settings", app.config.all())
+    return state
+
+
+@rpc("roles.set")
+def roles_set(app: App, role: str, values: dict, project_id: str | None = None) -> dict:
+    if not set(values) <= {"provider", "model", "effort", "instructions"}:
+        raise ValueError(tr("api.bad_args"))
+    if project_id:
+        app.roles.check(role)
+        own = app.store.project_roles(project_id)
+        entry = {**own.get(role, {}), **values}
+        if "provider" in values and "model" not in values:
+            entry["model"] = ""
+        own[role] = {k: v for k, v in entry.items() if v}
+        app.store.save_project_roles(project_id, own)
+    else:
+        app.roles.set(role, values)
+    return _roles_changed(app)
+
+
+@rpc("roles.swap")
+def roles_swap(app: App, first: str = "consultant", second: str = "worker") -> dict:
+    app.roles.swap(first, second)
+    return _roles_changed(app)
+
+
+@rpc("roles.assign_all")
+def roles_assign_all(app: App, provider: str) -> dict:
+    app.roles.assign_all(provider)
+    return _roles_changed(app)
+
+
+@rpc("roles.add")
+def roles_add(app: App, id: str, name: str) -> dict:
+    app.roles.add_custom(id, name)
+    return _roles_changed(app)
+
+
+@rpc("roles.remove")
+def roles_remove(app: App, id: str) -> dict:
+    app.roles.remove_custom(id)
+    return _roles_changed(app)
+
+
+@rpc("profiles.save")
+def profiles_save(app: App, name: str) -> dict:
+    app.roles.save_profile(name)
+    return _roles_changed(app)
+
+
+@rpc("profiles.load")
+def profiles_load(app: App, name: str) -> dict:
+    app.roles.load_profile(name)
+    return _roles_changed(app)
+
+
+@rpc("profiles.delete")
+def profiles_delete(app: App, name: str) -> dict:
+    app.roles.delete_profile(name)
+    return _roles_changed(app)
+
+
 @shared("app.lists")
 def lists(s: Scope) -> dict:
     store = s.store
@@ -584,7 +656,8 @@ def keyboard_show(app: App) -> bool:
 # ---- ustawienia --------------------------------------------------------------
 @rpc("settings.set", gui=True)
 def settings_set(app: App, values: dict) -> dict:
-    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir", "session.pending")}
+    # Role i profile mają własne metody, które sprawdzają dostawców.
+    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir", "session.pending", "roles", "profiles")}
     app.config.update(values)
     app.settings_changed(set(values))
     return app.config.all()

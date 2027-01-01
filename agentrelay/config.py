@@ -10,6 +10,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import paths
+from .core import roles
 from .i18n import tr
 
 log = logging.getLogger(__name__)
@@ -145,6 +146,11 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "gamepad.repeat_ms": (140, _num(60, 500)),
     "gamepad.scroll_speed": (1.0, _num(0.2, 4.0)),
     "gamepad.auto_keyboard": (True, _bool),
+    "roles": ({}, roles.valid_roles),
+    "roles.custom": ([], roles.valid_custom),
+    "roles.profile": ("", _str(60)),
+    "profiles": ({}, roles.valid_profiles),
+    "context.budget": (60_000, _num(4000, 600_000)),  # przybliżone tokeny historii wysyłanej z wiadomością
     "codex.enabled": (True, _bool),
     "codex.autodetect": (True, _bool),
     "codex.path": ("", _path),  # ścieżki ustawia tylko natywny dialog, nigdy strona
@@ -211,6 +217,8 @@ class Config:
         default = SPEC[key][0]
         with self._lock:
             value = self._values.get(key, default)
+        if key in ("roles", "profiles"):  # zwykłe słowniki, bez dokładania domyślnych kluczy
+            return json.loads(json.dumps(value))
         if isinstance(default, dict):  # nowe klucze słowników dostają wartości domyślne
             return {**default, **value}
         return value
