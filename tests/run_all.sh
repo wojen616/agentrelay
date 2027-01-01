@@ -30,7 +30,7 @@ jobs=(
   "one czat '-t 50' tests/e2e_full.py markdown long_stream stop_and_continue races edit_and_variants draft_survives memory"
   "one selektor '-t 180' tests/e2e_picker.py"
   "one wejscie '-t 50' tests/e2e_full.py clipboard drag_drop shot_region shot_whole"
-  "one bez-myszy '-t 50' tests/e2e_full.py markdown gamepad keyboard_only touch settings_pages"
+  "one bez-myszy '-t 50' tests/e2e_full.py markdown keyboard_only settings_pages"
   "one monitory '-n 2 -t 40' tests/e2e_monitors.py"
   "one zarzadzanie '-t 50' tests/e2e_manage.py"
   "one tryb-gry '-t 30' tests/e2e_manage.py game_mode"

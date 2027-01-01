@@ -42,7 +42,6 @@
 .prompt-file .remove { position: absolute; top: 3px; right: 3px; width: 1.7rem; height: 1.7rem; background: rgb(var(--raised) / .92); }
 .prompt-file .remove .icon { width: .95rem; height: .95rem; }
 .prompt-file figcaption { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-[data-density="touch"] .prompt-file { width: 8rem; } [data-density="touch"] .prompt-file .remove { width: 44px; height: 44px; }
 .prompt-send { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
 .prompt-send label { display: flex; align-items: center; gap: .4rem; flex: 1 1 12rem; min-width: 0; font-size: .9em; color: var(--soft); }
 .prompt-target { flex: 1; min-width: 0; width: 100%; text-overflow: ellipsis; }

@@ -32,7 +32,7 @@ const models = (status) => (status.models ?? []).map((m) => ({ ...m, context: 0,
 
 await connect();
 const boot = await call("codex.boot", { view: "codex" });
-Object.assign(state, { view: "codex", settings: boot.settings, pad_actions: boot.pad_actions, lists: boot.lists, eye: boot.eye,
+Object.assign(state, { view: "codex", settings: boot.settings, lists: boot.lists, eye: boot.eye,
   active: new Set(boot.active), codex: boot.state, models: models(boot.state) });
 root.dataset.view = "full"; // układ i wysuwanie paneli jak w pełnym oknie Claude
 
@@ -201,7 +201,7 @@ const light = matchMedia("(prefers-color-scheme: light)");
 function applySettings() {
   const theme = setting("appearance.theme");
   root.dataset.theme = theme === "system" ? (light.matches ? "light" : "dark") : theme;
-  root.dataset.density = boot.game_mode ? "touch" : setting("appearance.density");
+  root.dataset.density = setting("appearance.density");
   root.classList.toggle("still", !setting("appearance.animations"));
   root.classList.toggle("no-sidebar", !setting("codex.sidebar"));
   root.classList.toggle("no-context", !setting("codex.panel"));
@@ -286,14 +286,7 @@ addEventListener("keydown", (e) => {
   else if (matches(e, "look")) { e.preventDefault(); call("screen.look"); }
   else if (matches(e, "send") && !e.target.closest?.(".composer, .task-composer, .dialog, .workshop")) { e.preventDefault(); if (taskBox()) taskBox().submit(); else act(() => writer().submit())(); }
 });
-setup({
-  keyboard: () => setting("gamepad.auto_keyboard") && call("keyboard.show"),
-  back: () => { if (goBack()) return; if (root.classList.contains("show-sidebar")) root.classList.remove("show-sidebar"); else windowAction("close"); },
-  send: act(() => taskBox() ? taskBox().submit() : writer().submit()), stop: act(() => writer().pane.busy() && writer().stop()), new: act(() => newChat({})),
-  screenshot: act(() => writer().shot("region")), look: () => call("screen.look"), sidebar: () => layout.togglePanel("sidebar")(), context: () => layout.togglePanel("context")(),
-  settings: () => call("codex.open_settings"), prev_chat: act(() => sidebar.step(-1)), next_chat: act(() => sidebar.step(1)),
-  compose: () => { writer().focus(); if (setting("gamepad.auto_keyboard")) call("keyboard.show"); },
-});
+setup();
 
 sidebar.wasActive = state.codex.active;
 applySettings();

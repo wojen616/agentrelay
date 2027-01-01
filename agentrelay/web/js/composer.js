@@ -26,13 +26,12 @@ export class Composer {
     this.el = h("form.composer", { onsubmit: (e) => e.preventDefault() }, this.waiting, this.banner, this.tray, this.input,
       h("div.composer-bar",
         iconButton("clip", tr("common.add_files"), act(() => this.pick())),
-        iconButton("camera", tr("pad.screenshot"), (e) => menu(e.currentTarget, [
+        iconButton("camera", tr("composer.screenshot_title"), (e) => menu(e.currentTarget, [
           { icon: "camera", label: tr("composer.region"), note: setting("shortcuts.keys").screenshot, run: () => this.shot("region") },
           { icon: "expand", label: tr("composer.screen"), run: () => this.shot("screen") },
           { icon: "panel", label: tr("composer.all_screens"), run: () => this.shot("all") }])),
         this.eye,
         iconButton("paste", tr("composer.paste"), act(async () => this.harvest(await call("clipboard.read")))),
-        iconButton("keyboard", tr("composer.keyboard"), () => this.keyboard(true), "osk"),
         this.tools(), h("span.grow"), this.meter(), this.actions(), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
     this.saveDraft = debounce(() => {
       if (!this.editing) this.pane.call("draft.save", { key: this.key, text: this.input.value, attachments: this.attachments.map((a) => a.id) }).catch(() => {});
@@ -305,10 +304,4 @@ export class Composer {
   }
 
   focus() { this.input.focus({ preventScroll: true }); }
-
-  async keyboard(explicit = false) {
-    this.focus();
-    const shown = await call("keyboard.show").catch(() => false);
-    if (!shown && explicit) toast(tr("composer.keyboard_needs_steam"), "error");
-  }
 }

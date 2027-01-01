@@ -88,7 +88,7 @@ export class Pane {
 }
 
 export var state = Object.assign(new Pane(""), {
-  view: "full", settings: {}, models: [], efforts: [], shortcuts: {}, pad_actions: [], key: {}, limits: {}, lists: { conversations: [], folders: [], projects: [] },
+  view: "full", settings: {}, models: [], efforts: [], shortcuts: {}, key: {}, limits: {}, lists: { conversations: [], folders: [], projects: [] },
   active: new Set(),
 });
 export const side = new Pane("side:");

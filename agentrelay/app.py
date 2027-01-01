@@ -28,7 +28,6 @@ from .core.store import Store
 from .desktop import integration
 from .desktop.dbus import Bus
 from .desktop.desktop import Desktop, migrate_directory
-from .desktop.gamepad import Gamepads
 from .desktop.kwin import KWin
 from .desktop.shortcuts import Shortcuts
 from .desktop.windows import TITLES, Windows
@@ -98,10 +97,6 @@ class App(QObject):
         self.engine.reserved_by = self.codex.tasks.reserved
         self.engine.work = self.codex.reviews
         self.shot_target = ""  # okno, które poprosiło o zrzut, jeśli to nie Claude
-        self.gamepads = Gamepads(self.config.__getitem__, self.windows.any_active)
-        self.gamepads.button.connect(self._pad)
-        self.gamepads.scroll.connect(lambda v: self._to_active("pad_scroll", {"value": v}))
-        self.gamepads.changed.connect(lambda: self.emit("gamepads", {"names": self.gamepads.names()}))
         self.tray: QSystemTrayIcon | None = None
         self.tray_available = False
         qt.aboutToQuit.connect(self.shutdown)
@@ -119,7 +114,6 @@ class App(QObject):
             self.bus.start()
         self.kwin.refresh()
         self.shortcuts.apply()
-        self.gamepads.start()
         self._build_tray()
         self.trigger("full" if self.game_mode and command == "hidden" else command)
         if command == "hidden":
@@ -255,18 +249,6 @@ class App(QObject):
             self._send(window, "toast", {"text": str(result) or tr("common.screen_capture_failed"), "kind": "error"})
         else:
             self._send(window, "look", result)
-
-    def _pad(self, button: str) -> None:
-        if self.desktop.shooter.selectors:
-            self.desktop.shooter.pad(button)
-        else:
-            self._to_active("pad", {"button": button})
-
-    def _to_active(self, name: str, payload: dict) -> None:
-        docked = self.windows.docked_focus()
-        for w in ([docked] if docked else self.windows.items.values()):
-            if docked or w.isActiveWindow():
-                w.send(name, payload)
 
     # ---- zdarzenia i zadania w tle -------------------------------------------
     def emit(self, name: str, payload: Any, role: str = "") -> None:
@@ -408,8 +390,6 @@ class App(QObject):
     def settings_changed(self, changed: set[str]) -> None:
         if changed & {"shortcuts.keys", "shortcuts.global"}:
             self.shortcuts.apply()
-        if "gamepad.enabled" in changed:
-            self.gamepads.start()
         self.windows.apply_settings(changed)
         self.emit("settings", self.config.all())
         self.codex.settings_changed(changed)
@@ -475,7 +455,6 @@ class App(QObject):
             "Claude Code": tr("diag.claude_ready", plan=self.plan["type"] or "?") if self.plan["ready"] else tr("diag.claude_logged_out" if self.plan["installed"] else "diag.not_found"),
             "Codex": f"{self.codex.info['version'] or tr('diag.not_found')} · {self.codex.info['path']}" if self.codex.info["installed"] else tr("diag.not_found"),
             tr("diag.vault"): tr("diag.vault_ok" if self.vault.persistent else "diag.vault_missing"),
-            tr("diag.pads"): ", ".join(self.gamepads.names()) or tr("diag.none"), tr("diag.keyboard"): tr("diag.yes" if integration.steam_running() else "diag.steam_down"),
             tr("diag.monitors"): ", ".join(f"{s.name()} {s.geometry().width()}×{s.geometry().height()} @{s.devicePixelRatio():g}x" for s in QGuiApplication.screens()),
         }
 
@@ -484,7 +463,6 @@ class App(QObject):
 
     def shutdown(self) -> None:
         log.info("Zamykanie")
-        self.gamepads.stop()
         self.shortcuts.close()
         self.kwin.close()
         self.codex.shutdown()  # przed silnikiem: korzysta z jego pętli

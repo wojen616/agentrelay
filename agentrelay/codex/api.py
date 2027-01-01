@@ -5,7 +5,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..config import PAD_ACTIONS
 from ..desktop import links
 from ..i18n import tr
 from ..services import handoff  # noqa: F401  (rejestruje metody „handoff.*”)
@@ -35,7 +34,7 @@ def scope(app: App) -> Scope:
 def boot(app: App, view: str) -> dict:
     s = scope(app)
     return {"view": view, "settings": app.config.all(), "state": app.codex.state(), "lists": lists(s), "active": s.engine.active(),
-            "current": s.current, "game_mode": app.game_mode, "eye": s.eye, "docked": app.windows.docked(), "pad_actions": PAD_ACTIONS,
+            "current": s.current, "game_mode": app.game_mode, "eye": s.eye, "docked": app.windows.docked(),
             "shortcuts": {}}
 
 

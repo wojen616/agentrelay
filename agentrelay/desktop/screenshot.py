@@ -124,7 +124,7 @@ def crop_screen(image: QImage, screen: QScreen) -> QImage:
 
 
 class Selector(QWidget):
-    """Zamrożony obraz jednego monitora z wyborem prostokąta (mysz, dotyk, klawiatura, pad)."""
+    """Zamrożony obraz jednego monitora z wyborem prostokąta (mysz, klawiatura)."""
     chosen = Signal(QImage)
     whole = Signal()
     cancelled = Signal()
@@ -230,7 +230,7 @@ class Selector(QWidget):
         self.update()
 
     def mark(self) -> None:
-        """Pad / spacja: pierwszy raz stawia róg, drugi kończy zaznaczenie."""
+        """Spacja: pierwszy raz stawia róg, drugi kończy zaznaczenie."""
         self.show_cursor = True
         if self.start:
             self.end = self.cursor_at
@@ -301,17 +301,3 @@ class Screenshooter(QObject):
         if image is not None:
             self.captured.emit(image)
         self.ended.emit("")
-
-    def pad(self, button: str) -> None:
-        if not self.selectors:
-            return
-        s = next((s for s in self.selectors if s.isActiveWindow()), self.selectors[0])
-        step = {"up": (0, -24), "down": (0, 24), "left": (-24, 0), "right": (24, 0)}.get(button)
-        if step:
-            s.nudge(*step)
-        elif button == "south":
-            s.mark()
-        elif button in ("start", "north"):
-            s.whole.emit()
-        elif button == "east":
-            s.cancelled.emit()

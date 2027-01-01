@@ -11,7 +11,7 @@ export function addShot(attachment, composer, main = composer) {
   fallback = main;
   shots.push(attachment);
   if (open) return draw(composer);
-  const d = dialog(tr("pad.screenshot"), { wide: true, onclose: () => { open = null; if (!keep) shots = []; keep = false; } });
+  const d = dialog(tr("composer.screenshot_title"), { wide: true, onclose: () => { open = null; if (!keep) shots = []; keep = false; } });
   let keep = false;
   open = { d, keep: () => { keep = true; } };
   draw(composer);

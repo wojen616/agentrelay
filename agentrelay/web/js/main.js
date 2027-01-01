@@ -126,7 +126,7 @@ const light = matchMedia("(prefers-color-scheme: light)");
 function applySettings() {
   const theme = setting("appearance.theme");
   root.dataset.theme = theme === "system" ? (light.matches ? "light" : "dark") : theme;
-  root.dataset.density = boot.game_mode ? "touch" : setting("appearance.density");
+  root.dataset.density = setting("appearance.density");
   root.classList.toggle("still", !setting("appearance.animations"));
   root.classList.toggle("no-sidebar", !setting("appearance.sidebar_open"));
   root.classList.toggle("no-context", !setting("appearance.context_open"));
@@ -204,12 +204,7 @@ addEventListener("keydown", (e) => {
 });
 
 
-setup({
-  keyboard: () => setting("gamepad.auto_keyboard") && call("keyboard.show"), back: () => { if (goBack()) return; if (root.classList.contains("show-sidebar")) root.classList.remove("show-sidebar"); else if (view === "overlay") hide(); else chat.scroller.querySelector(".message:last-child")?.focus(); },
-  send: act(() => writer().submit()), stop: act(() => writer().pane.busy() && writer().stop()), new: act(async () => { await fresh(); focusInput(); }),
-  screenshot: act(() => writer().shot("region")), look: () => call("screen.look"), sidebar: () => view === "full" ? togglePanel("sidebar")() : openSearch(chat), context: () => view === "full" && togglePanel("context")(),
-  settings: () => openSettings(), prev_chat: act(() => sidebar.step(-1)), next_chat: act(() => sidebar.step(1)), compose: () => { writer().focus(); if (setting("gamepad.auto_keyboard")) call("keyboard.show"); },
-});
+setup();
 
 let welcomed = false;
 

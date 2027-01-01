@@ -1,7 +1,5 @@
-// Obsługa bez myszy: nawigacja przestrzenna z pada (evdev) i strzałek (układ pulpitowy Steam Input).
+// Obsługa bez myszy: nawigacja przestrzenna strzałkami.
 import { closeTop, topLayer } from "./dom.js";
-import { on } from "./rpc.js";
-import { setting } from "./state.js";
 
 const FOCUSABLE = "button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [tabindex='0']";
 const editable = (el) => el?.matches?.("textarea, input:not([type=checkbox]):not([type=range]):not([type=button])");
@@ -49,38 +47,16 @@ export function move(direction) {
   if (best) { best.focus({ preventScroll: true }); best.scrollIntoView({ block: "nearest", inline: "nearest" }); }
 }
 
-/** @param actions funkcje dla akcji zależnych od widoku (send, new, sidebar…) */
-export function setup(actions) {
-  const padMode = (on) => document.documentElement.classList.toggle("pad", on);
-  addEventListener("pointermove", () => padMode(false), { passive: true });
-
-  on("pad", ({ button }) => {
-    padMode(true);
-    if (["up", "down", "left", "right"].includes(button)) return move(button);
-    const action = setting("gamepad.map")[button];
-    const el = document.activeElement;
-    if (action === "confirm") {
-      if (editable(el)) actions.keyboard();
-      else if (el?.matches("select")) el.showPicker?.();
-      else if (el?.matches(".message")) el.querySelector(".tools button:not(.off)")?.focus();
-      else if (el && el !== document.body) el.click();
-      else move("down");
-    } else if (action === "back") actions.back();
-    else if (action === "page_up" || action === "page_down") scrollBy((action === "page_down" ? 0.8 : -0.8) * innerHeight);
-    else actions[action]?.();
-  });
-  on("pad_scroll", ({ value }) => scrollBy(value * 22 * setting("gamepad.scroll_speed")));
-
+export function setup() {
   addEventListener("keydown", (e) => {
     const direction = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" }[e.key];
     if (!direction || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     const el = document.activeElement;
     if (editable(el)) {
-      // Z pustego pola strzałki (np. D-pad w układzie pulpitowym) wyprowadzają fokus na zewnątrz.
+      // Z pustego pola strzałki wyprowadzają fokus na zewnątrz.
       if (el.value !== "" || el.type === "number") return;
     } else if (el?.matches("select, input[type=range]") && (direction === "left" || direction === "right" || el.matches("select"))) return;
     e.preventDefault();
-    padMode(true);
     move(direction);
   });
 }

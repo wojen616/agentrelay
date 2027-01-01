@@ -14,7 +14,6 @@ from agentrelay.config import Config
 from agentrelay.core import db, transfer
 from agentrelay.core.media import BadFile, Media, encode
 from agentrelay.core.store import Store
-from agentrelay.desktop.gamepad import EVENT, Pad
 from agentrelay.logs import redact
 from agentrelay.services.engine import Busy, Engine
 from mock_api import serve
@@ -358,7 +357,7 @@ def test_config(tmp_path):
     c.set("shortcuts.keys", {"toggle": "Meta+C"})
     again = Config(tmp_path / "s.json")
     assert again["overlay.opacity"] == 0.5 and again["shortcuts.keys"]["toggle"] == "Meta+C" and again["shortcuts.keys"]["send"] == "Ctrl+Return"
-    for key, value in (("overlay.opacity", 9), ("claude.base_url", "http://evil.example"), ("claude.base_url", "file:///etc/passwd"), ("nie.ma", 1), ("gamepad.map", {"south": "rm"})):
+    for key, value in (("overlay.opacity", 9), ("claude.base_url", "http://evil.example"), ("claude.base_url", "file:///etc/passwd"), ("nie.ma", 1)):
         with pytest.raises(ValueError):
             c.set(key, value)
     (tmp_path / "s.json").write_text("{zepsute")
@@ -371,21 +370,6 @@ def test_logs_never_contain_keys():
 
 
 # ---- kontroler -------------------------------------------------------------------
-def test_gamepad_decoding():
-    ev = lambda kind, code, value: EVENT.pack(0, 0, kind, code, value)
-    pad = Pad()
-    assert pad.feed(ev(1, 0x130, 1) + ev(1, 0x130, 0)) == [("south", True), ("south", False)]
-    assert pad.feed(ev(3, 17, 1)) == [("down", True)] and pad.feed(ev(3, 17, -1)) == [("up", True), ("down", False)]
-    data = ev(3, 16, -1)
-    assert pad.feed(data[:10]) == [] and pad.feed(data[10:]) == [("left", True)]  # zdarzenie rozcięte między odczytami
-    pad.feed(ev(3, 1, 32767))
-    assert pad.axes["ly"] == pytest.approx(1)
-    assert pad.feed(ev(3, 5, 255)) == [("r2", True)] and pad.feed(ev(3, 5, 120)) == [] and pad.feed(ev(3, 5, 10)) == [("r2", False)]
-    assert Pad(swap=True).feed(ev(1, 0x133, 1)) == [("north", True)] and Pad().feed(ev(1, 0x133, 1)) == [("west", True)]
-
-
-
-
 def test_threads_share_context_but_stay_apart(env, tmp_path):
     cid = env.chat()
     env.engine.send(cid, "główny temat", [])

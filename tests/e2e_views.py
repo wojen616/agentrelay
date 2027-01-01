@@ -28,7 +28,7 @@ def overlap(where):
 
 
 def settings_no_overlap():
-    for density in ("comfortable", "touch"):
+    for density in ("comfortable", "compact"):
         h.app.config.set("appearance.density", density)
         h.app.settings_changed({"appearance.density"})
         h.js("document.querySelector('.settings') ? 1 : document.querySelector('.sidebar-bottom button').click()")
@@ -41,15 +41,6 @@ def settings_no_overlap():
             assert not cut, ("ucięte", cut)
         h.js("document.querySelectorAll('.settings-tabs .tab')[3].click()")
         h.picture(f"ustawienia-{density}")
-
-
-def touch_targets():
-    h.input.key("esc")
-    h.wait_js("!document.querySelector('.dialog')")
-    small = h.js("[...document.querySelectorAll('button')].filter(b => b.offsetParent && !b.closest('.off')).map(b => [b.title || b.textContent.slice(0, 20), Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter(([, w, hh]) => Math.min(w, hh) < 40)")
-    print("      przyciski poniżej 40 px w trybie dotykowym:", small)
-    assert not small
-    h.picture("dotyk")
 
 
 h.run(globals())

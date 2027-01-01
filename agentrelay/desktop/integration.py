@@ -1,4 +1,4 @@
-"""Autostart, wpis w menu, Steam i klawiatura ekranowa. Wyłącznie katalog domowy użytkownika."""
+"""Autostart, wpis w menu, Steam. Wyłącznie katalog domowy użytkownika."""
 from __future__ import annotations
 
 import logging
@@ -69,11 +69,3 @@ def add_to_steam() -> None:
     if not tool:
         raise ValueError(tr("system.add_manually"))
     _spawn(tool, str(desktop_file()))
-
-
-def show_keyboard() -> bool:
-    """Klawiatura ekranowa Steam; działa w Desktop Mode i w trybie gry, gdy Steam jest uruchomiony."""
-    if not steam_available() or not steam_running():
-        return False
-    _spawn("steam", "-ifrunning", "steam://open/keyboard")
-    return True

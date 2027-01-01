@@ -25,7 +25,7 @@ const pages = {
   appearance: [tr("set.appearance"), () => [
     pick("appearance.theme", tr("set.theme"), [["dark", tr("set.theme_dark")], ["midnight", tr("set.theme_midnight")], ["light", tr("set.theme_light")], ["system", tr("set.theme_system")]]),
     slider("appearance.font_size", tr("set.font_size"), 11, 26, 1, (v) => `${v} px`),
-    pick("appearance.density", tr("set.density"), [["compact", tr("set.compact")], ["comfortable", tr("set.comfortable")], ["touch", tr("set.touch")]], tr("set.touch_hint")),
+    pick("appearance.density", tr("set.density"), [["compact", tr("set.compact")], ["comfortable", tr("set.comfortable")]]),
     slider("appearance.sidebar_width", tr("set.sidebar_width"), 200, 480, 4, (v) => `${v} px`),
     slider("appearance.context_width", tr("set.context_width"), 220, 520, 4, (v) => `${v} px`),
     toggle("appearance.animations", tr("set.animations")),
@@ -64,14 +64,6 @@ const pages = {
   access: [tr("set.access"), () => access()],
   codex: ["Codex", () => codexPage()],
   data: [tr("set.data"), () => [dataPage()]],
-  gamepad: [tr("set.gamepad"), () => [
-    toggle("gamepad.enabled", tr("set.gamepad_on")), gamepads(),
-    toggle("gamepad.auto_keyboard", tr("set.auto_keyboard"), tr("set.needs_steam")),
-    slider("gamepad.deadzone", tr("set.deadzone"), 0.1, 0.9, 0.05, (v) => `${Math.round(v * 100)}%`),
-    slider("gamepad.repeat_ms", tr("set.repeat"), 60, 500, 10, (v) => `${v} ms`),
-    slider("gamepad.scroll_speed", tr("set.scroll_speed"), 0.2, 4, 0.1, (v) => `${v.toFixed(1)}×`),
-    heading(tr("set.buttons")), ...padMap(),
-  ]],
   about: [tr("set.about"), () => [diagnostics()]],
   usage: [tr("set.usage"), () => [usagePanel()]],
 };
@@ -237,11 +229,6 @@ function codexPage() {
   ];
 }
 
-const PAD_LABELS = { south: "A", east: "B", west: "X", north: "Y", l1: "LB / L1", r1: "RB / R1", l2: "LT / L2", r2: "RT / R2", start: tr("pad.start"), select: tr("pad.select"), l3: tr("pad.l3"), r3: tr("pad.r3") };
-const PAD_ACTIONS = Object.fromEntries(["confirm", "back", "send", "keyboard", "new", "screenshot", "look", "sidebar", "context", "settings", "stop", "prev_chat", "next_chat", "page_up", "page_down", "compose", "none"].map((id) => [id, tr(`pad.${id}`)]));
-const padMap = () => Object.entries(PAD_LABELS).map(([id, label]) => row(label, select(setting("gamepad.map")[id], state.pad_actions.map((a) => [a, PAD_ACTIONS[a]]), act((v) => save({ "gamepad.map": { ...setting("gamepad.map"), [id]: v } })))));
-const gamepads = () => later(call("app.diagnostics"), (d) => h("p.muted", d[tr("diag.pads")] === tr("diag.none") ? tr("pad.not_found") : tr("pad.found", { names: d[tr("diag.pads")] })));
-
 const diagnostics = () => later(Promise.all([call("app.diagnostics"), call("data.info")]), ([d, info]) => [
   ...Object.entries(d).map(([k, v]) => h("div.pair", h("span", k), h("b", v))), h("div.pair", h("span", "Log"), h("b", info.log)),
   h("div.actions", button(tr("common.copy"), async () => { await call("clipboard.write", { text: Object.entries(d).map(([k, v]) => `${k}: ${v}`).join("\n") }); toast(tr("common.copied")); }), button(tr("about.quit_app"), () => call("app.quit"), "danger"))]);
@@ -268,6 +255,5 @@ export function openSettings(target) {
   current.tabs.querySelector("[aria-selected=true]").focus();
 }
 on("key-ready", () => { if (current && page === "claude" && document.activeElement?.type !== "password") draw(); });
-on("gamepads", () => { if (current && page === "gamepad") draw(); });
 on("codex-changed", () => { if (current && page === "codex") draw(); });
 on("settings-ready", () => { if (current && page === "codex") draw(); });

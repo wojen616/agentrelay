@@ -37,7 +37,6 @@
 /* status review na listach czatów (reviewStatus.js) */
 .row-wrap.reviewed { flex-wrap: wrap; }
 .row-wrap.reviewed > .row.chat { flex: 1 1 calc(100% - 2rem); width: auto; } /* oznaczenie spada pod wiersz */
-[data-density="touch"] .row-wrap.reviewed > .row.chat { flex-basis: calc(100% - 48px); }
 .review-badge { --tone: var(--faint); display: inline-flex; align-items: center; gap: .3rem; flex: none; min-width: 0; max-width: 100%; padding: .1rem .45rem; border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); border-radius: 999px; font-size: .72rem; line-height: 1.5; color: color-mix(in srgb, var(--tone) 80%, var(--text)); white-space: nowrap; }
 .row-wrap > button.review-badge { margin: 0 0 .35rem .55rem; cursor: pointer; }
 button.review-badge:hover { background: color-mix(in srgb, var(--tone) 16%, transparent); }

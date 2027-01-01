@@ -85,14 +85,6 @@ SHORTCUTS = {
     "hide": ("Escape", tr("shortcut.hide"), False, False),
 }
 
-PAD_ACTIONS = ("confirm", "back", "send", "keyboard", "new", "screenshot", "sidebar", "context", "settings", "stop",
-               "prev_chat", "next_chat", "page_up", "page_down", "compose", "look", "none")
-PAD_DEFAULT = {
-    "south": "confirm", "east": "back", "west": "compose", "north": "keyboard",
-    "l1": "prev_chat", "r1": "next_chat", "l2": "page_up", "r2": "page_down",
-    "start": "send", "select": "sidebar", "l3": "new", "r3": "screenshot",
-}
-
 # Dawne nazwy ustawień: zadania przestały być sprawą samego Codexa. Wartości użytkownika zostają.
 RENAMED = {"codex.workers": "tasks.workers", "codex.autonomy": "tasks.autonomy", "codex.isolation": "tasks.isolation",
            "codex.context": "tasks.context", "codex.git": "tasks.git", "codex.task_timeout": "tasks.timeout"}
@@ -102,7 +94,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.font_size": (15, _num(11, 26)),
     "appearance.sidebar_width": (272, _num(200, 480)),
     "appearance.context_width": (300, _num(220, 520)),
-    "appearance.density": ("comfortable", _choice("compact", "comfortable", "touch")),
+    "appearance.density": ("comfortable", _choice("compact", "comfortable")),
     "appearance.animations": (True, _bool),
     "appearance.sidebar_open": (True, _bool),
     "appearance.context_open": (False, _bool),
@@ -144,12 +136,6 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "data.dir": ("", lambda v: v == "" or (isinstance(v, str) and v.startswith("/"))),
     "data.auto_backup": (True, _bool),
     "data.backup_keep": (7, _num(1, 60)),
-    "gamepad.enabled": (True, _bool),
-    "gamepad.map": (PAD_DEFAULT, lambda v: isinstance(v, dict) and all(k in PAD_DEFAULT and a in PAD_ACTIONS for k, a in v.items())),
-    "gamepad.deadzone": (0.35, _num(0.1, 0.9)),
-    "gamepad.repeat_ms": (140, _num(60, 500)),
-    "gamepad.scroll_speed": (1.0, _num(0.2, 4.0)),
-    "gamepad.auto_keyboard": (True, _bool),
     "roles": ({}, roles.valid_roles),
     "roles.custom": ([], roles.valid_custom),
     "roles.profile": ("", _str(60)),

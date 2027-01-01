@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from .. import __version__, paths
-from ..config import EFFORTS, PAD_ACTIONS, SHORTCUTS
+from ..config import EFFORTS, SHORTCUTS
 from ..core import transfer
 from ..core.media import BadFile
 from ..core.secrets import hint
@@ -92,8 +92,7 @@ def shared(name: str, gui: bool = False):
 @rpc("app.boot")
 def boot(app: App, view: str) -> dict:
     return {"version": __version__, "view": view, "settings": app.config.all(), "models": app.models, "efforts": EFFORTS,
-            "unsent": pending_chat(app), "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "pad_actions": PAD_ACTIONS,
-            "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
+            "unsent": pending_chat(app), "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
             "game_mode": app.game_mode, "eye": app.eye, "lists": lists(Scope(app)), "codex": app.codex.state()}
 
 
@@ -649,12 +648,6 @@ def window_action(app: App, view: str, action: str, value: Any = None) -> Any:
     return app.windows.action(view, action, value)
 
 
-@rpc("keyboard.show", gui=True)
-def keyboard_show(app: App) -> bool:
-    return app.desktop.show_keyboard()
-
-
-# ---- ustawienia --------------------------------------------------------------
 @rpc("settings.set", gui=True)
 def settings_set(app: App, values: dict) -> dict:
     # Role i profile mają własne metody, które sprawdzają dostawców.
