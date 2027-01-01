@@ -124,8 +124,8 @@
 /* Karta zadania Workera w rozmowie i pasek jego stanu nad edytorem. */
 .task-card { display: grid; gap: 8px; margin-top: 6px; padding: 10px 12px; border: 1px solid rgb(var(--line)); border-radius: 12px; background: rgb(var(--raised) / max(var(--opacity), .6)); }
 .task-card:empty { display: none; }
-.task-card.running, .task-card.approval { border-color: color-mix(in srgb, var(--accent) 55%, rgb(var(--line))); }
-.task-card.failed, .task-card.blocked { border-color: color-mix(in srgb, var(--danger) 60%, rgb(var(--line))); }
+.task-card.running, .task-card.starting, .task-card.approval, .task-card.input { border-color: color-mix(in srgb, var(--accent) 55%, rgb(var(--line))); }
+.task-card.failed, .task-card.blocked, .task-card.disconnected, .task-card.interrupted { border-color: color-mix(in srgb, var(--danger) 60%, rgb(var(--line))); }
 .task-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .task-card .actions, .task-next { display: flex; flex-wrap: wrap; gap: .4rem; }
 .task-card .choose { display: none; flex-wrap: wrap; gap: .4rem; margin-left: auto; }

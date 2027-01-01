@@ -5,11 +5,13 @@ import { render } from "./markdown.js";
 import { call, on } from "./rpc.js";
 import { openUsage, tightest, windowName } from "./codexUsage.js";
 import { matches } from "./keys.js";
+import { directory, loadDirectory, workers } from "./providers.js";
 import { setting } from "./state.js";
 
+const OPEN_ALL = ["queued", "paused", "starting", "running", "approval", "input", "rate_limited"];
 export const OPERATIONS = ["read", "test", "write"];
 export const KINDS = ["analyze", "review", "implement", "test", "docs", "debug", "consult", "plan"];
-const OPEN = ["queued", "running", "approval", "rate_limited"]; // zadanie jeszcze przyjmuje instrukcje
+const OPEN = ["queued", "paused", "starting", "running", "approval", "rate_limited"]; // zadanie jeszcze przyjmuje instrukcje
 const button = (label, run, cls = "") => h("button.button.small", { type: "button", class: cls, onclick: act(run) }, label);
 const clock = (t) => new Date(t * 1000).toLocaleString(locale, { hour: "2-digit", minute: "2-digit" });
 
@@ -177,8 +179,8 @@ export function taskDetail(t, handoff, input = null) {
     input,
     t.error && h("p.problem", { role: "alert" }, t.error.message),
     h("div.actions",
-      ["queued", "running", "approval", "rate_limited"].includes(t.status) && button(tr("common.cancel"), () => call("codex.task_cancel", { id: t.id }), "danger"),
-      ["failed", "cancelled", "blocked", "rate_limited"].includes(t.status) && button(tr("chat.retry"), () => call("codex.task_retry", { id: t.id })),
+      OPEN_ALL.includes(t.status) && button(tr("common.cancel"), () => call("codex.task_cancel", { id: t.id }), "danger"),
+      ["failed", "cancelled", "blocked", "rate_limited", "interrupted", "disconnected"].includes(t.status) && button(tr("chat.retry"), () => call("codex.task_retry", { id: t.id })),
       t.integration === "pending" && !["running", "queued"].includes(t.status) && button(tr("codex.review_changes"), () => openDiff(t.id), "primary"),
       t.output?.text && button(tr("common.copy"), () => call("clipboard.write", { text: t.output.text })),
       t.output?.text && handoff && button(tr("codex.send_to_claude"), () => handoff(`${tr("codex.result_of", { title: t.title })}\n\n${t.output.text}`))),
@@ -209,6 +211,17 @@ export function taskForm(defaults = {}) {
   const kind = h("select", { "aria-label": tr("codex.kind") }, KINDS.map((k) => h("option", { value: k }, tr(`kind.${k}`))));
   operation.value = defaults.operation ?? "read";
   kind.value = defaults.kind ?? "analyze";
+  // Wykonawca: puste pola biorą to, co przypisano do roli.
+  const role = h("select", { "aria-label": tr("roles.role") }), provider = h("select", { "aria-label": tr("center.provider") }), model = h("select", { "aria-label": tr("roles.model") });
+  const models = () => model.replaceChildren(h("option", { value: "" }, tr("roles.model_default")), ...(directory.providers.find((p) => p.id === provider.value)?.models ?? []).map((m) => h("option", { value: m.id }, m.name)));
+  provider.addEventListener("change", models);
+  loadDirectory().then(() => {
+    role.replaceChildren(...directory.roles.roles.map((r) => h("option", { value: r.id }, r.label)));
+    role.value = defaults.role ?? "worker";
+    provider.replaceChildren(h("option", { value: "" }, tr("roles.auto")), ...workers().map((p) => h("option", { value: p.id }, p.name)));
+    models();
+  }).catch(() => {});
+  const executor = () => ({ role: role.value || "worker", provider: provider.value, model: model.value });
   const where = h("span.muted", defaults.folder || (defaults.project_id ? tr("codex.project_folder") : tr("codex.default_folder")));
   const preview = h("pre.sent", { hidden: true, tabindex: 0 });
   const spec = () => ({ goal: goal.value, context: context.value, criteria: criteria.value, operation: operation.value, kind: kind.value,
@@ -217,6 +230,7 @@ export function taskForm(defaults = {}) {
   d.body.append(field(tr("codex.task_title_label"), title), field(tr("codex.goal"), goal), field(tr("codex.context_label"), context),
     field(tr("codex.criteria"), criteria), field(tr("codex.files"), files),
     h("div.inline-form", field(tr("codex.kind"), kind), field(tr("codex.operation"), operation)),
+    h("div.inline-form", field(tr("roles.role"), role), field(tr("center.provider"), provider), field(tr("roles.model"), model)),
     h("div.actions", h("span.grow", where), button(tr("access.choose"), async () => { const c = await call("codex.task_folder"); if (c) { folder = c.token; where.textContent = c.path; } })),
     preview,
     h("div.actions",
@@ -224,7 +238,7 @@ export function taskForm(defaults = {}) {
       button(tr("codex.delegate"), async () => {
         const token = folder;
         folder = null;
-        await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null });
+        await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, ...executor() });
         d.close();
         toast(tr("codex.task_added"));
       }, "primary")));
@@ -259,10 +273,10 @@ export function openDashboard(openTask) {
       ...(data.claude.length ? data.claude.map((c) => h("div.task-row.running", h("span.name", c.title || tr("common.new_chat")),
         h("span.meta", h("span.status-dot"), h("span", [c.thread_of ? tr("common.thread") : "Claude", c.asking ? tr("thread.asking") : stageText(c.stage), duration(c.since)].filter(Boolean).join(" · ")))))
         : [h("p.muted", tr("codex.claude_idle"))]),
-      ...group(tr("codex.waiting_approval"), ["approval"]),
-      ...group(tr("codex.running"), ["running"]),
-      ...group(tr("codex.queue"), ["queued", "rate_limited"]),
-      ...group(tr("codex.finished"), ["completed", "failed", "blocked", "cancelled"]),
+      ...group(tr("codex.waiting_approval"), ["approval", "input"]),
+      ...group(tr("codex.running"), ["starting", "running"]),
+      ...group(tr("codex.queue"), ["queued", "paused", "rate_limited"]),
+      ...group(tr("codex.finished"), ["completed", "failed", "blocked", "cancelled", "interrupted", "disconnected"]),
       !data.tasks.length && h("p.muted", tr("codex.no_tasks")),
       detail ? h("hr") : null,
       detail ? taskDetail(detail, openTask, taskInput(detail, "dashboard")) : null].filter(Boolean)));

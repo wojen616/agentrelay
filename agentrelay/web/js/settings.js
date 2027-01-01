@@ -5,6 +5,9 @@ import { select } from "./context.js";
 import { toQt } from "./keys.js";
 import { call, on } from "./rpc.js";
 import { usagePanel } from "./usage.js";
+import { loadDirectory } from "./providers.js";
+import { editProject } from "./projects.js";
+import { openTaskCenter } from "./taskCenter.js";
 import { open, save, setting, state } from "./state.js";
 
 const put = (key) => act((value) => save({ [key]: value }));
@@ -21,7 +24,19 @@ const numeric = (key, label, min, max, hint) => row(label, h("input", { type: "n
 const button = (label, run, cls = "") => h("button.button", { type: "button", class: cls, onclick: act(run) }, label);
 const heading = (text) => h("h3", text);
 
+// Sekcje ustawień. Zaawansowane rzeczy są w swoich sekcjach, żeby główny widok ich nie niósł.
 const pages = {
+  general: [tr("set.general"), () => [
+    pick("overlay.mode", tr("set.open_mode"), [["overlay", tr("set.overlay")], ["mini", "Mini"]]),
+    toggle("overlay.always_on_top", tr("header.on_top"), tr("set.on_top_hint")),
+    toggle("overlay.frameless", tr("set.frameless")),
+    pick("overlay.on_blur", tr("set.on_blur"), [["stay", tr("set.stay")], ["hide", tr("header.hide")]]),
+    pick("overlay.open_with", tr("set.open_with"), [["last", tr("set.open_last")], ["new", tr("set.open_new")]]),
+    row(tr("set.geometry"), button(tr("set.restore_defaults"), async () => { await save({ "overlay.geometry": null, "overlay.mini_geometry": null }); toast(tr("set.geometry_reset")); }), tr("set.geometry_hint")),
+    toggle("window.close_to_tray", tr("set.close_to_tray"), tr("set.close_to_tray_hint")),
+    toggle("composer.enter_sends", tr("set.enter_sends"), tr("set.enter_sends_hint")),
+    autostart(),
+  ]],
   appearance: [tr("set.appearance"), () => [
     pick("appearance.theme", tr("set.theme"), [["dark", tr("set.theme_dark")], ["midnight", tr("set.theme_midnight")], ["light", tr("set.theme_light")], ["system", tr("set.theme_system")]]),
     slider("appearance.font_size", tr("set.font_size"), 11, 26, 1, (v) => `${v} px`),
@@ -31,28 +46,46 @@ const pages = {
     toggle("appearance.animations", tr("set.animations")),
     slider("overlay.opacity", tr("set.opacity"), 0.3, 1, 0.02, (v) => `${Math.round(v * 100)}%`, tr("set.opacity_hint")),
   ]],
-  overlay: [tr("set.overlay"), () => [
-    pick("overlay.mode", tr("set.open_mode"), [["overlay", tr("set.overlay")], ["mini", "Mini"]]),
-    toggle("overlay.always_on_top", tr("header.on_top"), tr("set.on_top_hint")),
-    toggle("overlay.frameless", tr("set.frameless")),
-    pick("overlay.on_blur", tr("set.on_blur"), [["stay", tr("set.stay")], ["hide", tr("header.hide")]]),
-    pick("overlay.open_with", tr("set.open_with"), [["last", tr("set.open_last")], ["new", tr("set.open_new")]]),
-    row(tr("set.geometry"), button(tr("set.restore_defaults"), async () => { await save({ "overlay.geometry": null, "overlay.mini_geometry": null }); toast(tr("set.geometry_reset")); }), tr("set.geometry_hint")),
-    toggle("window.close_to_tray", tr("set.close_to_tray"), tr("set.close_to_tray_hint")),
-    autostart(),
-  ]],
-  shortcuts: [tr("set.shortcuts"), () => [h("p.muted", tr("set.shortcuts_help")), shortcuts()]],
-  claude: ["Claude", () => [
-    heading(tr("set.plan_heading")), plan(), heading(tr("set.key_heading")), apiKey(), heading(tr("set.generation")),
+  providers: [tr("set.providers"), () => [
+    providerList(),
+    heading("Claude"), heading(tr("set.plan_heading")), plan(), heading(tr("set.key_heading")), apiKey(),
     row(tr("set.default_model"), select(setting("claude.model"), (state.models.some((m) => m.id === setting("claude.model")) ? state.models : [{ id: setting("claude.model"), name: setting("claude.model") }, ...state.models]).map((m) => [m.id, m.name]), put("claude.model")),
       tr("set.default_model_hint")),
     state.key.present && row(tr("set.api_models"), button(tr("set.fetch_models"), async () => { state.models = await call("models.refresh"); toast(tr("set.models_count", { count: state.models.length })); draw(); })),
     pick("claude.effort", tr("set.default_effort"), [["low", tr("effort_title.low")], ["medium", tr("effort_title.medium")], ["high", tr("effort_title.high")], ["xhigh", tr("effort_title.xhigh")], ["max", tr("effort_title.max")]], tr("set.effort_hint")),
+    heading("Codex"), ...codexProvider(),
+    heading(tr("set.usage")), usagePanel(),
+  ]],
+  roles: [tr("set.roles"), () => [rolesPage()]],
+  profiles: [tr("set.profiles"), () => [profilesPage()]],
+  tasks: [tr("set.tasks"), () => [
+    toggle("codex.delegation", tr("set.delegation"), tr("set.delegation_hint")),
+    pick("tasks.autonomy", tr("codex.autonomy"), [["manual", tr("codex.manual")], ["semi", tr("codex.semi")], ["autonomous", tr("codex.autonomous")]], tr(`codex.autonomy_hint_${setting("tasks.autonomy")}`)),
+    numeric("tasks.workers", tr("codex.workers"), 1, 8),
+    numeric("tasks.timeout", tr("codex.timeout"), 60, 14400),
+    pick("tasks.fallback", tr("set.task_fallback"), [["", tr("set.off")], ["claude", "Claude"], ["codex", "Codex"]], tr("set.task_fallback_hint")),
+    pick("tasks.context", tr("codex.context_policy"), [["minimal", tr("codex.context_minimal")], ["project", tr("codex.context_project")]], tr("codex.context_hint")),
+    pick("tasks.isolation", tr("codex.isolation"), [["worktree", tr("codex.isolation_worktree")], ["shared", tr("codex.isolation_shared")]], tr("codex.isolation_hint")),
+    toggle("tasks.git", tr("codex.git"), tr("codex.git_hint")),
+    numeric("codex.reserve_percent", tr("codex.reserve"), 0, 90, tr("codex.reserve_hint")),
+  ]],
+  permissions: [tr("set.permissions"), () => [...access(), h("p.muted", tr("set.modes_note"))]],
+  projects: [tr("set.projects"), () => [projectsPage()]],
+  notifications: [tr("set.notifications"), () => [
+    toggle("notify.system", tr("set.notify_system"), tr("set.notify_system_hint")),
+    heading(tr("set.notify_types")), ...NOTICE_TYPES.map(muteRow),
+    heading(tr("codex.limits")),
+    toggle("codex.notify", tr("codex.notifications")),
+    numeric("codex.warn_percent", tr("codex.warn_percent"), 10, 99),
+  ]],
+  shortcuts: [tr("set.shortcuts"), () => [h("p.muted", tr("set.shortcuts_help")), shortcuts()]],
+  data: [tr("set.data"), () => [dataPage()]],
+  advanced: [tr("set.advanced"), () => [
     numeric("claude.max_tokens", tr("set.max_tokens"), 256, 128000, tr("set.max_tokens_hint")),
+    numeric("context.budget", tr("set.context_budget"), 4000, 600000, tr("set.context_budget_hint")),
     toggle("claude.show_thinking", tr("set.show_thinking")),
     toggle("claude.can_look", tr("set.can_look"), tr("set.can_look_hint")),
     toggle("claude.fallback", tr("set.fallback"), tr("set.fallback_hint")),
-    toggle("composer.enter_sends", tr("set.enter_sends"), tr("set.enter_sends_hint")),
     systemPrompt(), heading(tr("set.limits_heading")),
     numeric("claude.timeout", tr("set.timeout"), 15, 3600, tr("set.timeout_hint")),
     numeric("claude.retries", tr("set.retries"), 0, 8),
@@ -61,12 +94,125 @@ const pages = {
     numeric("limits.file_mb", tr("set.file_mb"), 1, 32), numeric("limits.text_kb", tr("set.text_kb"), 16, 8192),
     numeric("limits.image_edge", tr("set.image_edge"), 512, 8000, tr("set.image_edge_hint")),
   ]],
-  access: [tr("set.access"), () => access()],
-  codex: ["Codex", () => codexPage()],
-  data: [tr("set.data"), () => [dataPage()]],
-  about: [tr("set.about"), () => [diagnostics()]],
-  usage: [tr("set.usage"), () => [usagePanel()]],
+  diagnostics: [tr("set.diagnostics"), () => [diagnostics()]],
 };
+const ALIASES = { claude: "providers", codex: "providers", overlay: "general", access: "permissions", about: "diagnostics", usage: "providers" };
+
+const NOTICE_TYPES = ["completed", "failed", "approval", "input", "limit", "crash", "artifact"];
+function muteRow(type) {
+  const muted = setting("notify.muted");
+  return row(tr(`notice.${type}`), h("input.switch", { type: "checkbox", checked: !muted.includes(type), "aria-label": tr(`notice.${type}`),
+    onchange: act((e) => save({ "notify.muted": e.target.checked ? muted.filter((t) => t !== type) : [...muted, type] })) }));
+}
+
+const providerList = () => later(loadDirectory(), ({ providers }) => [
+  ...providers.map((p) => row(p.name, h("span.badge", { class: p.status.ready ? "on" : "off" }, p.status.ready ? tr("set.ready") : tr("set.not_ready")),
+    [p.status.version, p.status.detail, [p.capabilities.tasks && tr("cap.tasks"), p.capabilities.sandbox && tr("cap.sandbox"), p.capabilities.approvals && tr("cap.approvals"),
+      p.capabilities.interject && tr("cap.interject"), p.capabilities.usage && tr("cap.usage")].filter(Boolean).join(", "), p.capabilities.tasks && !p.capabilities.sandbox && tr("cap.no_sandbox")].filter(Boolean).join(" · "))),
+  row(tr("set.recheck"), button(tr("conn.check"), async () => { await call("providers.refresh"); draw(); })),
+]);
+
+function codexProvider() {
+  const c = state.codex ?? {}, info = c.info ?? {};
+  const version = info.installed ? `${info.version || "?"} · ${info.path}` : tr("codex.not_found");
+  const auth = !info.installed ? tr("codex.na") : info.auth === "ready" ? tr(`codex.auth_${info.method === "api_key" ? "key" : "ready"}`) : info.auth === "logged_out" ? tr("codex.auth_out") : tr("codex.na");
+  const models = [["", tr("codex.default")], ...(c.models ?? []).map((m) => [m.id, m.name])];
+  const efforts = [...new Set((c.models ?? []).flatMap((m) => m.efforts))];
+  const monitors = later(call("app.diagnostics"), (d) => pick("codex.monitor", tr("codex.monitor"),
+    [["", tr("codex.active_monitor")], ...String(d[tr("diag.monitors")]).split(", ").map((x) => [x.split(" ")[0], x])]));
+  const folder = (method) => h("span.inline", button(tr("access.choose"), async () => { await call(method); draw(); }),
+    setting(method === "codex.pick_program" ? "codex.path" : "codex.workdir") && button(tr("set.restore_defaults"), async () => { await call(method, { reset: true }); draw(); }));
+  return [
+    toggle("codex.enabled", tr("codex.enable"), tr("codex.enable_hint")),
+    row(c.active ? tr("codex.working") : tr("codex.unavailable"), button(tr("conn.check"), async () => { state.codex = await call("codex.refresh"); draw(); }),
+      `${version} · ${auth}${info.missing?.length ? ` · ${tr("codex.missing", { list: info.missing.join(", ") })}` : ""}`),
+    !info.installed && h("p.muted", tr("codex.install_hint")),
+    info.installed && info.auth !== "ready" && h("p.muted", tr("codex.login_hint")),
+    info.bad_path && h("p.problem", icon("info"), tr("codex.bad_path")),
+    toggle("codex.autodetect", tr("codex.autodetect")),
+    toggle("codex.can_look", tr("codex.can_look"), tr("codex.can_look_hint")),
+    row(tr("codex.program"), folder("codex.pick_program"), setting("codex.path") || tr("codex.auto_path")),
+    pick("codex.model", tr("set.default_model"), models),
+    pick("codex.effort", tr("set.default_effort"), [["", tr("codex.default")], ...efforts.map((e) => [e, e])]),
+    pick("codex.mode", tr("codex.default_mode"), [["chat", "Chat"], ["workshop", "Prompt Workshop"], ["worker", "Worker"]]),
+    row(tr("codex.workdir"), folder("codex.pick_folder"), setting("codex.workdir") || tr("codex.no_workdir")),
+    row(tr("codex.shortcut"), button(tr("set.shortcuts"), () => openSettings("shortcuts")), setting("shortcuts.keys").codex),
+    monitors,
+    toggle("codex.always_on_top", tr("header.on_top")),
+    toggle("codex.docked", tr("codex.dock")),
+    toggle("codex.refresh", tr("codex.auto_refresh")),
+    numeric("codex.refresh_seconds", tr("codex.refresh_seconds"), 20, 3600),
+  ];
+}
+
+/** Przypisania ról: dostawca, model, wysiłek i instrukcje. Puste pole znaczy „automatycznie”. */
+function rolesPage() {
+  return later(loadDirectory(), ({ providers, roles }) => {
+    const set = (role, values) => act(async () => { await call("roles.set", { role, values }); draw(); })();
+    const rows = roles.roles.map((r) => {
+      const provider = providers.find((p) => p.id === r.provider);
+      const model = provider?.models.find((m) => m.id === r.model);
+      const providerSelect = select(r.provider, [["", tr("roles.auto")], ...providers.map((p) => [p.id, p.status.ready ? p.name : tr("roles.offline", { name: p.name })])], (v) => set(r.id, { provider: v }));
+      providerSelect.setAttribute("aria-label", r.label);
+      const modelSelect = provider && select(r.model, [["", tr("roles.model_default")], ...provider.models.map((m) => [m.id, m.name])], (v) => set(r.id, { model: v }));
+      modelSelect?.setAttribute("aria-label", `${r.label}: ${tr("roles.model")}`);
+      const efforts = (model ?? provider?.models.find((m) => m.default))?.efforts ?? [];
+      const effort = efforts.length && select(r.effort, [["", tr("roles.effort_default")], ...efforts.map((e) => [e, e])], (v) => set(r.id, { effort: v }));
+      effort && effort.setAttribute("aria-label", `${r.label}: ${tr("roles.effort")}`);
+      const instructions = h("textarea", { rows: 3, value: r.instructions, "aria-label": `${r.label}: ${tr("roles.instructions")}`, placeholder: tr("roles.instructions") });
+      instructions.addEventListener("change", () => act(() => call("roles.set", { role: r.id, values: { instructions: instructions.value } }))());
+      return h("div.role-row", row(r.label, h("span.inline", providerSelect, modelSelect, effort,
+        r.custom && button(tr("common.delete"), async () => { await call("roles.remove", { id: r.id }); draw(); }, "danger")),
+        r.problem || (r.resolved ? tr("roles.now", { name: providers.find((p) => p.id === r.resolved.provider)?.name ?? r.resolved.provider }) : "")),
+        h("details.thinking", h("summary", icon("right"), tr("roles.instructions")), instructions));
+    });
+    return [
+      h("p.muted", tr("roles.help")), ...rows,
+      row(tr("roles.swap"), button("⇄", async () => { await call("roles.swap", { first: "consultant", second: "worker" }); draw(); })),
+      row(tr("roles.assign_all"), h("span.inline", providers.map((p) => button(p.name, async () => { await call("roles.assign_all", { provider: p.id }); draw(); })))),
+      row(tr("roles.add"), button(tr("common.add"), async () => {
+        const name = await ask(tr("roles.add"), { value: "", ok: tr("common.add") });
+        const id = (name ?? "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("\u0142", "l").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+        if (id) { await call("roles.add", { id, name: name.trim() }); draw(); }
+      })),
+    ];
+  });
+}
+
+function profilesPage() {
+  return later(loadDirectory(), ({ roles }) => [
+    h("p.muted", tr("profiles.help")),
+    ...roles.profiles.map((name) => row(name, h("span.inline",
+      button(tr("profiles.load"), async () => { await call("profiles.load", { name }); toast(tr("profiles.loaded", { name })); draw(); }, roles.profile === name ? "primary" : ""),
+      button(tr("common.delete"), async () => { await call("profiles.delete", { name }); draw(); }, "danger")), roles.profile === name ? tr("profiles.current") : "")),
+    row(tr("profiles.save"), button(tr("profiles.save_button"), async () => {
+      const name = await ask(tr("profiles.save"), { value: roles.profile, ok: tr("common.save") });
+      if (name?.trim()) { await call("profiles.save", { name: name.trim() }); draw(); }
+    })),
+  ]);
+}
+
+/** Projekty: co w każdym skończone, trwa i czeka; stąd wraca się do pracy. */
+function projectsPage() {
+  const go = async (chat) => { current?.close(); if (chat.module === "codex") return call("codex.window", { action: "open" }); await open(chat.thread_of || chat.id); };
+  const summary = (id) => later(call("projects.summary", { id }), (s) => {
+    const list = (key, items) => items.length ? h("div.project-group", h("b", tr(`projects.${key}`)), h("ul", items.map((t) => h("li",
+      h("button.linklike", { type: "button", onclick: () => { current?.close(); openTaskCenter({ task: t.id }); } }, t.title), t.summary ? ` — ${t.summary}` : "")))) : null;
+    const talks = (key, items) => items.length ? h("div.project-group", h("b", tr(`projects.${key}`)), h("ul", items.map((c) => h("li",
+      h("button.linklike", { type: "button", onclick: act(() => go(c)) }, c.title || tr("common.new_chat")))))) : null;
+    const parts = [list("waiting", s.waiting), list("errors", s.errors), list("unseen", s.unseen), list("running", s.running), list("completed", s.completed), talks("threads", s.threads), talks("chats", s.chats)].filter(Boolean);
+    return parts.length ? parts : h("p.muted", tr("projects.empty"));
+  });
+  return later(call("app.lists"), ({ projects }) => [
+    h("p.muted", tr("projects.help")),
+    ...projects.map((p) => {
+      const box = h("details.thinking.project", h("summary", icon("right"), p.name));
+      box.addEventListener("toggle", () => { if (box.open && box.childElementCount < 2) box.append(summary(p.id), h("div.actions", button(tr("project.title"), async () => { await editProject(p.id); draw(); }))); });
+      return box;
+    }),
+    row(tr("common.new_project"), button(tr("common.add"), async () => { await editProject(); draw(); })),
+  ]);
+}
 
 function later(promise, fill) {
   const box = h("div.stack");
@@ -181,59 +327,11 @@ function dataPage() {
   ]);
 }
 
-function codexPage() {
-  const c = state.codex ?? {}, info = c.info ?? {};
-  const active = c.active;
-  const version = info.installed ? `${info.version || "?"} · ${info.path}` : tr("codex.not_found");
-  const auth = !info.installed ? tr("codex.na") : info.auth === "ready" ? tr(`codex.auth_${info.method === "api_key" ? "key" : "ready"}`) : info.auth === "logged_out" ? tr("codex.auth_out") : tr("codex.na");
-  const models = [["", tr("codex.default")], ...(c.models ?? []).map((m) => [m.id, m.name])];
-  const efforts = [...new Set((c.models ?? []).flatMap((m) => m.efforts))];
-  const monitors = later(call("app.diagnostics"), (d) => pick("codex.monitor", tr("codex.monitor"),
-    [["", tr("codex.active_monitor")], ...String(d[tr("diag.monitors")]).split(", ").map((x) => [x.split(" ")[0], x])]));
-  return [
-    toggle("codex.enabled", tr("codex.enable"), tr("codex.enable_hint")),
-    row(active ? tr("codex.working") : tr("codex.unavailable"), button(tr("conn.check"), async () => { state.codex = await call("codex.refresh"); draw(); }),
-      `${version} · ${auth}${info.missing?.length ? ` · ${tr("codex.missing", { list: info.missing.join(", ") })}` : ""}`),
-    !info.installed && h("p.muted", tr("codex.install_hint")),
-    info.installed && info.auth !== "ready" && h("p.muted", tr("codex.login_hint")),
-    info.bad_path && h("p.problem", icon("info"), tr("codex.bad_path")),
-    toggle("codex.autodetect", tr("codex.autodetect")),
-    toggle("codex.can_look", tr("codex.can_look"), tr("codex.can_look_hint")),
-    row(tr("codex.program"), h("span.inline", button(tr("access.choose"), async () => { await call("codex.pick_program"); draw(); }),
-      setting("codex.path") && button(tr("set.restore_defaults"), async () => { await call("codex.pick_program", { reset: true }); draw(); })), setting("codex.path") || tr("codex.auto_path")),
-    heading(tr("set.generation")),
-    pick("codex.model", tr("set.default_model"), models),
-    pick("codex.effort", tr("set.default_effort"), [["", tr("codex.default")], ...efforts.map((e) => [e, e])]),
-    pick("codex.mode", tr("codex.default_mode"), [["chat", "Chat"], ["workshop", "Prompt Workshop"], ["worker", "Worker"]]),
-    row(tr("codex.workdir"), h("span.inline", button(tr("access.choose"), async () => { await call("codex.pick_folder"); draw(); }),
-      setting("codex.workdir") && button(tr("set.restore_defaults"), async () => { await call("codex.pick_folder", { reset: true }); draw(); })), setting("codex.workdir") || tr("codex.no_workdir")),
-    heading(tr("codex.window")),
-    row(tr("codex.shortcut"), button(tr("set.shortcuts"), () => openSettings("shortcuts")), setting("shortcuts.keys").codex),
-    monitors,
-    toggle("codex.always_on_top", tr("header.on_top")),
-    toggle("codex.docked", tr("codex.dock")),
-    heading(tr("codex.limits")),
-    toggle("codex.refresh", tr("codex.auto_refresh")),
-    numeric("codex.refresh_seconds", tr("codex.refresh_seconds"), 20, 3600),
-    toggle("codex.notify", tr("codex.notifications")),
-    numeric("codex.warn_percent", tr("codex.warn_percent"), 10, 99),
-    numeric("codex.reserve_percent", tr("codex.reserve"), 0, 90, tr("codex.reserve_hint")),
-    heading(tr("codex.delegation")),
-    toggle("codex.delegation", tr("codex.delegation_on"), tr("codex.delegation_hint")),
-    pick("tasks.autonomy", tr("codex.autonomy"), [["manual", tr("codex.manual")], ["semi", tr("codex.semi")], ["autonomous", tr("codex.autonomous")]], tr(`codex.autonomy_hint_${setting("tasks.autonomy")}`)),
-    numeric("tasks.workers", tr("codex.workers"), 1, 4),
-    numeric("tasks.timeout", tr("codex.timeout"), 60, 14400),
-    pick("tasks.context", tr("codex.context_policy"), [["minimal", tr("codex.context_minimal")], ["project", tr("codex.context_project")]], tr("codex.context_hint")),
-    pick("tasks.isolation", tr("codex.isolation"), [["worktree", tr("codex.isolation_worktree")], ["shared", tr("codex.isolation_shared")]], tr("codex.isolation_hint")),
-    toggle("tasks.git", tr("codex.git"), tr("codex.git_hint")),
-  ];
-}
-
 const diagnostics = () => later(Promise.all([call("app.diagnostics"), call("data.info")]), ([d, info]) => [
   ...Object.entries(d).map(([k, v]) => h("div.pair", h("span", k), h("b", v))), h("div.pair", h("span", "Log"), h("b", info.log)),
   h("div.actions", button(tr("common.copy"), async () => { await call("clipboard.write", { text: Object.entries(d).map(([k, v]) => `${k}: ${v}`).join("\n") }); toast(tr("common.copied")); }), button(tr("about.quit_app"), () => call("app.quit"), "danger"))]);
 
-let current = null, page = "appearance";
+let current = null, page = "general";
 function draw() {
   if (!current) return;
   const top = current.pane.scrollTop;
@@ -244,6 +342,7 @@ function draw() {
 }
 
 export function openSettings(target) {
+  target = ALIASES[target] ?? target;
   if (target && pages[target]) page = target;
   if (!current) {
     const d = dialog(tr("common.settings"), { wide: true, onclose: () => { current = null; } });
@@ -254,6 +353,6 @@ export function openSettings(target) {
   draw();
   current.tabs.querySelector("[aria-selected=true]").focus();
 }
-on("key-ready", () => { if (current && page === "claude" && document.activeElement?.type !== "password") draw(); });
-on("codex-changed", () => { if (current && page === "codex") draw(); });
-on("settings-ready", () => { if (current && page === "codex") draw(); });
+on("key-ready", () => { if (current && page === "providers" && document.activeElement?.type !== "password") draw(); });
+on("codex-changed", () => { if (current && page === "providers" && !current.pane.contains(document.activeElement?.closest?.("input, textarea") ?? null)) draw(); });
+on("settings-ready", () => { if (current && page === "providers") draw(); });

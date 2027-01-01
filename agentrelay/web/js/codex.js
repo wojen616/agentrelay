@@ -240,6 +240,7 @@ on("codex-import", act(importDialog));
 on("codex-mode", () => { drawMode(); chat.draw(); });
 on("mode-request", act(async (mode) => { await goMode(mode); composer.focus(); }));
 on("task-details", act(async (id) => { emit("picked"); await openTask(id); }));
+on("discuss-task", act(async (task) => { closeTask(); await goMode("chat"); composer.insert(tr("result.discuss_text", { title: task.title, id: task.id })); composer.focus(); }));
 on("show-card", showCard);
 on("worker-accept", act(async ({ pane, message }) => {
   const messages = pane.messages.slice(0, pane.messages.findIndex((m) => m.id === message.id));

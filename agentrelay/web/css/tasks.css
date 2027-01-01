@@ -1,0 +1,80 @@
+/* Pasek stanu, Task Center i wyniki zadań. */
+.statusbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 6px 12px 0; min-width: 0; }
+.statusbar .chips { overflow: hidden; }
+/* Nakładka to wariant kompaktowy: tylko to, co biegnie i czeka. Role są w Ustawieniach i w menu modelu. */
+[data-view="overlay"] .statusbar .roles { display: none; }
+@media (max-height: 600px) { .statusbar .roles, .active-tasks { display: none; } }
+.statusbar .roles { display: flex; align-items: end; gap: 6px; min-width: 0; }
+.statusbar .role { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; flex: 0 1 12rem; }
+.statusbar .role small { font-size: .72rem; line-height: 1.2; padding-left: .55rem; }
+.statusbar .role select { width: 100%; min-height: calc(var(--control) * .8); padding: .15rem .5rem; border-left: 3px solid var(--provider, rgb(var(--line))); font-size: .88em; text-overflow: ellipsis; }
+.statusbar .chips { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chip { display: inline-flex; align-items: center; gap: .15rem; min-height: 1.7rem; padding: 0 .6rem; border-radius: 999px; border: 1px solid rgb(var(--line)); font-size: .82rem; color: var(--soft); white-space: nowrap; }
+.chip:hover { border-color: var(--faint); color: var(--text); }
+.chip.running b { color: var(--accent); } .chip.done b { color: var(--good); }
+.chip.attention { border-color: color-mix(in srgb, var(--danger) 55%, transparent); color: var(--danger); }
+.statusbar .fold { width: 1.8rem; height: 1.7rem; }
+.active-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.active-tasks button { display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 1.8rem; padding: 0 .6rem; border-radius: 7px; background: rgb(var(--raised) / .55); border-left: 3px solid var(--provider); font-size: .86rem; text-align: left; }
+.active-tasks button:hover { background: rgb(var(--raised)); }
+.active-tasks span.grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.active-tasks small { white-space: nowrap; }
+
+.task-center { position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(440px, 100%); background: rgb(var(--panel)); border-left: 1px solid rgb(var(--line)); box-shadow: var(--shadow); animation: fade .12s; }
+.task-center header.bar { display: flex; align-items: center; gap: .5rem; padding: 8px 8px 4px 14px; }
+.task-center h2 { font-size: 1.05rem; }
+.task-center .tabs { flex-wrap: wrap; padding: 0 8px; }
+.task-center .tab { flex: 1 1 auto; }
+.center-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; }
+.center-filters .center-search { grid-column: 1 / -1; }
+.center-filters select { min-width: 0; }
+.center-scroll { flex: 1; overflow: auto; padding: 0 8px 10px; display: grid; gap: 10px; align-content: start; }
+.center-list { display: grid; gap: 4px; }
+.center-list .task-row { border-left: 3px solid var(--provider, transparent); }
+.task-row.unread .name::after { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-left: .4rem; border-radius: 50%; background: var(--accent); }
+.task-row .summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.center-detail { display: grid; gap: .6rem; padding: .7rem; border-radius: var(--radius); border: 1px solid rgb(var(--line)); background: rgb(var(--bg) / .6); min-width: 0; }
+.center-detail h3 { font-size: 1rem; }
+.center-detail .summary, .center-detail .markdown { -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
+.events { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: .84rem; }
+.events li { display: flex; gap: .5rem; }
+.events small { flex: none; }
+@media (min-width: 1500px) {
+  html.with-tasks [data-view="full"] { padding-right: 440px; }
+  .task-center { box-shadow: none; }
+}
+[data-view="overlay"] ~ .task-center, [data-mode="mini"] .task-center { width: 100%; }
+
+.task-card { border-left: 3px solid var(--provider, rgb(var(--line))); }
+.artifacts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.artifact { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; min-width: 0; }
+.artifact .grow { display: grid; line-height: 1.3; }
+.artifact b { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .92em; }
+.artifact-thumb { display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; overflow: hidden; border-radius: 8px; border: 1px solid rgb(var(--line)); background: rgb(var(--code)); color: var(--faint); }
+.artifact-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.artifact.image { flex-direction: row; }
+.task-card .artifact.image .artifact-thumb { width: 9rem; height: 6rem; }
+.artifact-full { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; }
+.dialog.artifact-view { width: min(1100px, 100%); }
+.result-report .markdown { -webkit-user-select: text; user-select: text; }
+.task-question b { white-space: pre-wrap; }
+.composer-bar .access { min-height: calc(var(--control) * .8); max-width: 9.5rem; padding: .1rem .4rem; font-size: .84em; background: transparent; }
+.composer-bar .new-task { margin-left: 4px; }
+.message .relay { justify-content: flex-start; margin-top: .4rem; }
+@container (max-width: 560px) { .composer-bar .new-task span { display: none; } }
+@container (max-width: 470px) { .composer-bar .access { max-width: 5.6rem; } }
+@container (max-width: 380px) { .composer-bar .access { display: none; } }
+.task-row.starting .status-dot, .task-card.starting .status-dot, .active-tasks .running .status-dot, .active-tasks .starting .status-dot { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+:is(.task-row, .task-card).input .status-dot, .active-tasks :is(.approval, .input) .status-dot { background: #e8893a; }
+:is(.task-row, .task-card):is(.disconnected, .interrupted) .status-dot { background: var(--danger); }
+
+/* Ustawienia: role i projekty */
+.role-row { display: grid; gap: 2px; padding-bottom: 4px; border-bottom: 1px solid rgb(var(--line) / .6); }
+.role-row .setting .inline { flex-wrap: wrap; justify-content: flex-end; }
+.role-row select { max-width: 11rem; }
+.badge { padding: .1rem .55rem; border-radius: 999px; font-size: .8rem; border: 1px solid rgb(var(--line)); color: var(--faint); }
+.badge.on { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
+.badge.off { color: var(--danger); }
+.project-group ul { margin: .2rem 0 .5rem; padding-left: 1.1rem; }
+.linklike { color: var(--accent); text-align: left; }
+.linklike:hover { text-decoration: underline; }

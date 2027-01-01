@@ -202,7 +202,7 @@ def message_actions_in_claude():
 
 def settings_page():
     h.app.windows.show("full")
-    h.app.send_to_claude({"settings": "codex"})
+    h.app.send_to_claude({"settings": "tasks"})
     h.wait_js("document.body.textContent.includes('Autonomia delegowania')", "ustawienia", "full")
     h.picture("ustawienia-codex")
     h.input.key("esc")

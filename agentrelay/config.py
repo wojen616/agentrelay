@@ -99,6 +99,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.sidebar_open": (True, _bool),
     "appearance.context_open": (False, _bool),
     "appearance.threads_open": (False, _bool),
+    "appearance.tasks_open": (True, _bool),
     "appearance.threads_scope": ("project", _choice("project", "all")),
     "appearance.history": ({"filter": "all", "project": None, "closed": []}, _history),
     "session.pending": (None, _pending),  # aktywna, niezapisana nowa rozmowa: jej projekt; ustawia aplikacja

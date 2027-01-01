@@ -11,6 +11,8 @@ import { back, setup } from "./nav.js";
 import { call, connect, emit, on } from "./rpc.js";
 import { openSearch } from "./search.js";
 import { openSettings } from "./settings.js";
+import { statusBar } from "./statusbar.js";
+import { closeTaskCenter, openTaskCenter } from "./taskCenter.js";
 import { activity, chatSlot, liveFirst, othersSlot, refresh as refreshActivity, repaint, slot } from "./activity.js";
 import { addShot } from "./shots.js";
 import { chatMark, hasReview, otherDot, refresh as refreshReviews } from "./reviewStatus.js";
@@ -41,6 +43,7 @@ const start = new Start(composer, () => { chat.draw(); composer.focus(); });
 const picker = view === "overlay" ? new ProjectPicker({ start, dock, done: () => focusInput() }) : null;
 const threads = threadsButton(() => layout.toggleThreads()), sideThreads = view === "overlay" ? threadsButton(() => layout.toggleThreads()) : null;
 const panel = new SidePanel((e) => view === "overlay" && drag(e), sideThreads);
+const status = statusBar();
 let lastUsed = composer; // skróty, pad, zrzuty i upuszczone pliki trafiają do edytora, w którym ostatnio pracowano
 const writer = () => lastUsed === dock.composer && dock.isOpen ? lastUsed : lastUsed === panel.composer && panel.isOpen ? lastUsed : composer;
 addEventListener("focusin", (e) => {
@@ -74,7 +77,7 @@ function buildFull() {
     h("main", h("header.bar", badged(iconButton("sidebar", tr("header.history"), togglePanel("sidebar"))), title, titleMark, h("span.grow"), headerButtons(false), threads,
       !boot.game_mode && iconButton("shrink", tr("header.to_overlay"), act(() => windowAction("overlay"))),
       iconButton("expand", tr("header.fullscreen"), act(() => windowAction("fullscreen"))), iconButton("panel", tr("common.context"), togglePanel("context"))),
-    chat.el, dock.el, composer.el), divider("context", -1), context.el, panel.el, column.el);
+    status, chat.el, dock.el, composer.el), divider("context", -1), context.el, panel.el, column.el);
   watchSize(sidebar.el, context.el, panel.el);
 }
 
@@ -90,10 +93,10 @@ function buildOverlay() {
     iconButton("expand", tr("header.full"), act(() => windowAction("full"))),
     badged(iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
       ...menuChats().map((c) => ({ label: c.title, mark: [chatMark(c.id), chatSlot(c.id)], checked: c.id === state.id, run: () => open(c.id) })), "-",
-      ...codexMenu(), { icon: "settings", label: tr("common.settings"), run: () => openSettings() }]))),
+      ...codexMenu(), { icon: "activity", label: tr("center.title"), run: () => openTaskCenter() }, { icon: "settings", label: tr("common.settings"), run: () => openSettings() }]))),
     iconButton("close", tr("header.hide"), act(() => windowAction("hide"))));
   if (mini) panel.close(); // w trybie mini nie ma miejsca na wątek
-  app.replaceChildren(h("div.stage", h("main", header, ...(mini ? [start.el, dock.el, composer.el, chat.el] : [chat.el, dock.el, composer.el])), panel.el), column.el, ...grips);
+  app.replaceChildren(h("div.stage", h("main", header, ...(mini ? [start.el, dock.el, composer.el, chat.el] : [status, chat.el, dock.el, composer.el])), panel.el), column.el, ...grips);
   start.draw();
   fitThreads();
   markThreads();
@@ -155,6 +158,8 @@ on("options", drawTitle);
 on("key-ready", () => { if (!state.messages.length) chat.draw(); });
 on("picked", () => root.classList.remove("show-sidebar"));
 on("open-settings", openSettings);
+on("task-details", (id) => openTaskCenter({ task: id }));
+on("discuss-task", (task) => { closeTaskCenter(); composer.insert(tr("result.discuss_text", { title: task.title, id: task.id })); composer.focus(); });
 on("search", () => openSearch(chat));
 on("toast", ({ text, kind }) => toast(text, kind));
 on("mode", () => { if (view === "overlay") { buildOverlay(); chat.toBottom(); focusInput(); if (!side.target) act(() => panel.follow())(); } });
@@ -188,7 +193,7 @@ on("shown", () => { settled = act(async () => {
   if (!topLayer()) writer() === composer ? focusInput() : writer().focus();
 })(); });
 
-const goBack = () => back() || start.back() || dock.dismiss() || dismissFloating() || panel.dismiss();
+const goBack = () => back() || closeTaskCenter() || start.back() || dock.dismiss() || dismissFloating() || panel.dismiss();
 const hide = () => { composer.saveDraft.flush(); panel.composer.saveDraft.flush(); dock.composer.saveDraft.flush(); if (view === "overlay") windowAction("hide"); };
 addEventListener("keydown", (e) => {
   if (matches(e, "hide") || e.key === "Escape") {

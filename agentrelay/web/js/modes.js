@@ -7,4 +7,4 @@ export const MODES = [
   { id: "worker", label: "Worker", task: true },
 ];
 export const modeOf = (id) => MODES.find((m) => m.id === id) ?? MODES[0];
-export const OPEN_STATUSES = ["queued", "running", "approval", "rate_limited"]; // zadanie jeszcze nie skończone
+export const OPEN_STATUSES = ["queued", "paused", "starting", "running", "approval", "input", "rate_limited"]; // zadanie jeszcze nie skończone

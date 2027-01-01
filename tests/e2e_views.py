@@ -32,14 +32,16 @@ def settings_no_overlap():
         h.app.config.set("appearance.density", density)
         h.app.settings_changed({"appearance.density"})
         h.js("document.querySelector('.settings') ? 1 : document.querySelector('.sidebar-bottom button').click()")
-        for i in range(8):
+        for i in range(13):
             h.js(f"document.querySelectorAll('.settings-tabs .tab')[{i}].click()")
-            h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > " + str(0 if i == 4 else 2))  # „Dostęp” ma jeden wiersz, gdy jest wyłączony
+            h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > 0")
+            h.spin(.3)
             bad = overlap(".settings-pane .setting")
             assert not bad, (density, i, bad)
             cut = h.js("[...document.querySelectorAll('.settings-pane select')].filter(s => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(s).font; return c.measureText(s.selectedOptions[0]?.text ?? '').width > s.clientWidth - 34 }).map(s => s.selectedOptions[0].text)")
             assert not cut, ("ucięte", cut)
-        h.js("document.querySelectorAll('.settings-tabs .tab')[3].click()")
+        h.js("document.querySelectorAll('.settings-tabs .tab')[2].click()")
+        h.spin(.5)
         h.picture(f"ustawienia-{density}")
 
 

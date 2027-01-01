@@ -263,10 +263,12 @@ def keyboard_only():
 
 
 def settings_pages():
-    for i, page in enumerate(("appearance", "overlay", "shortcuts", "claude", "access", "data", "about")):
+    pages = ("general", "appearance", "providers", "roles", "profiles", "tasks", "permissions", "projects", "notifications", "shortcuts", "data", "advanced", "diagnostics")
+    for i, page in enumerate(pages):
         h.js("document.querySelector('.settings') ? 1 : document.querySelector('.sidebar-bottom button').click()")
         h.js(f"document.querySelectorAll('.settings-tabs .tab')[{i}].click()")
-        h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > " + str(0 if page == "access" else 2), f"strona {page}")
+        h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > 0", f"strona {page}")
+        h.spin(.3)
         h.picture(f"ustawienia-{page}")
     h.input.key("esc")
     h.wait_js("!document.querySelector('.dialog')", "Esc zamyka ustawienia")

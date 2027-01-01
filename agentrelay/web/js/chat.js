@@ -11,6 +11,7 @@ import { activity, slot } from "./activity.js";
 import { clean, declinedOffer, offerCard, offered } from "./workerOffer.js";
 import { reviewKey, reviewNodes } from "./review.js";
 import { taskCard } from "./taskCard.js";
+import { proposals, relayButtons, strip } from "./relay.js";
 import { forget as forgetLinks } from "./links.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -119,10 +120,12 @@ export class Chat {
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
     node.review = h("div.review-area", { hidden: true });
+    node.relay = h("div.actions.relay", { hidden: true });
     node.el = h("article.message", { class: [m.role, ["report", "relay", "codex"].includes(m.kind) && "report", m.kind === "task" && "task"].filter(Boolean).join(" "), tabindex: 0,
       "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "codex" ? tr("codex.result") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : this.pane.isCodex ? tr("codex.reply") : tr("chat.claude_reply"), "data-id": m.id },
-      node.think, node.files, node.body, node.status, node.review, node.threads, node.tools);
+      node.think, node.files, node.body, node.relay, node.status, node.review, node.threads, node.tools);
     if (m.kind === "task") node.body.after(taskCard(m.ref, { choices: codex && this.pane.main }));
+    else if (m.kind === "codex" && m.ref) node.body.after(taskCard(m.ref, { withReport: true })); // wynik dostarczony do rozmowy
     return node;
   }
 
@@ -132,6 +135,12 @@ export class Chat {
     node.thinking = m.thinking;
     node.think.hidden = hideThinking(node.thinking);
     const threads = this.pane.panel ? [] : this.pane.threads.filter((t) => t.anchor_id === m.id);
+    const proposed = m.role === "assistant" && m.kind === "normal" && m.status !== "streaming" ? proposals(m.text) : [];
+    if (node.proposed !== JSON.stringify(proposed)) {
+      node.proposed = JSON.stringify(proposed);
+      node.relay.replaceChildren(...relayButtons(proposed));
+      node.relay.hidden = !proposed.length;
+    }
     node.offer = codex && !this.pane.panel && last && m.role === "assistant" && m.kind === "normal" && m.status === "done" && !declinedOffer(m.id)
       && this.pane.mode() === "chat" && !(this.pane.main && setting("codex.mode") === "worker") && offered(m.text) !== null;
     const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id, this.pane.wait, node.offer, reviewKey(this.pane, m)]);
@@ -158,7 +167,7 @@ export class Chat {
     node.text = text;
     if (node.prompts) { node.prompts = null; node.body.replaceChildren(); node.body._blocks = null; }
     if (role === "user") node.body.textContent = text;
-    else render(node.body, this.pane.isCodex ? clean(text) : text);
+    else render(node.body, strip(this.pane.isCodex ? clean(text) : text));
     node.body.hidden = !text;
   }
 

@@ -5,6 +5,7 @@ import { attachmentCard } from "./chat.js";
 import { call, emit, on } from "./rpc.js";
 import { matches } from "./keys.js";
 import { usageRing } from "./usage.js";
+import { taskForm } from "./codexTasks.js";
 import { setting, state } from "./state.js";
 
 export class Composer {
@@ -32,7 +33,7 @@ export class Composer {
           { icon: "panel", label: tr("composer.all_screens"), run: () => this.shot("all") }])),
         this.eye,
         iconButton("paste", tr("composer.paste"), act(async () => this.harvest(await call("clipboard.read")))),
-        this.tools(), h("span.grow"), this.meter(), this.actions(), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
+        this.tools(), pane.main && !pane.isCodex ? this.taskTools() : [], h("span.grow"), this.meter(), this.actions(), this.modelButton, this.queueButton, this.nowButton, this.sendButton));
     this.saveDraft = debounce(() => {
       if (!this.editing) this.pane.call("draft.save", { key: this.key, text: this.input.value, attachments: this.attachments.map((a) => a.id) }).catch(() => {});
     }, 350);
@@ -55,6 +56,13 @@ export class Composer {
   // ---- miejsca na dodatki (okno Codexa) -----------------------------------------
   tools() { return []; }
   meter() { return usageRing(); }
+  /** Główny czat: tryb (czyli uprawnienia tej rozmowy, niezależne od modelu) i zlecenie zadania w tle. */
+  taskTools() {
+    this.access = h("select.access", { title: tr("composer.mode"), "aria-label": tr("composer.mode"), onchange: act(() => this.pane.change({ params: { ...this.pane.params(), access: this.access.value } })) },
+      [["", "composer.mode_auto"], ["chat", "composer.mode_chat"], ["read", "operation.read"], ["test", "operation.test"], ["write", "operation.write"]].map(([value, key]) => h("option", { value }, tr(key))));
+    return [this.access, h("button.button.small.new-task", { type: "button", title: tr("composer.new_task_hint"), onclick: () => taskForm({ goal: this.input.value,
+      project_id: this.pane.conversation?.project_id ?? this.pane.pending?.project_id ?? null, conversation_id: this.pane.id }) }, icon("plus"), h("span", tr("composer.new_task")))];
+  }
   actions() { return []; }
   effort() { return this.pane.params().effort ?? setting("claude.effort"); }
 
@@ -272,6 +280,7 @@ export class Composer {
   }
 
   drawButtons() {
+    if (this.access) this.access.value = this.pane.params().access ?? "";
     const running = this.pane.busy();
     this.sendButton.replaceChildren(icon(running ? "stop" : "send"));
     this.sendButton.title = running ? tr("composer.stop_title") : tr("composer.send_title", { keys: setting("shortcuts.keys")?.send.replace("Return", "Enter") });

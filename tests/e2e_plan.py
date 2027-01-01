@@ -100,10 +100,10 @@ def consent():
 
 def settings():
     h.js("document.querySelector('.sidebar-bottom button').click()")
-    h.js("document.querySelectorAll('.settings-tabs .tab')[3].click()")
+    h.js("[...document.querySelectorAll('.settings-tabs .tab')].find(t => t.textContent === 'Dostawcy').click()")
     h.wait_js("document.querySelector('.settings-pane').textContent.includes('Połączono z planem Pro')", "stan planu")
     h.picture("plan-ustawienia")
-    h.js("document.querySelectorAll('.settings-tabs .tab')[4].click()")
+    h.js("[...document.querySelectorAll('.settings-tabs .tab')].find(t => t.textContent === 'Uprawnienia').click()")
     h.wait_js("document.querySelector('.settings-pane').textContent.includes('Folder roboczy')", "dostęp")
     h.picture("plan-dostep")
     h.input.key("esc")
