@@ -40,7 +40,8 @@ export function gallery(task) {
     if (a.kind === "image") preview(a).then((d) => { if (d.image) thumb.replaceChildren(h("img", { src: d.image, alt: a.name })); }).catch(() => {});
     return h("li.artifact", { class: a.kind }, thumb, h("span.grow", h("b", a.name), h("small", `${tr(`result.kind_${a.kind}`)} · ${bytes(a.size)}`)),
       a.kind === "build" ? null : button(tr("result.open"), () => call("artifacts.open", { id: a.id })),
-      button(tr("result.folder"), () => call("artifacts.open", { id: a.id, folder: true })));
+      button(tr("result.folder"), () => call("artifacts.open", { id: a.id, folder: true })),
+      a.durable === false && h("small.problem", tr("result.not_durable")));
   }));
 }
 
@@ -79,13 +80,22 @@ export async function askFix(task) {
 /** Działania zależne od stanu zadania. */
 export function actions(task) {
   const open = ["queued", "paused", "starting", "running", "approval", "input", "rate_limited"].includes(task.status);
-  const retry = ["failed", "cancelled", "blocked", "rate_limited", "interrupted", "disconnected"].includes(task.status);
+  const retry = ["failed", "cancelled", "blocked", "rate_limited", "interrupted", "disconnected"].includes(task.status)
+    || task.status === "completed" && ["partial", "unknown"].includes(task.outcome);
   const done = !open;
   return [
     task.status === "queued" && button(tr("result.pause"), () => call("tasks.hold", { id: task.id, on: true })),
     task.status === "paused" && button(tr("result.resume"), () => call("tasks.hold", { id: task.id, on: false })),
     open && button(tr("common.cancel"), () => call("codex.task_cancel", { id: task.id }), "danger"),
-    retry && button(tr("chat.retry"), () => call("codex.task_retry", { id: task.id })),
+    task.can_resume && button(tr("result.resume_session"), () => call("tasks.resume", { id: task.id }), "resume-session"),
+    retry && button(tr("chat.retry"), () => call("codex.task_retry", { id: task.id }), "retry"),
+    retry && task.integration === "pending" && button(tr("result.fresh"), async () => {
+      if (await ask(tr("result.fresh"), { text: tr("result.fresh_confirm"), ok: tr("result.fresh"), danger: true })) await call("codex.task_retry", { id: task.id, fresh: true });
+    }, "danger"),
+    task.can_open && button(tr("result.open_session"), async () => {
+      const done = await call("tasks.open_session", { id: task.id });
+      if (!done.opened) toast(tr("result.session_command", { command: done.command }), "error");
+    }),
     task.integration === "pending" && !["running", "queued", "starting"].includes(task.status) && button(tr("codex.review_changes"), () => openDiff(task.id), "primary"),
     done && task.result && button(tr("result.discuss"), () => { call("tasks.seen", { id: task.id }); emit("discuss-task", task); }, "discuss"),
     done && task.status !== "cancelled" && button(tr("result.fix"), () => askFix(task), "fix"),

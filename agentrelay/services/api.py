@@ -91,7 +91,7 @@ def shared(name: str, gui: bool = False):
 # ---- stan --------------------------------------------------------------------
 @rpc("app.boot")
 def boot(app: App, view: str) -> dict:
-    return {"version": __version__, "view": view, "settings": app.config.all(), "models": app.models, "efforts": EFFORTS,
+    return {"version": __version__, "view": view, "settings": app.config.all(), "models": app.models, "efforts": EFFORTS, "consultants": app.consultants(),
             "unsent": pending_chat(app), "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
             "game_mode": app.game_mode, "eye": app.eye, "lists": lists(Scope(app)), "codex": app.codex.state()}
 

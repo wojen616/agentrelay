@@ -103,7 +103,11 @@ class Engine:
         self.roles: Any = None  # `core.roles.Roles`: model i instrukcje konsultanta dla głównych rozmów
         self.external: Callable[[str], Provider] | None = None  # dostawcy spoza rejestru (Codex), z adaptera
         self.app_tools: Callable[[str, Callable], Any] | None = None  # (rozmowa, pytanie o zgodę) → serwer narzędzi aplikacji
-        self.on_report: Callable[[str, str], None] | None = None  # wynik dopisano do rozmowy
+        self.on_report: Callable[[str, str], None] | None = None  # wynik dopisano do rozmowy (w tej samej transakcji)
+        self.on_idle: Callable[[str], None] | None = None  # rozmowa skończyła odpowiadać
+        # (czat, rozmowa zlecająca, tytuł, treść) → True, gdy zlecenie przejął menedżer zadań
+        self.task_dispatch: Callable[[str, dict, str, str], bool] | None = None
+        self.worker_note: Callable[[str | None], str] | None = None  # projekt → dopisek o tym, kto przejmuje zlecenia
         self.app_state: Callable[[str], str] | None = None  # rozmowa → stan zadań dla dostawców bez narzędzi aplikacji
         self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
         self.work: Any = None  # migawki plików wokół odpowiedzi z dostępem do nich: before(rozmowa, odpowiedź, folder), after(odpowiedź)
@@ -125,7 +129,9 @@ class Engine:
 
     def provider(self, pid: str) -> Provider:
         if pid not in self.providers and pid not in PROVIDERS and self.external:
-            self.providers[pid] = self.external(pid)
+            if not (found := self.external(pid)):
+                raise ProviderError("unavailable", tr("provider.no_chat", provider=pid))
+            self.providers[pid] = found
         if pid not in self.providers:
             self.providers[pid] = PROVIDERS[pid](self.config.__getitem__, lambda: self.vault.get(pid),
                                                  lambda a: self.media.b64(a), lambda a: self.media.read(a).decode("utf-8"))
@@ -133,17 +139,46 @@ class Engine:
 
     # ---- to, czym różnią się silniki modułów ----------------------------------
     def default_model(self, project_id: str | None = None) -> str:
-        """Model konsultanta; bez przypisania roli obowiązuje model Claude z ustawień, jak dotąd."""
-        if self.roles and self.roles.entry("consultant", project_id)["provider"]:
-            try:
-                found = self.roles.resolve("consultant", project_id)
-            except ValueError:
-                return self.config["claude.model"]
-            if found.model:
-                return found.model
-            if models := found.adapter.models():
-                return next((m for m in models if m.get("default")), models[0])["id"]
-        return self.roles and self.roles.entry("consultant", project_id)["model"] or self.config["claude.model"]
+        """Model konsultanta. Bez przypisania roli: Claude z ustawień, a gdy Claude nie działa, inny gotowy dostawca.
+        Niedostępny dostawca wybrany jawnie to błąd: rozmowa nie przechodzi po cichu gdzie indziej."""
+        claude = self.config["claude.model"]
+        if not self.roles:
+            return claude
+        entry, adapters = self.roles.entry("consultant", project_id), self.roles.adapters
+        named = entry["model"] and adapters.for_model(entry["model"])
+        wanted = entry["provider"] or (named.id if named else "")
+        if wanted == "claude":  # brak logowania albo klucza opisze sam Claude przy wysyłaniu
+            return entry["model"] if entry["model"] and adapters["claude"].owns(entry["model"]) else claude
+        if not wanted and "claude" in adapters:
+            own = adapters["claude"]
+            if own.status().ready or not getattr(own, "checked", lambda: True)():  # przed wykryciem nic nie zmieniamy
+                return claude
+        try:
+            found = self.roles.resolve("consultant", project_id)
+        except ValueError:
+            if wanted:
+                raise
+            return claude  # nie ma kim rozmawiać: Claude powie, czego mu brakuje
+        if found.model:
+            return found.model
+        models = found.adapter.models()
+        if not models:
+            raise ValueError(tr("role.not_ready", role=self.roles.label("consultant"), provider=found.adapter.name, detail=""))
+        preferred = f"codex:{self.config['codex.model']}" if found.adapter.id == "codex" and self.config["codex.model"] else ""
+        if any(m["id"] == preferred for m in models):
+            return preferred
+        return next((m for m in models if m.get("default")), models[0])["id"]
+
+    def effort_for(self, conv: dict, model: str) -> str:
+        """Rozmowa, potem rola w projekcie, rola ogólna, na końcu ustawienie dostawcy."""
+        if own := conv["params"].get("effort"):
+            return own
+        if self.roles:
+            entry = self.roles.entry("consultant", conv["project_id"])
+            adapter = self.roles.adapters.for_model(model)
+            if entry["effort"] and (not entry["provider"] or adapter and entry["provider"] == adapter.id):
+                return entry["effort"]
+        return self.config["codex.effort" if self.provider_id(model) == "codex" else "claude.effort"]
 
     def role_instructions(self, conv: dict) -> str:
         if not self.roles or conv["thread_of"]:
@@ -152,6 +187,13 @@ class Engine:
 
     def provider_id(self, model: str) -> str:
         return provider_for(model)
+
+    def may_look(self, model: str) -> bool:
+        """Czy model sam może poprosić o zrzut ekranu: zgoda jest osobna dla każdego dostawcy, a bez ustawienia jej nie ma."""
+        if not self.grab:
+            return False
+        key = {"anthropic": "claude.can_look", "plan": "claude.can_look", "codex": "codex.can_look"}.get(self.provider_id(model))
+        return bool(key and self.config[key])
 
     def delegation_prompt(self) -> str:
         return dispatch.prompt()
@@ -215,10 +257,11 @@ class Engine:
         self._reserve(cid)
         try:
             with self._posting:
-                parent = prepare()
-                self.store.drop_wait(cid)  # nowe polecenie użytkownika zastępuje czekającą pracę
                 conv = self.store.conversation(cid)
                 model = conv["model"] or self.default_model(conv["project_id"])
+                self.provider_id(model)  # nieznany lub niedostępny dostawca: błąd, zanim cokolwiek zapiszemy
+                parent = prepare()
+                self.store.drop_wait(cid)  # nowe polecenie użytkownika zastępuje czekającą pracę
                 reply = self.store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
         except BaseException:
             with self._lock:
@@ -461,11 +504,12 @@ class Engine:
                 task.cancel()
         self.loop.call_soon_threadsafe(cancel)
 
-    async def _approve(self, cid: str, mid: str, tool: str, args: dict) -> bool | str:
+    async def _approve(self, cid: str, mid: str, tool: str, args: dict, access: str = "") -> bool | str:
         if self.reserved_by and tool in ("Edit", "Write", "NotebookEdit"):
             if owner := self.reserved_by(str(args.get("file_path") or args.get("notebook_path") or "")):
                 return f"Ten plik jest zarezerwowany przez działające zadanie Codexa „{owner}”. Poczekaj na jego wynik albo je anuluj."
-        if self.config["tools.mode"] == "full" or cid in self.trusted:
+        guarded = access == "test" and tool not in ("Read", "Glob", "Grep")
+        if not guarded and (self.config["tools.mode"] == "full" or cid in self.trusted):
             return True
         return await self._ask(cid, mid, tool, describe(tool, args))
 
@@ -575,6 +619,11 @@ class Engine:
         with self._lock:
             self._reserved.discard(cid)
         self.emit("generation", {"conversation": cid, "message": mid, "state": "finished"})
+        if self.on_idle:
+            try:
+                self.on_idle(cid)  # karty zadań zleconych w trakcie tej odpowiedzi
+            except Exception:
+                log.exception("Nie dopisano kart zadań")
         if left:
             self._queue_changed(cid)
         if reply["status"] == "done" and not reply["error"]:  # po zatrzymaniu lub błędzie kolejka czeka na użytkownika
@@ -625,6 +674,8 @@ class Engine:
         for title, body in tasks[:dispatch.LIMIT]:
             try:
                 title = title or tr("engine.task_title")
+                if self.task_dispatch and self.task_dispatch(chat, conv, title, body):
+                    continue
                 anchor = self.store.conversation(chat)["leaf_id"] if conv["thread_of"] else mid
                 thread = self.store.create_conversation(conv["project_id"], conv["model"], params=conv["params"], thread_of=chat,
                                                         anchor_id=anchor, task=2 if conv["thread_of"] else 1)
@@ -647,7 +698,7 @@ class Engine:
         parent = conv["thread_of"]
         text = f"{tr('engine.report', title=conv['title'])}\n\n{dispatch.summary(reply['text'])}".strip()
         with self._posting:
-            if all(t != cid or kind != "report" for t, _, kind in self.reports.get(parent, [])):
+            if all(r[0] != cid or r[2] != "report" for r in self.reports.get(parent, [])):
                 self.reports.setdefault(parent, []).append((cid, text, "report"))
         self._post_reports(parent)
 
@@ -655,10 +706,13 @@ class Engine:
         with self._posting:
             if cid in self._reserved or not self.reports.get(cid):
                 return
-            for thread, text, kind in self.reports.pop(cid):
-                self.store.add_message(cid, "assistant", text, self.store.conversation(cid)["leaf_id"], kind=kind, ref=thread)
-                if self.on_report:
-                    self.on_report(thread, kind)
+            for thread, text, kind, *key in self.reports.pop(cid):  # `key`: ten sam raport nie powstanie drugi raz
+                with self.store.tx() as con:
+                    new = not key or con.execute("INSERT OR IGNORE INTO deliveries(key,at) VALUES(?,?)", (key[0], time.time())).rowcount
+                    if new:
+                        self.store.add_message(cid, "assistant", text, self.store.conversation(cid)["leaf_id"], kind=kind, ref=thread)
+                    if self.on_report:
+                        self.on_report(thread, kind)
         self.emit("thread", {"conversation": cid})
         self.emit("lists", {})
 
@@ -675,9 +729,12 @@ class Engine:
         system.append(self.role_instructions(conv))
         if conv["project_id"]:  # także w wątkach: ten sam początek zapytania trafia w pamięć podręczną
             system.append(self.delegation_prompt())
-        if self.grab and self.config["claude.can_look"]:
+            system.append(self.worker_note(conv["project_id"]) if self.worker_note else "")
+        if self.may_look(model):
             system.append(look.PROMPT)
-        turn = lambda m: Turn(m["role"], m["text"], m["attachments"], m["blocks"], m["prefix_hash"], m["model"])
+        # Karta trwającego zadania nie ma jeszcze raportu, a pustej odpowiedzi modele nie przyjmują.
+        turn = lambda m: Turn(m["role"], m["text"] or ("(zadanie w tle w toku)" if m["kind"] == "task" else ""), m["attachments"],
+                              m["blocks"], m["prefix_hash"], m["model"])
         turns = [turn(m) for m in self.store.thread(cid, leaf)]
         if conv["thread_of"] and turns:
             base = []
@@ -691,7 +748,7 @@ class Engine:
         turns, _ = context.fit(turns, int(self.config["context.budget"]))
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
                        context_files=files, folder=folder, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
-                       effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],
+                       effort=self.effort_for(conv, model), show_thinking=self.config["claude.show_thinking"],
                        fallback=self.config["claude.fallback"], access=params.get("access") if params.get("access") in MODES else "")
 
     async def _snapshot(self, request: Request, cid: str, mid: str) -> None:
@@ -755,7 +812,7 @@ class Engine:
                     request.turns.append(Turn("user", resume_prompt(prior["thinking"], tasks)))
                 if auto:  # pod nieobecność użytkownika nie robimy zrzutów jego ekranu
                     request.system = request.system.replace(look.PROMPT, "").strip()
-                request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
+                request.approve = lambda tool, args, access=request.access: self._approve(cid, mid, tool, args, access)
                 if pid == "plan" and self.app_tools:
                     request.mcp = self.app_tools(cid, lambda tool, detail, always=None: self._ask(cid, mid, tool, detail, always))
                 if not request.mcp and self.app_state and request.turns and (state := self.app_state(cid)):
@@ -851,6 +908,8 @@ class Engine:
                     raise ProviderError("request", tr("engine.shot_unread"), retryable=True)
                 flush()
                 self.emit("phase", {"conversation": cid, "message": mid, "text": "look"})
+                if not self.may_look(model):  # zgodę można było cofnąć w trakcie odpowiedzi
+                    raise ProviderError("screen", tr("engine.shot_denied"))
                 try:
                     shot = await asyncio.to_thread(self.grab)
                 except Exception as exc:

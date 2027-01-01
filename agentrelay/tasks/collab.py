@@ -53,11 +53,11 @@ class Collaboration:
         adapters = getattr(self.service.app, "adapters", None) or []
         return next((a.id for a in adapters if a.id != provider and a.status().ready and a.capabilities().tasks), "")
 
-    def _settle_source(self, tid: str) -> dict:
+    def _settle_source(self, tid: str, by: str = "user") -> dict:
         """Przekazanie działającego zadania jest kontrolowane: najpierw je zatrzymujemy, potem bierzemy jego stan."""
         task = self.db.task(tid)
         if task["status"] in UNFINISHED:
-            self.tasks.cancel(tid)
+            self.tasks.cancel(tid, "user" if by == "user" else "agent")
             end = time.monotonic() + 15
             while self.db.task(tid)["status"] in UNFINISHED or tid in self.tasks.running:
                 if time.monotonic() > end:
@@ -74,7 +74,7 @@ class Collaboration:
         task = self.db.task(tid)
         if len(self.tasks.chain(tid)) >= self.tasks.max_chain:  # sprawdzone przed zatrzymaniem pracy
             raise ValueError(tr("task.chain_too_long", count=self.tasks.max_chain))
-        task = self._settle_source(tid)
+        task = self._settle_source(tid, source)
         goal = "\n\n".join(p for p in (task["spec"]["goal"], note.strip()) if p)
         provider = provider or self._other(task["provider"], task["role"], task["spec"].get("project"))
         return self._follow(task, tr("task.title_handoff", title=task["title"]),

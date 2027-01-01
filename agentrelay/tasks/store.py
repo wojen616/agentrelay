@@ -10,12 +10,19 @@ from ..i18n import tr
 
 TASK_FIELDS = {"status", "stage", "sent", "result", "error", "chat_id", "repo", "worktree", "branch", "base", "integration",
                "model", "usage", "attempts", "delivered", "resume_at", "started_at", "finished_at", "priority", "spec", "instructions",
-               "provider", "role", "effort", "outcome", "question", "heartbeat", "seen", "pid", "group_id", "parent_id"}
+               "source", "provider", "role", "effort", "outcome", "question", "heartbeat", "seen", "pid", "group_id", "parent_id"}
 # Praca, która jeszcze się nie skończyła: w kolejce, w toku albo czeka na użytkownika.
 UNFINISHED = ("queued", "paused", "starting", "running", "approval", "input", "rate_limited")
 ACTIVE = ("starting", "running")
 ERRORS = ("failed", "blocked", "disconnected", "interrupted")
 RETRYABLE = ("failed", "cancelled", "blocked", "rate_limited", "interrupted", "disconnected")
+UNSURE = ("partial", "unknown")  # zakończone, ale bez potwierdzonego sukcesu
+
+
+def retryable(task: dict) -> bool:
+    return task["status"] in RETRYABLE or task["status"] == "completed" and task["outcome"] in UNSURE
+
+
 DONE = ("completed", "failed", "cancelled", "blocked", "interrupted", "disconnected")
 
 

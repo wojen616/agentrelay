@@ -89,7 +89,7 @@ export class Pane {
 
 export var state = Object.assign(new Pane(""), {
   view: "full", settings: {}, models: [], efforts: [], shortcuts: {}, key: {}, limits: {}, lists: { conversations: [], folders: [], projects: [] },
-  active: new Set(),
+  active: new Set(), consultants: {},
 });
 export const side = new Pane("side:");
 const panes = [state, side];
@@ -97,9 +97,12 @@ const panels = [];
 
 export function setting(key) { return state?.settings[key]; } // deklaracja: pierwszy panel pyta o ustawienia, zanim moduł się skończy
 /** Model, którym pójdzie wiadomość, gdy rozmowa nie ma własnego. */
-const defaultModel = (pane) => pane.isCodex ? setting("codex.model") || (pane.modelList().find((m) => m.default)?.id ?? "") : setting("claude.model");
+const consultant = (pane) => state.consultants[pane.projectId?.() ?? ""] ?? state.consultants[""];
+const defaultModel = (pane) => pane.isCodex ? setting("codex.model") || (pane.modelList().find((m) => m.default)?.id ?? "") : consultant(pane)?.model || setting("claude.model");
+export const defaultEffort = (pane) => consultant(pane)?.effort ?? setting("claude.effort");
 /** Czy jest czym rozmawiać: plan przez Claude Code albo klucz API. */
-export const ready = () => !!(state.key.present || state.key.plan?.ready);
+export const ready = () => !!(state.key.present || state.key.plan?.ready || state.consultants[""]?.ready);
+on("consultants", (found) => { state.consultants = found; state.emit("options"); side.emit("options"); });
 export const save = (values) => call("settings.set", { values });
 // Skróty dla części interfejsu, które dotyczą tylko głównego czatu.
 export const model = () => state.model();

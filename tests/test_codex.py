@@ -279,7 +279,7 @@ def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
     from agentrelay.core import db
     from agentrelay.core.store import Store
     every = db.MIGRATIONS
-    monkeypatch.setattr(db, "MIGRATIONS", every[:-8])  # bez przenosin do wspólnej historii i nowszych
+    monkeypatch.setattr(db, "MIGRATIONS", every[:-9])  # bez przenosin do wspólnej historii i nowszych
     old = Store(tmp_path)
     with old.tx() as con:
         con.execute("""INSERT INTO codex_chats(id,kind,title,thread_id,created_at,updated_at,prompt,draft,tokens)

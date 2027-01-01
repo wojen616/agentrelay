@@ -49,7 +49,8 @@ on("show-review", (id) => {
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 // Bez zainstalowanego albo przy wyłączonym Codexie nie ma przycisków; zapisane raporty zostają.
-const available = () => !!(state.codex?.enabled && state.codex.info.installed);
+const reviewer = () => state.consultants?.["@reviewer"] ?? { ready: false, name: "" };
+const available = () => reviewer().ready || !!(state.codex?.enabled && state.codex.info.installed);
 const mine = (pane, m) => (pane.review?.items ?? []).filter((r) => r.message_id === m.id);
 
 /** Od czego zależy wygląd; zmiana oznacza, że wiadomość trzeba narysować od nowa. */
@@ -58,7 +59,7 @@ export function reviewKey(pane, m) {
   const items = mine(pane, m), latest = pane.review.items.at(-1)?.id;
   const target = pane.review.target === m.id;
   if (!items.length && !target) return null;
-  return [target, target && pane.review.tracked, pane.busy(), available(), !!state.codex?.active,
+  return [target, target && pane.review.tracked, pane.busy(), available(), reviewer().ready, reviewer().name,
     items.map((r) => [r.id, r.status, r.stage, r.sent, r.id === latest, r.seen]), pane.review.target];
 }
 
@@ -73,14 +74,15 @@ export function reviewNodes(pane, m) {
 const start = (pane, message) => act(() => call("review.start", { conversation: pane.id, message }));
 
 function startButton(pane, message, label, cls = "") {
-  return h("button.button.small.review-start", { type: "button", class: cls, disabled: !state.codex?.active,
-    title: state.codex?.active ? tr("review.start_hint") : tr("codex.unavailable"), onclick: start(pane, message) }, icon("codex"), label);
+  const who = reviewer();
+  return h("button.button.small.review-start", { type: "button", class: cls, disabled: !who.ready,
+    title: who.ready ? tr("review.start_hint", { who: who.name }) : who.problem || tr("codex.unavailable"), onclick: start(pane, message) }, icon("codex"), label);
 }
 
 function offer(pane, m) {
   const fixed = pane.review.items.some((r) => r.sent?.length);
   return h("div.review-offer", startButton(pane, m.id, tr(fixed ? "review.start_fixes" : "review.start")),
-    !state.codex.active && h("small", tr("codex.unavailable")),
+    !reviewer().ready && h("small", reviewer().problem || tr("codex.unavailable")),
     !pane.review.tracked && h("small", tr("review.untracked")));
 }
 

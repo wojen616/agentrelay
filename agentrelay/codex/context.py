@@ -27,8 +27,10 @@ def tail(text: str, limit: int = LIMIT) -> str:
     return text if len(text) <= limit else "[…obcięte]\n" + text[-limit:]
 
 
-def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str, str]], policy: str, isolated: bool = False) -> str:
-    """Pełna treść, którą dostaje Codex. `policy`: minimal (samo zlecenie) albo project (także instrukcje projektu)."""
+def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str, str]], policy: str, isolated: bool = False,
+          inputs: list[tuple[str, str]] = ()) -> str:
+    """Pełna treść, którą dostaje wykonawca. `policy`: minimal (samo zlecenie) albo project (także instrukcje projektu
+    i wcześniejsze wyniki `reports`). `inputs`: wyniki zadań, na które to zadanie czekało; idą zawsze i w całości."""
     operation = spec.get("operation", "read")
     parts = [f"# Zadanie: {title}", f"Rodzaj: {KINDS.get(spec.get('kind', ''), 'Zadanie')}. {ACCESS[operation]}"]
     if isolated:
@@ -48,6 +50,8 @@ def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str,
                 parts.append(f"## {label}\n{clip(value)}")
     if policy == "project" and reports:
         parts.append("## Wcześniejsze zadania w tym katalogu\n" + "\n".join(f"- {name}: {clip(summary, 600)}" for name, summary in reports))
+    if inputs:
+        parts.append("## Wyniki zadań, na których się opierasz\n" + "\n\n".join(f"### {name}\n{clip(text)}" for name, text in inputs))
     if previous := spec.get("previous"):
         parts.append(f"## Dotychczasowy przebieg tego zadania\n{clip(previous)}\nKontynuuj od tego miejsca; nie powtarzaj zrobionej pracy.")
     parts.append("W polu artifacts podaj ścieżki (względem katalogu roboczego) plików, które są rezultatem dla użytkownika: obrazów, raportów, "

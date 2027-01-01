@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .adapter import Adapter
+from .registry import EXTERNAL
 
 
 class Adapters:
@@ -10,6 +11,8 @@ class Adapters:
 
     def register(self, adapter: Adapter) -> Adapter:
         self.items[adapter.id] = adapter
+        if adapter.id != "claude":  # Claude to dostawcy `plan` i `anthropic` z rejestru
+            EXTERNAL.add(adapter.id)
         return adapter
 
     def __getitem__(self, pid: str) -> Adapter:

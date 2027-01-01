@@ -42,6 +42,7 @@ class Capabilities:
     sandbox: bool = False  # polecenia zadań biegną w izolacji systemowej
     approvals: bool = False  # może poprosić o zgodę w trakcie pracy
     resume: bool = False  # wznowienie natywnej sesji
+    open_session: bool = False  # otwarcie tej sesji w programie dostawcy
     interject: bool = False  # dodatkowa instrukcja w trakcie pracy
     images: bool = True
     pdf: bool = False
@@ -77,6 +78,8 @@ class Job:
     progress: Callable[..., None] = lambda **_: None  # (stage, thinking, ops)
     session: Callable[[str], None] = lambda sid: None
     spawned: Callable[[int], None] = lambda pid: None
+    resume_session: str = ""  # wznów tę sesję zamiast zaczynać nową
+    protect: str = ""  # repozytorium użytkownika, gdy zadanie pracuje na jego kopii: nie wolno w nim pisać
 
 
 @dataclass
@@ -123,6 +126,10 @@ class Adapter(ABC):
 
     async def execute(self, job: Job) -> Outcome:
         raise NotImplementedError
+
+    def session_command(self, session: str, cwd: str) -> list[str]:
+        """Polecenie otwierające sesję w programie dostawcy; puste, gdy tego nie umie."""
+        return []
 
     def limit_left(self) -> float | None:
         """Pozostały procent limitu, jeśli dostawca go podaje."""

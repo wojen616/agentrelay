@@ -41,7 +41,7 @@ from .services import api
 from .services.engine import Engine
 
 log = logging.getLogger(__name__)
-CLAUDE_ONLY = ("models", "key", "limits", "eye", "thread_note")
+CLAUDE_ONLY = ("consultants", "models", "key", "limits", "eye", "thread_note")
 # Zdarzenia rozmów Codexa, które widzi też panel „Ask Codex” w oknie Claude (pod nazwą z przedrostkiem „codex:”).
 PANEL_EVENTS = ("delta", "phase", "generation", "ask", "queue", "interject", "conversation", "deleted", "thread", "notice", "lists", "eye")
 
@@ -90,6 +90,7 @@ class App(QObject):
         self.adapters.register(ClaudeAdapter(self.config.__getitem__, self.engine, lambda: self.plan,
                                              lambda: bool(self.vault.peek("anthropic") or os.environ.get("ANTHROPIC_API_KEY")),
                                              lambda: self.api_models))
+        self.adapters["claude"].checked = lambda: self.key_loaded
         self.adapters.register(self.codex.adapter)
         self.engine.external = lambda pid: self.adapters[pid].provider()
         self.roles = Roles(self.config, self.adapters, lambda pid: self.store.project_roles(pid))
@@ -256,6 +257,8 @@ class App(QObject):
     def emit(self, name: str, payload: Any, role: str = "") -> None:
         """Bezpieczne z każdego wątku."""
         self._event.emit(name, payload, role)
+        if name in ("models", "roles", "settings") and hasattr(self, "roles"):  # od nich zależy wybór konsultanta
+            self._event.emit("consultants", self.consultants(), "")
 
     def _deliver(self, name: str, payload: Any, role: str) -> None:
         noticed = False
@@ -360,6 +363,22 @@ class App(QObject):
     def models(self) -> list[dict]:
         """Modele wszystkich dostawców, z którymi można teraz rozmawiać w głównym oknie."""
         return [{**m, "provider": a.id} for a in self.adapters for m in a.models()]
+
+    def consultants(self) -> dict:
+        """Kim i jakim modelem pójdzie nowa wiadomość: ogólnie („”) i w projektach z własnym konsultantem."""
+        found = {}
+        for pid in ["", *(p["id"] for p in self.store.projects() if self.store.project_roles(p["id"]).get("consultant"))]:
+            entry = self.roles.entry("consultant", pid or None)
+            try:
+                model, problem = self.engine.default_model(pid or None), ""
+                adapter = self.adapters.for_model(model)
+                ready = bool(adapter and adapter.status().ready)
+            except ValueError as exc:
+                model, problem, ready = entry["model"], str(exc), False
+            found[pid] = {"model": model, "problem": problem, "ready": ready,
+                          "effort": self.engine.effort_for({"params": {}, "project_id": pid or None}, model)}
+        found["@reviewer"] = self.codex.reviews.describe()
+        return found
 
     def refresh_plan(self) -> None:
         self.plan = claude_code.status()

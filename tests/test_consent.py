@@ -243,7 +243,7 @@ def test_parallel_tasks_keep_their_own_instructions_and_consent(codex, tmp_path)
     until(lambda: all(statuses(codex, t) == ["sent"] for t in ids), "przekazane")
     (codex.bin / "wszystkie").write_text("")
     said = [report(codex, t) for t in ids]
-    assert service.tasks.full == {ids[0]}
+    assert set(service.tasks.full) == {ids[0]}
     for n, text in enumerate(said):
         assert f"ster=dla-{n}" in text and text.count("ster=") == 1
     assert "decyzja=accept" in said[0] and "decyzja=decline" in said[2]

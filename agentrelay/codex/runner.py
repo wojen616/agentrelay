@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from ..i18n import tr
@@ -35,6 +37,7 @@ class Policy:
     schema: dict | None = None
     approve: Callable[[str, str], Awaitable[bool]] | None = None  # (rodzaj, opis) → zgoda użytkownika
     off_servers: tuple[str, ...] = ()  # serwery MCP z konfiguracji, których ta sesja nie dostaje
+    protect: str = ""  # oryginał kopii, na której pracujemy; gdy leży w katalogu tymczasowym, ten przestaje być zapisywalny
 
     def sandbox_mode(self) -> str:
         return "workspace-write" if self.operation in ("test", "write") else "read-only"
@@ -42,7 +45,9 @@ class Policy:
     def sandbox_policy(self) -> dict:
         if self.sandbox_mode() == "read-only":
             return {"type": "readOnly", "networkAccess": False}
-        return {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False, "excludeTmpdirEnvVar": False, "excludeSlashTmp": False}
+        under = lambda root: bool(self.protect and root) and Path(self.protect).resolve().is_relative_to(Path(root).resolve())
+        return {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False,
+                "excludeTmpdirEnvVar": under(os.environ.get("TMPDIR")), "excludeSlashTmp": under("/tmp")}
 
     def approval(self) -> str:
         return "never" if self.operation == "none" or not self.approve else "on-request"
@@ -176,16 +181,31 @@ class Runner:
     async def interrupt(self, state: State) -> None:
         """FORCE: kończy trwającą turę; historia sesji, także przyjęte wtrącenia i zmiany w plikach, zostaje."""
         state.interrupted = True  # przed prośbą: koniec tury może przyjść przed odpowiedzią na nią
-        try:
-            await self.client.request("turn/interrupt", {"threadId": state.thread_id, "turnId": state.turn_id})
-        except CodexError as exc:
+        if not await self._interrupt_turn(state):
             state.interrupted = False  # tura skończyła się sama
-            log.info("Codex nie przerwał tury (%s)", exc.kind)
             return
-        try:  # samo przerwanie tury zostawia działające polecenie przy życiu; kończymy procesy tej sesji
-            await self.client.request("thread/backgroundTerminals/clean", {"threadId": state.thread_id})
-        except CodexError as exc:
-            log.warning("Codex nie zakończył poleceń po FORCE (%s)", exc.kind)
+        await self._clean_terminals(state.thread_id)
+
+    async def _interrupt_turn(self, state: State) -> bool:
+        try:
+            await asyncio.wait_for(self.client.request("turn/interrupt", {"threadId": state.thread_id, "turnId": state.turn_id}), 5)
+            return True
+        except (CodexError, asyncio.TimeoutError) as exc:
+            log.info("Codex nie przerwał tury (%s)", getattr(exc, "kind", "timeout"))
+            return False
+
+    async def _clean_terminals(self, thread_id: str) -> None:
+        """Samo przerwanie tury zostawia działające polecenie przy życiu; kończymy procesy tej jednej sesji."""
+        try:
+            await asyncio.wait_for(self.client.request("thread/backgroundTerminals/clean", {"threadId": thread_id}), 5)
+        except (CodexError, asyncio.TimeoutError) as exc:
+            log.warning("Codex nie zakończył poleceń sesji (%s)", getattr(exc, "kind", "timeout"))
+
+    async def _stop(self, state: State) -> None:
+        """Anulowanie, limit czasu, przekazanie i zamknięcie: tura i wszystko, co uruchomiła."""
+        if state.turn_id:
+            await self._interrupt_turn(state)
+        await self._clean_terminals(state.thread_id)
 
     async def run(self, state: State, items: list[dict], policy: Policy, changed: Callable[[State], None]) -> State:
         """Prowadzi turę do końca. Anulowanie zadania asyncio przerywa ją po stronie Codexa."""
@@ -226,11 +246,10 @@ class Runner:
                     last = now
         except asyncio.CancelledError:
             state.status = "stopped"
-            if state.turn_id:
-                try:
-                    await asyncio.wait_for(self.client.request("turn/interrupt", {"threadId": state.thread_id, "turnId": state.turn_id}), 5)
-                except (CodexError, asyncio.TimeoutError, asyncio.CancelledError):
-                    pass
+            try:  # drugie anulowanie nie może urwać sprzątania w połowie
+                await asyncio.shield(self._stop(state))
+            except asyncio.CancelledError:
+                pass
             raise
         except CodexError as exc:
             state.status, state.error = "error", failure(exc)
@@ -303,6 +322,9 @@ class Runner:
         """
         refusal = REFUSALS[method]
         if not policy.approve or policy.operation == "none":
+            return refusal
+        # Test nie zmienia plików poza swoim katalogiem: takich próśb nie ma nawet po co pokazywać.
+        if policy.operation == "test" and method in ("item/fileChange/requestApproval", "applyPatchApproval", "item/permissions/requestApproval"):
             return refusal
         request = permission_request(state, method, params)
         if not request:

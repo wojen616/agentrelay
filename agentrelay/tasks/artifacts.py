@@ -6,6 +6,7 @@ do katalogu danych. Pliki wskazane przez wykonawcę muszą leżeć w katalogu za
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import time
 from pathlib import Path
@@ -80,6 +81,14 @@ def preview(path: Path, kind: str, large: bool = False) -> dict:
     return {}
 
 
+def _keep_big(source: Path, copy: Path) -> None:
+    """Dowiązanie twarde nie zajmuje miejsca i przeżywa usunięcie oryginału; na innym dysku zostaje zwykła kopia."""
+    try:
+        os.link(source, copy, follow_symlinks=True)
+    except OSError:
+        shutil.copyfile(source, copy)
+
+
 class Artifacts:
     def __init__(self, store):
         self._store = store  # funkcja zwracająca bazę
@@ -88,18 +97,29 @@ class Artifacts:
     def folder(self) -> Path:
         return self._store().directory / "artifacts"
 
-    def replace(self, task_id: str, files: list[Path], diff: str = "") -> list[dict]:
-        """Nowy komplet artefaktów zadania (po ponowieniu stare znikają)."""
+    def replace(self, task_id: str, files: list[Path], diff: str = "", transient: str = "") -> list[dict]:
+        """Nowy komplet artefaktów zadania (po ponowieniu stare znikają). `transient`: katalog, który zniknie po zadaniu;
+        pliki z niego trafiają do danych aplikacji niezależnie od rozmiaru. Duży plik z folderu użytkownika zostaje
+        na miejscu, bez trwałej kopii."""
         self.drop(task_id)
         target, rows = self.folder / task_id, []
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        root = Path(transient).resolve() if transient else None
         for number, source in enumerate(files):
             try:
                 size, stored = source.stat().st_size, str(source)
-                if size <= COPY_LIMIT:
+                temporary = bool(root) and source.resolve().is_relative_to(root)
+                if size <= COPY_LIMIT or temporary:
                     copy = target / f"{number:02d}-{source.name}"
-                    shutil.copyfile(source, copy)
-                    stored = copy.relative_to(self._store().directory).as_posix()
+                    try:
+                        if size <= COPY_LIMIT:
+                            shutil.copyfile(source, copy)
+                        else:
+                            _keep_big(source, copy)
+                        stored = copy.relative_to(self._store().directory).as_posix()
+                    except OSError as exc:  # np. brak miejsca: drzewo zostanie, bo tylko tam jest ten plik
+                        copy.unlink(missing_ok=True)
+                        log.warning("Nie zachowano kopii artefaktu %s (%s)", source.name, type(exc).__name__)
                 rows.append((kind_of(source.name), source.name, stored, str(source), size))
             except OSError as exc:
                 log.warning("Nie zachowano artefaktu %s (%s)", source.name, type(exc).__name__)
@@ -112,13 +132,19 @@ class Artifacts:
                             [(new_id()[:12], task_id, *row, time.time()) for row in rows])
         return self.list(task_id)
 
+    def holds(self, task_id: str, folder: str) -> bool:
+        """Czy w tym katalogu leży jedyny egzemplarz któregoś artefaktu."""
+        root = Path(folder).resolve()
+        return any(Path(r["path"]).is_absolute() and Path(r["path"]).resolve().is_relative_to(root) and Path(r["path"]).is_file()
+                   for r in self._store()._all("SELECT path FROM artifacts WHERE task_id=?", task_id))
+
     def path(self, row: dict) -> Path:
         stored = Path(row["path"])
         return stored if stored.is_absolute() else self._store().directory / stored
 
     def list(self, task_id: str) -> list[dict]:
         rows = self._store()._all("SELECT * FROM artifacts WHERE task_id=? ORDER BY rowid", task_id)
-        return [{**r, "file": str(self.path(r))} for r in rows if self.path(r).is_file()]
+        return [{**r, "file": str(self.path(r)), "durable": not Path(r["path"]).is_absolute()} for r in rows if self.path(r).is_file()]
 
     def get(self, aid: str) -> dict:
         row = self._store()._one("SELECT * FROM artifacts WHERE id=?", aid)

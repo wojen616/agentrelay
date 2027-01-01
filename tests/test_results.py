@@ -118,7 +118,8 @@ def test_consultant_manages_tasks_through_the_real_state(results):
     state = results.service.task_state(cid)
     assert task["id"] in state and "queued" in state and "<relay action=" in state
     assert run("task_cancel", task_id=task["id"])["status"] == "cancelled" and not results.fake.jobs
-    assert run("task_retry", task_id=task["id"])["status"] == "queued"
+    # Agent ponawia pracę w katalogu, którego użytkownik mu nie wskazał: potrzebna jest zgoda.
+    assert run("task_retry", task_id=task["id"])["status"] == "approval"
     assert run("task_list", status="zle")["error"]
     assert {p["id"] for p in run("provider_status")["providers"]} == {"codex", "fake"}
 

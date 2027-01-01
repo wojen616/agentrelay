@@ -231,6 +231,14 @@ CREATE INDEX events_task ON events(task_id, seq);
 CREATE TABLE artifacts(id TEXT PRIMARY KEY, task_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
                        path TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
 CREATE INDEX artifacts_task ON artifacts(task_id);
+""", """
+-- Co już dopisano do rozmów: klucz (zadanie, próba, rodzaj raportu) zapisuje się razem z wiadomością.
+CREATE TABLE deliveries(key TEXT PRIMARY KEY, at REAL NOT NULL);
+-- Task Center filtruje i liczy w bazie, także przy tysiącach zadań.
+CREATE INDEX tasks_created ON tasks(created_at DESC);
+CREATE INDEX tasks_project ON tasks(json_extract(spec,'$.project'), created_at DESC);
+CREATE INDEX tasks_undelivered ON tasks(delivered) WHERE delivered=0;
+CREATE INDEX messages_card ON messages(ref) WHERE kind='task';
 """]
 
 

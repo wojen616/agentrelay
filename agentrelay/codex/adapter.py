@@ -9,12 +9,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, AsyncIterator
 
 from ..i18n import tr
 from ..providers.adapter import Adapter, Capabilities, Job, Outcome, Status
 from ..providers.base import FORCE_NOTE, Event, ModelInfo, Provider, ProviderError, Request
-from . import context, usage
+from . import context, isolation, usage
 from .client import CodexError
 from .provider import attachment_items, usage_of
 from .runner import Policy, State, failure
@@ -24,6 +27,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 HISTORY_LIMIT = 60_000
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{2,79}")
+RESUME_NOTE = ("Poprzednie wykonanie tego zadania przerwano. Dokończ je od miejsca, w którym stanęło: sprawdź, co już jest zrobione, "
+               "i nie powtarzaj tego. Zakończ raportem z całego zadania w wymaganym formacie.")
+TEST_NOTE = ("Tryb Test: pracujesz na jednorazowej kopii repozytorium. Uruchamiaj testy i diagnostykę; zmiany plików znikną razem "
+             "z kopią i nie trafią do projektu.")
 INSTRUCTION = ("[Dodatkowa instrukcja od użytkownika do trwającego zadania. Uwzględnij ją przy najbliższej okazji i kontynuuj pracę, "
                "zachowując to, co już zrobiłeś. Raport końcowy ma obejmować całe zadanie.]")
 OPERATIONS = {"": "none", "chat": "none", "read": "read", "test": "test", "write": "write"}
@@ -57,7 +65,7 @@ class CodexAdapter(Adapter):
     def capabilities(self) -> Capabilities:
         on = self.service.active_module
         return Capabilities(chat=on, tasks=on, modes=("chat", "read", "test", "write") if on else (), sandbox=True, approvals=True,
-                            resume=bool(self.service.info["resume"]), interject=True, usage=self.service.account.get("type") == "chatgpt",
+                            resume=bool(self.service.info["resume"]), open_session=bool(self.service.info["resume"]), interject=True, usage=self.service.account.get("type") == "chatgpt",
                             effort=True)
 
     def models(self) -> list[dict]:
@@ -68,6 +76,10 @@ class CodexAdapter(Adapter):
 
     def provider(self) -> Provider:
         return self._chat
+
+    def session_command(self, session: str, cwd: str) -> list[str]:
+        program = self.service.info["path"]
+        return [program, "resume", session, "--cd", cwd] if program and SESSION_ID.fullmatch(session) else []
 
     def limit_left(self) -> float | None:
         return usage.remaining(self.service.usage_data)
@@ -84,7 +96,8 @@ class CodexAdapter(Adapter):
         s.require_active()
         model = job.model or s.config["codex.model"]
         effort = job.effort or s.config["codex.effort"]
-        policy = Policy(job.mode, job.cwd, model, effort, developer=job.instructions_text, schema=job.schema, approve=job.approve)
+        policy = Policy(job.mode, job.cwd, model, effort, developer=job.instructions_text, schema=job.schema, approve=job.approve,
+                        protect=job.protect)
         state = State()
         out = Outcome()
         carried: set[str] = set()  # instrukcje w treści rozpoczynanej tury
@@ -101,8 +114,10 @@ class CodexAdapter(Adapter):
 
         async def work(items: list[dict]) -> None:
             if not state.thread_id:
-                state.thread_id, _ = await s.runner.open_thread(None, policy)
+                state.thread_id, fresh = await s.runner.open_thread(job.resume_session or None, policy)
                 job.session(state.thread_id)
+                if job.resume_session and not fresh:  # sesja pamięta zlecenie: wystarczy poprosić o dokończenie
+                    items = [text_item(RESUME_NOTE), *(i for i in items if i.get("type") == "text" and i["text"].startswith(INSTRUCTION))]
             await s.runner.run(state, items, policy, changed)
 
         async def turn(items: list[dict], instructions: list[dict]) -> None:
@@ -207,6 +222,20 @@ class CodexChat(Provider):
         text = "\n\n".join(p for p in parts if p.strip())
         return images + ([text_item(text)] if text else [])
 
+    def _copy(self, folder: str) -> tuple[str, str, tuple[str, str, str]]:
+        """(katalog w kopii, oryginalne repozytorium, argumenty usunięcia kopii). Kopia ma też niezatwierdzone pliki."""
+        repo = isolation.repo_of(folder) if self.service.config["tasks.git"] else None
+        if not repo:
+            raise ProviderError("folder", tr("codex.test_needs_git"))
+        try:
+            tree, branch, _ = isolation.create(repo, f"chat-{uuid.uuid4().hex[:12]}", self.service.worktrees_dir())
+            isolation.seed(repo, tree, isolation.dirty(repo))
+        except isolation.GitError as exc:
+            raise ProviderError("folder", str(exc)) from exc
+        inside = Path(tree) / Path(folder).resolve().relative_to(Path(repo).resolve())
+        inside.mkdir(parents=True, exist_ok=True)
+        return str(inside), repo, (repo, tree, branch)
+
     async def stream(self, request: Request) -> AsyncIterator[Event]:
         s = self.service
         if not s.active_module:
@@ -218,7 +247,12 @@ class CodexChat(Provider):
         # Bez folderu projektu praca na plikach idzie w folderze roboczym z ustawień; sama rozmowa w pustym katalogu.
         cwd = request.folder or operation != "none" and (s.config["tools.folder"] or s.config["codex.workdir"]) or str(s.scratch_dir())
         model = request.model.partition(":")[2] if request.model.startswith("codex:") else request.model
-        policy = Policy(operation, cwd, model, request.effort, developer=request.system, approve=approve)
+        developer, protect, copy = request.system, "", None
+        if operation == "test":  # rozmowa nie ma drzewa zadania, więc dostaje jednorazową kopię na czas odpowiedzi
+            cwd, protect, copy = await asyncio.to_thread(self._copy, cwd)
+            approve = None  # zgoda na wyjście poza piaskownicę pozwoliłaby pisać w oryginale
+            developer = f"{developer}\n\n{TEST_NOTE}"
+        policy = Policy(operation, cwd, model, request.effort, developer=developer, approve=approve, protect=protect)
         state = State()
         updates: asyncio.Queue = asyncio.Queue()
         sent = {"text": "", "thinking": ""}
@@ -285,6 +319,8 @@ class CodexChat(Provider):
                 if pending and not pending.done():
                     pending.cancel()
                     await asyncio.gather(pending, return_exceptions=True)
+            if copy:
+                await asyncio.shield(asyncio.to_thread(isolation.remove, *copy))
         if state.status == "done":
             yield Event("final", data={"blocks": None, "stop_reason": None, "model": f"codex:{state.model or model}" if state.model or model else None,
                                        "usage": usage_of(state.usage)})

@@ -168,7 +168,7 @@ function rolesPage() {
       const effort = efforts.length ? select(r.effort, [["", tr("roles.effort_default")], ...efforts.map((e) => [e, e])], (v) => set(r.id, { effort: v })) : null;
       effort && effort.setAttribute("aria-label", `${r.label}: ${tr("roles.effort")}`);
       const instructions = h("textarea", { rows: 3, value: r.instructions, "aria-label": `${r.label}: ${tr("roles.instructions")}`, placeholder: tr("roles.instructions") });
-      instructions.addEventListener("change", () => act(() => call("roles.set", { role: r.id, values: { instructions: instructions.value } }))());
+      instructions.addEventListener("change", () => act(() => call("roles.set", { role: r.id, values: { instructions: instructions.value }, project_id: rolesScope || null }))());
       return h("div.role-row", row(r.label, h("span.inline", providerSelect, modelSelect, effort,
         r.custom && !rolesScope && button(tr("common.delete"), async () => { await call("roles.remove", { id: r.id }); draw(); }, "danger")),
         r.problem || (r.resolved ? tr("roles.now", { name: providers.find((p) => p.id === r.resolved.provider)?.name ?? r.resolved.provider }) : "")),

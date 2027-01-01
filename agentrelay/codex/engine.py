@@ -339,7 +339,7 @@ class CodexEngine(Engine):
         developer.append(conv["params"].get("system", ""))
         if conv["project_id"]:
             developer.append(self.delegation_prompt())
-        if self.grab and self.config["codex.can_look"]:
+        if self.may_look(model):
             developer.append(look.PROMPT)
         system = "\n\n".join(s.strip() for s in developer if s and s.strip())
         effort = conv["params"].get("effort") or self.config["codex.effort"]

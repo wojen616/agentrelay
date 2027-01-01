@@ -203,10 +203,11 @@ def memory_clear(app: App, id: str) -> None:
 # ---- zadania i panel agentów ---------------------------------------------------
 def _summary(app: App, task: dict) -> dict:
     spec = task["spec"]
-    return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
+    return {**app.codex.tasks.session_actions(task),
+            **{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at", "provider", "role", "effort",
                                      "outcome", "question", "heartbeat", "seen", "group_id", "parent_id")},
-            "full_access": task["id"] in app.codex.tasks.full, "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
+            "full_access": app.codex.tasks.has_full(task["id"]), "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
 
 
 @rpc("codex.tasks")
@@ -307,9 +308,7 @@ def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder
     if not cwd and (spec.get("kind") not in ("consult", "plan") or spec.get("operation", "read") != "read"):
         cwd = app.config["codex.workdir"]
     row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id, role=role,
-                                 provider=provider, model=model, effort=effort)
-    if chat:
-        app.codex.work.link(source_chat, row["id"], answer_to)
+                                 provider=provider, model=model, effort=effort, answer_to=answer_to)
     return _summary(app, row)
 
 
@@ -362,8 +361,8 @@ def task_cancel(app: App, id: str) -> None:
 
 
 @rpc("codex.task_retry")
-def task_retry(app: App, id: str) -> None:
-    app.codex.tasks.retry(id)
+def task_retry(app: App, id: str, fresh: bool = False) -> None:
+    app.codex.tasks.retry(id, fresh=bool(fresh))
 
 
 @rpc("codex.pause")
@@ -423,7 +422,8 @@ def review_message(app: App, conversation: str, message: str) -> dict:
     cwd = app.store.project(project_id)["folder"] if project_id else app.config["codex.workdir"]
     spec = {"goal": tr("codex.review_goal"), "kind": "review", "operation": "read", "context": context.clip(m["text"], 40_000),
             "cwd": cwd if cwd and Path(cwd).is_dir() else ""}
-    return _summary(app, app.codex.tasks.create(tr("codex.review_title"), spec, "user", 0, conversation, project_id=project_id))
+    return _summary(app, app.codex.tasks.create(tr("codex.review_title"), spec, "user", 0, conversation, project_id=project_id,
+                                                role="reviewer"))
 
 
 @rpc("codex.show_task", gui=True)

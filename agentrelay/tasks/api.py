@@ -1,8 +1,12 @@
 """Metody Task Center: przegląd, lista z filtrami, „przeczytane” i działania, których nie ma w `codex.task_*`."""
 from __future__ import annotations
 
+import shlex
+import shutil
+import subprocess
 from typing import TYPE_CHECKING
 
+from ..codex.detect import environment
 from ..services.api import rpc
 from .store import ACTIVE, ERRORS, UNFINISHED
 
@@ -27,7 +31,7 @@ def row(app: App, task: dict) -> dict:
                                      "conversation_id", "group_id", "parent_id", "resume_at")},
             "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"],
             "summary": (result.get("summary") or "")[:400], "ask": asking[0] if asking else None,
-            "full_access": task["id"] in app.codex.tasks.full}
+            "full_access": app.codex.tasks.has_full(task["id"])}
 
 
 @rpc("tasks.overview")
@@ -67,6 +71,27 @@ def seen(app: App, id: str = "") -> None:
             app.codex.db.update_task(tid, seen=1)
     if ids:
         app.codex.emit_tasks()
+
+
+@rpc("tasks.resume")
+def resume(app: App, id: str) -> None:
+    app.codex.tasks.resume(id)
+
+
+@rpc("tasks.open_session", gui=True)
+def open_session(app: App, id: str) -> dict:
+    command, folder = app.codex.tasks.open_session(id)
+    return {"opened": open_terminal(command, folder), "command": shlex.join(command)}
+
+
+def open_terminal(command: list[str], folder: str) -> bool:
+    """Program dostawcy w nowym oknie terminala, bez kluczy API z naszego środowiska."""
+    for terminal in (["konsole", "--workdir", folder, "-e"], ["gnome-terminal", f"--working-directory={folder}", "--"], ["x-terminal-emulator", "-e"]):
+        if shutil.which(terminal[0]):
+            subprocess.Popen([*terminal, *command], cwd=folder, env=environment(command[0]), start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+    return False
 
 
 @rpc("tasks.answer")

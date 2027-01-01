@@ -6,7 +6,7 @@ import { call, emit, on } from "./rpc.js";
 import { matches } from "./keys.js";
 import { usageRing } from "./usage.js";
 import { taskForm } from "./codexTasks.js";
-import { setting, state } from "./state.js";
+import { defaultEffort, setting, state } from "./state.js";
 
 export class Composer {
   constructor(pane) {
@@ -64,7 +64,7 @@ export class Composer {
       project_id: this.pane.conversation?.project_id ?? this.pane.pending?.project_id ?? null, conversation_id: this.pane.id }) }, icon("plus"), h("span", tr("composer.new_task")))];
   }
   actions() { return []; }
-  effort() { return this.pane.params().effort ?? setting("claude.effort"); }
+  effort() { return this.pane.params().effort ?? defaultEffort(this.pane); }
 
   // ---- szkic ---------------------------------------------------------------
   restore() {

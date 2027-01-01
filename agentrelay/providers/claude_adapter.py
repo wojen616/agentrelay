@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from contextlib import aclosing
 from dataclasses import asdict
@@ -19,6 +20,13 @@ INSTRUCTION = ("[Dodatkowa instrukcja od użytkownika do trwającego zadania. Uw
 RESULT_FORMAT = ("Zakończ odpowiedź jednym obiektem JSON (bez bloku kodu) o polach: summary (2–3 zdania), report (pełny raport, markdown), "
                  "findings, tests, errors, next_steps (listy napisów), outcome (success, partial albo failed) i question (pytanie do "
                  "użytkownika, gdy bez jego decyzji nie da się skończyć; inaczej pusty napis).")
+def result_format(schema: dict | None) -> str:
+    """Claude nie ma wymuszania schematu, więc kształt wyniku dostaje w instrukcji: zadania albo wskazany."""
+    if not schema or "report" in schema.get("properties", {}):
+        return RESULT_FORMAT
+    return ("Zakończ odpowiedź jednym obiektem JSON (bez bloku kodu) zgodnym ze schematem:\n" + json.dumps(schema, ensure_ascii=False))
+
+
 FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
 
 
@@ -48,6 +56,7 @@ class ClaudeAdapter(Adapter):
     def __init__(self, setting: Callable[[str], Any], engine, state: Callable[[], dict], api_ready: Callable[[], bool], api_models: Callable[[], list[dict]]):
         """`state`: wynik `claude_code.status()` trzymany przez aplikację."""
         self.setting, self.engine, self.state, self.api_ready, self.api_models = setting, engine, state, api_ready, api_models
+        self.checked: Callable[[], bool] = lambda: True  # czy stan logowania i klucza jest już znany
 
     def owns(self, model: str) -> bool:
         prefix, sep, _ = model.partition(":")
@@ -119,7 +128,7 @@ class ClaudeAdapter(Adapter):
         prompt = "\n\n".join([job.prompt, *(f"{INSTRUCTION}\n\n{i['text']}" for i in extra)])
         sent.update(i["id"] for i in extra)
         request = Request(model=self._task_model(job.model), turns=[Turn("user", prompt, job.attachments)],
-                          system="\n\n".join(s for s in (job.instructions_text, RESULT_FORMAT) if s), effort=job.effort or "medium",
+                          system="\n\n".join(s for s in (job.instructions_text, result_format(job.schema)) if s), effort=job.effort or "medium",
                           folder=job.cwd, access=job.mode, approve=approve, inbox=inbox, spawned=job.spawned)
         steering = asyncio.create_task(steer())
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import threading
 import time
@@ -11,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from .. import paths
 from ..core import consult, notices
 from ..i18n import tr
-from . import detect, permissions, usage
+from . import detect, isolation, permissions, usage
 from .adapter import CodexAdapter
 from .bridge import Bridge
 from .client import AppServer, CodexError
@@ -54,6 +55,9 @@ class CodexService:
         self.collab = Collaboration(self)
         self.adapter = CodexAdapter(self)
         self.closing = False
+        app.engine.on_idle = self.work.flush
+        for engine in (app.engine, self.engine):
+            engine.task_dispatch, engine.worker_note = self.dispatch_delegated, self.worker_note
         self._lock = threading.Lock()
         self._poll: Any = None
 
@@ -152,7 +156,7 @@ class CodexService:
                 for tid in list(self.tasks.running):
                     if self.db.task(tid)["provider"] == "codex":
                         self.tasks.cancel(tid)
-                self.reviews.cancel_all()
+                self.reviews.cancel_all("codex")
                 for cid in self.engine.active():
                     self.engine.stop(cid)
             self.app.engine.submit(self.redetect())
@@ -227,6 +231,43 @@ class CodexService:
     def emit_lists(self) -> None:
         self.emit("lists", {}, "codex")
 
+    def _worker_assigned(self, project_id: str | None) -> bool:
+        entry = self.role_entry("worker", project_id)
+        return bool(entry.get("provider") or entry.get("model"))
+
+    def worker_note(self, project_id: str | None) -> str:
+        if not self._worker_assigned(project_id):
+            return ""
+        return ("Zlecenia ze znacznikiem <watek> przejmuje przypisany Worker jako zadanie w tle, nie wątek: dostaje tylko skrót "
+                "rozmowy, więc opisz zadanie w pełni. Stan i wynik pojawią się na karcie zadania w tej rozmowie.")
+
+    def dispatch_delegated(self, chat: str, conv: dict, title: str, body: str) -> bool:
+        """Zlecenie konsultanta przy przypisanym Workerze idzie do kolejki zadań: obowiązują go limit równoległych,
+        izolacja zmian, zgody i dziennik. Bez przypisania zostają zwykłe wątki rozmowy."""
+        project_id = conv["project_id"]
+        if not self._worker_assigned(project_id):
+            return False
+        project = self.app.store.project(project_id)["folder"] if project_id else ""
+        tools = self.config["tools.mode"] != "off"
+        folder = project or (self.config["tools.folder"] if tools else "")
+        folder = folder if folder and Path(folder).is_dir() else ""
+        operation = conv["params"].get("access")
+        if operation == "chat" or not folder:
+            operation = "read"
+        elif operation not in permissions.OPERATIONS:  # zwykła praca na plikach: zmiany tylko w osobnym drzewie Git
+            operation = "write" if tools and isolation.repo_of(folder) else "read"
+        spec = {"goal": body, "context": self.work.brief(chat), "cwd": folder, "operation": operation,
+                "kind": "implement" if operation == "write" else "analyze"}
+        try:
+            self.tasks.create(title, spec, "claude", 0, chat, [project, self.config["tools.folder"] if tools else ""], project_id,
+                              card=True, ask=False)
+        except (ValueError, KeyError, isolation.GitError) as exc:
+            engine = self.app.engine
+            with engine._posting:
+                engine.reports.setdefault(chat, []).append((None, tr("task.dispatch_failed", title=title, error=str(exc)), "codex"))
+            engine._post_reports(chat)
+        return True
+
     def emit_tasks(self, tid: str | None = None) -> None:
         if not self.closing:
             self.emit("codex_tasks", {"task": tid, **self.counts()})
@@ -284,26 +325,35 @@ class CodexService:
         return consult.snapshot(tasks, {a.id: a.name for a in getattr(self.app, "adapters", None) or [self.adapter]})
 
     def task_finished(self, task: dict) -> None:
-        """Wynik zlecenia z rozmowy Claude trafia do niej jako wiadomość. Nie uruchamia to żadnej odpowiedzi."""
+        """Wynik zlecenia trafia do rozmowy: na kartę zadania, a gdy rozmowa jej nie ma, jako wiadomość.
+        Nie uruchamia to żadnej odpowiedzi."""
         self.work.sync(task["id"])
         cid = task["conversation_id"]
-        if self.work.conversation(cid):  # zlecone z rozmowy z Codexem: wynik jest już na jej karcie
+        if self.work.conversation(cid):  # rozmowa z Codexem: wynik jest na karcie
             if not self.closing and task["status"] in ERRORS:
                 self.app.store.mark_error(cid)
             elif not self.closing and task["status"] == "completed" and cid != self.current:
                 self.app.store.mark_unread(cid)
+            if not self.closing and not self.work.cards(task["id"]):  # karty nie ma (jeszcze): dopisujemy ją
+                self.work.link(cid, task["id"])
             self.emit("activity_changed", {}, "codex")
             return
         if cid and task["status"] in ERRORS and not self.closing:
             self.mark_chat(cid, "error")
         elif cid and task["status"] in ("completed", "input") and not self.closing and not getattr(self.app, "watched_chat", lambda _: False)(cid):
             self.mark_chat(cid, "unread")
-        if cid and not self.closing:
+        if cid and not self.closing and not self.work.has_card(cid, task["id"]):
             self.deliver(task)
 
+    @staticmethod
+    def report_key(task: dict) -> str:
+        """Jeden raport na zadanie, próbę i rodzaj; kolejne pytanie tej samej próby to nowy raport."""
+        extra = hashlib.sha256(task["question"].encode()).hexdigest()[:12] if task["status"] == "input" else ""
+        return f"{task['id']}:{task['attempts']}:{task['status']}:{extra}"
+
     def deliver(self, task: dict) -> None:
-        """Dopisuje wynik (albo pytanie) zadania do rozmowy, z której je zlecono. `delivered` stawia dopiero zapis
-        wiadomości (`report_posted`), więc zamknięcie aplikacji w trakcie odpowiedzi nie gubi wyniku."""
+        """Dopisuje wynik (albo pytanie) zadania do rozmowy, z której je zlecono. `delivered` stawia ta sama transakcja,
+        która zapisuje wiadomość (`report_posted`), więc zamknięcie aplikacji niczego nie gubi ani nie powtarza."""
         cid = task["conversation_id"]
         if not cid or task["delivered"] or task["status"] == "cancelled":
             return
@@ -312,7 +362,7 @@ class CodexService:
         kind = "input" if asks else "done" if task["status"] == "completed" else "failed"
         who = self.tasks.adapter_for(task["provider"]).name
         parts = [tr(f"task.report_{kind}", title=task["title"], id=task["id"], who=who), body]
-        if kind == "done" and task["outcome"] in ("partial", "failed"):
+        if kind == "done" and task["outcome"] in ("partial", "failed", "unknown"):
             parts.insert(1, tr(f"task.outcome_{task['outcome']}"))
         if files := [a["name"] for a in self.tasks.artifacts.list(task["id"])]:
             parts.append(tr("task.report_files", files=", ".join(files)))
@@ -321,7 +371,7 @@ class CodexService:
         engine = self.app.engine
         with engine._posting:
             waiting = [r for r in engine.reports.get(cid, []) if not (r[0] == task["id"] and r[2] == "codex")]
-            engine.reports[cid] = [*waiting, (task["id"], "\n\n".join(p for p in parts if p), "codex")]
+            engine.reports[cid] = [*waiting, (task["id"], "\n\n".join(p for p in parts if p), "codex", self.report_key(task))]
         try:
             engine._post_reports(cid)
         except KeyError:  # rozmowę usunięto
@@ -329,16 +379,32 @@ class CodexService:
 
     def report_posted(self, tid: str) -> None:
         try:
-            if self.db.task(tid)["status"] != "input":  # po odpowiedzi przyjdzie jeszcze właściwy wynik
-                self.db.update_task(tid, delivered=1)
+            task = self.db.task(tid)
         except KeyError:
-            pass
+            return
+        # Pytanie to nie wynik, a zadanie ponowione w międzyczasie ma jeszcze swój raport przed sobą.
+        if task["status"] != "input" and self.app.store._one("SELECT 1 AS x FROM deliveries WHERE key=?", self.report_key(task)):
+            self.db.update_task(tid, delivered=1)
 
     def deliver_missed(self) -> None:
-        """Po uruchomieniu: wyniki, które nie zdążyły trafić do rozmowy (zamknięcie, zadanie przerwane restartem)."""
-        for task in reversed(self.db.tasks(("completed", "failed", "blocked", "interrupted", "disconnected"), 100)):
-            if task["conversation_id"] and not task["delivered"] and not self.work.conversation(task["conversation_id"]):
-                self.deliver(task)
+        """Po uruchomieniu: wszystko, co nie zdążyło trafić do rozmowy (zamknięcie, restart), porcjami i bez limitu."""
+        states = ("completed", "failed", "blocked", "interrupted", "disconnected", "input")
+        last = 0
+        while rows := self.app.store._all(
+                f"SELECT rowid AS n, id FROM tasks WHERE rowid>? AND delivered=0 AND conversation_id IS NOT NULL "
+                f"AND status IN ({','.join('?' * len(states))}) ORDER BY rowid LIMIT 200", last, *states):
+            last = rows[-1]["n"]
+            for row in rows:
+                task = self.db.task(row["id"])
+                cid = task["conversation_id"]
+                if self.work.conversation(cid):
+                    if not self.work.cards(task["id"]):
+                        self.work.link(cid, task["id"])
+                    self.work.sync(task["id"])
+                elif self.work.has_card(cid, task["id"]):
+                    self.work.sync(task["id"])
+                else:
+                    self.deliver(task)
 
     def mark_chat(self, cid: str, mark: str) -> None:
         """Błąd lub nowy wynik zadania widać na głównym czacie, z którego je zlecono; wątek mógł się już zamknąć.
@@ -355,15 +421,6 @@ class CodexService:
         else:
             store.clear_seen(chat)
         self.emit("activity_changed", {})
-
-    def fetched(self, task: dict) -> None:
-        """Claude sam odebrał wynik, więc nie dopisujemy go drugi raz."""
-        cid = task["conversation_id"]
-        if cid:
-            engine = self.app.engine
-            with engine._posting:
-                engine.reports[cid] = [r for r in engine.reports.get(cid, []) if not (r[0] == task["id"] and r[2] == "codex")]
-        self.db.update_task(task["id"], delivered=1)
 
     def integrated(self, tid: str) -> None:
         self.db.update_task(tid, integration="applied")

@@ -200,17 +200,16 @@ class Bridge:
             out["result"] = task["result"]
         if files := self.service.tasks.artifacts.list(task_id):
             out["artifacts"] = [{"name": a["name"], "kind": a["kind"], "path": a["file"]} for a in files]
-        if task["status"] in DONE:
-            self.service.fetched(task)
         return out
 
     async def task_cancel(self, task_id: str) -> dict:
-        self.service.tasks.cancel(task_id)
+        self.service.tasks.cancel(task_id, "agent")
         await asyncio.sleep(.1)
         return brief(self.service.db.task(task_id))
 
     async def task_retry(self, task_id: str) -> dict:
-        self.service.tasks.retry(task_id)
+        self._count()
+        self.service.tasks.retry(task_id, "claude", self._defaults()[1])
         return brief(self.service.db.task(task_id))
 
     def _count(self) -> None:
@@ -255,7 +254,7 @@ class Bridge:
         roots = self._defaults()[1]
         trusted = self.service.config["tasks.autonomy"] == "autonomous" and any(Path(task["repo"]).is_relative_to(r) or Path(r).is_relative_to(task["repo"]) for r in roots)
         tasks = self.service.tasks
-        if not trusted and task_id not in tasks.full:
+        if not trusted and not tasks.has_full(task_id):
             detail = "\n".join([task["repo"], state["stat"], *(f"{f['status']} {f['path']}" for f in state["files"])])
             if not await self.ask("codex_integrate", detail, lambda: tasks.allow_all(task_id)):
                 raise ValueError(tr("codex.rejected"))

@@ -21,6 +21,7 @@ from ..core.store import new_id
 from ..i18n import language, tr
 from . import context, isolation, usage
 from .client import CodexError
+from ..providers.adapter import Job
 from .runner import Policy, State, failure
 from .snapshots import Shadow, Unavailable, is_secret, root_of
 from .adapter import text_item
@@ -95,6 +96,7 @@ class Reviews:
     def __init__(self, service: CodexService):
         self.service = service
         self.running: dict[str, asyncio.Task | None] = {}
+        self.chosen: dict[str, tuple] = {}  # review → (adapter, model, wysiłek, instrukcje roli Reviewer)
         self._lock = threading.Lock()  # dwa kliknięcia naraz nie mogą dać dwóch review
 
     # ---- dane ------------------------------------------------------------------
@@ -278,22 +280,47 @@ class Reviews:
             self._emit(row["conversation_id"])
 
     # ---- zlecanie ---------------------------------------------------------------
+    def reviewer(self, project_id: str | None = None) -> tuple:
+        """(adapter, model, wysiłek, instrukcje roli). Bez przypisania recenzentem jest ktoś inny niż Claude, autor pracy."""
+        config, roles = self.service.config, getattr(self.service.app, "roles", None)
+        if roles is None:
+            self.service.require_active()
+            return self.service.adapter, config["codex.model"], config["codex.effort"], ""
+        found = roles.resolve("reviewer", project_id, author="claude", capability="tasks")
+        model = found.adapter.model_name(found.model) if found.model else ""
+        effort = found.effort
+        if found.adapter.id == "codex":
+            self.service.require_active()
+            model, effort = model or config["codex.model"], effort or config["codex.effort"]
+        return found.adapter, model, effort, found.instructions
+
+    def describe(self, project_id: str | None = None) -> dict:
+        """Dla przycisku review: kto sprawdzi i czy teraz może."""
+        try:
+            adapter = self.reviewer(project_id)[0]
+        except (ValueError, KeyError) as exc:
+            return {"ready": False, "name": "", "problem": str(exc)}
+        return {"ready": True, "name": adapter.name, "problem": ""}
+
     def start(self, cid: str, mid: str) -> str:
-        self.service.require_active()
         conv = self.store.conversation(cid)
         if conv["module"] != "claude" or self.store.message(mid)["conversation_id"] != cid:
             raise ValueError(tr("common.bad_message"))
         if cid in self.service.app.engine.active():
             raise ValueError(tr("review.claude_busy"))
+        chosen = self.reviewer(conv["project_id"])
         with self._lock:
             if running := self.store._one("SELECT id FROM reviews WHERE conversation_id=? AND status='running'", cid):
                 return running["id"]
             rid = new_id()
-            model = self.service.config["codex.model"]
+            adapter, model = chosen[0], chosen[1]
+            self.chosen[rid] = chosen
             self._write("INSERT INTO reviews(id,conversation_id,message_id,status,stage,model,created_at) VALUES(?,?,?,'running','prepare',?,?)",
                         rid, cid, mid, model, time.time())
-            if usage.exhausted(self.service.usage_data, time.time()):
-                self._update(rid, status="failed", stage="", error={"kind": "rate_limit", "message": tr("codex.err_limit")}, finished_at=time.time())
+            exhausted = usage.exhausted(self.service.usage_data, time.time()) if adapter.id == "codex" else adapter.limit_exhausted()
+            if exhausted:
+                self._update(rid, status="failed", stage="", error={"kind": "rate_limit", "message": tr("review.limit", who=adapter.name)},
+                             finished_at=time.time())
                 self._emit(cid)
                 return rid
             self.running[rid] = None
@@ -317,8 +344,8 @@ class Reviews:
                 self._finish(rid, row["conversation_id"], "cancelled")
         self.loop.call_soon_threadsafe(stop)
 
-    def cancel_all(self) -> None:
-        for rid in list(self.running):
+    def cancel_all(self, provider: str = "") -> None:
+        for rid in [r for r in self.running if not provider or (self.chosen.get(r) and self.chosen[r][0].id == provider)]:
             self.cancel(rid)
 
     def drop(self, conversations: list[str]) -> None:
@@ -329,6 +356,7 @@ class Reviews:
 
     def _done(self, rid: str) -> None:
         self.running.pop(rid, None)
+        self.chosen.pop(rid, None)
         try:
             row = self._row(rid)
         except KeyError:
@@ -369,31 +397,42 @@ class Reviews:
             prompt, root, scope, now = await asyncio.to_thread(self._prepare, rid)
             self._update(rid, prompt=prompt, scope=scope)
             config = self.service.config
-            policy = Policy("read", root, config["codex.model"], config["codex.effort"], developer=DEVELOPER, schema=SCHEMA,
-                            off_servers=await self._mcp_servers(root))
+            adapter, model, effort, instructions = self.chosen.get(rid) or self.reviewer()
+            developer = "\n\n".join(p for p in (DEVELOPER, instructions) if p)
             shown = [""]
 
-            def changed(s: State) -> None:
-                if s.stage != shown[0] and rid in self.running:
-                    shown[0] = s.stage
-                    self._update(rid, stage=s.stage)
+            def stage(name: str) -> None:
+                if name and name != shown[0] and rid in self.running:
+                    shown[0] = name
+                    self._update(rid, stage=name)
                     self._emit(cid)
 
-            async def work() -> None:
-                state.thread_id, _ = await self.service.runner.open_thread(None, policy)
-                await self.service.runner.run(state, [text_item(prompt)], policy, changed)
-
             seconds = float(config["tasks.timeout"])
-            try:
-                await asyncio.wait_for(work(), seconds)
-            except asyncio.TimeoutError:
-                state.status, state.error = "error", {"kind": "timeout", "message": tr("codex.task_timeout", seconds=int(seconds))}
+            if adapter.id == "codex":  # własna sesja: tylko do odczytu i bez serwerów MCP z konfiguracji
+                policy = Policy("read", root, model, effort, developer=developer, schema=SCHEMA, off_servers=await self._mcp_servers(root))
+
+                async def work() -> None:
+                    state.thread_id, _ = await self.service.runner.open_thread(None, policy)
+                    await self.service.runner.run(state, [text_item(prompt)], policy, lambda s: stage(s.stage))
+
+                try:
+                    await asyncio.wait_for(work(), seconds)
+                except asyncio.TimeoutError:
+                    state.status, state.error = "error", {"kind": "timeout", "message": tr("codex.task_timeout", seconds=int(seconds))}
+            else:
+                async def deny(kind: str, detail: str) -> bool:
+                    return False
+
+                out = await adapter.execute(Job(f"review-{rid}", "review", prompt, root, "read", model, effort, seconds,
+                                                instructions_text=developer, schema=SCHEMA, approve=deny, wake=asyncio.Event(),
+                                                progress=lambda **seen: stage(seen.get("stage", ""))))
+                state.status, state.error, state.texts = out.status, out.error, {"review": out.text}
             report = parse(state.text)
             if now:  # czy podczas review ktoś zmienił pliki (Codex nie może, więc Claude albo użytkownik)
                 scope["moved"] = await asyncio.to_thread(self._moved, root, now)
             ok = state.status == "done" and bool(state.text.strip())
             error = None if ok else state.error or {"kind": "empty", "message": tr("review.empty")}
-            if error and error["kind"] == "rate_limit":
+            if error and error["kind"] == "rate_limit" and adapter.id == "codex":
                 await self.service.refresh_usage()
             self._finish(rid, cid, "done" if ok else "failed", report=report, raw="" if report else state.text, error=error, scope=scope,
                          model=state.model or row["model"])

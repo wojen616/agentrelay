@@ -34,6 +34,8 @@ def report(task: dict) -> str:
     parts = [f"**Worker: {task['title']}** — {tr(f'status.{task['status']}')}"]
     if task["error"]:
         parts.append(task["error"]["message"])
+    if task["status"] == "completed" and task["outcome"] in ("partial", "unknown"):
+        parts.append(tr(f"task.outcome_{task['outcome']}"))
     parts += [result.get("summary", ""), context.clip(result.get("report", ""), MESSAGE_LIMIT)]
     failed = [f"`{_line(c['command'], 160)}` (exit {c['exit_code']})" for c in result.get("commands") or [] if c.get("exit_code")]
     for key, items in (("files", result.get("files_changed")), ("findings", result.get("findings")), ("tests", result.get("tests")),
@@ -63,48 +65,67 @@ class Work:
         return self.store.conversation(cid) if row else None
 
     def cards(self, tid: str) -> list[dict]:
-        return self.store._all("""SELECT m.id,m.conversation_id FROM messages m JOIN conversations c ON c.id=m.conversation_id
-                                  WHERE m.kind='task' AND m.ref=? AND c.module='codex'""", tid)
+        return self.store._all("SELECT id,conversation_id FROM messages WHERE kind='task' AND ref=?", tid)
 
-    def link(self, cid: str, tid: str, answer_to: str | None = None) -> None:
-        """Dopisuje zlecenie do rozmowy. `answer_to`: wiadomość z Chat, którą zadanie wykonuje (nie powtarzamy jej).
-        W trakcie odpowiedzi czeka na jej koniec, żeby nie wejść w środek drzewa."""
+    def has_card(self, cid: str, tid: str) -> bool:
         with self._lock:
-            self._waiting.setdefault(cid, []).append((tid, answer_to))
+            if any(t == tid for t, _, _ in self._waiting.get(cid, [])):
+                return True
+        return any(c["conversation_id"] == cid for c in self.cards(tid))
+
+    def link(self, cid: str, tid: str, answer_to: str | None = None, ask: bool = True) -> None:
+        """Dopisuje zlecenie do rozmowy. `answer_to`: wiadomość z Chat, którą zadanie wykonuje (nie powtarzamy jej).
+        `ask=False`: sama karta, bo treść zlecenia jest już w odpowiedzi. W trakcie odpowiedzi czeka na jej koniec,
+        żeby nie wejść w środek drzewa."""
+        with self._lock:
+            self._waiting.setdefault(cid, []).append((tid, answer_to, ask))
         self.flush(cid)
 
     def flush(self, cid: str) -> None:
         with self._lock:
-            if cid in self.service.engine.active():
+            if cid in self.service.engine.active() or cid in self.service.app.engine.active():
                 return
             items = self._waiting.pop(cid, [])
-            if not items or not self.conversation(cid):
+            if not items or not self.store._one("SELECT 1 AS x FROM conversations WHERE id=?", cid):
                 return
-            for tid, answer_to in items:
+            for tid, answer_to, ask in items:
                 if any(c["conversation_id"] == cid for c in self.cards(tid)):
                     continue  # to samo zlecenie drugi raz nie dopisuje drugiej karty
-                self._add(cid, self.service.db.task(tid), answer_to)
-        self.service.emit("thread", {"conversation": cid}, "codex")
-        self.service.emit_lists()
+                self._add(cid, self.service.db.task(tid), answer_to, ask)
+        role = "codex" if self.conversation(cid) else ""
+        self.service.emit("thread", {"conversation": cid}, role)
+        self.service.emit("lists", {}, role)
 
-    def _add(self, cid: str, task: dict, answer_to: str | None) -> None:
+    def _add(self, cid: str, task: dict, answer_to: str | None, ask: bool) -> None:
         store, spec = self.store, task["spec"]
         with store.tx():
             chain = store.thread(cid)
             leaf = chain[-1]["id"] if chain else None
             asked = next((m for m in reversed(chain) if m["role"] == "user"), None)
-            if not (answer_to and asked and asked["id"] == answer_to and asked["text"].strip() == spec["goal"]):
+            if ask and not (answer_to and asked and asked["id"] == answer_to and asked["text"].strip() == spec["goal"]):
                 leaf = store.add_message(cid, "user", spec["goal"], leaf, spec.get("attachments") or [], kind="work")["id"]
             store.add_message(cid, "assistant", report(task), leaf, kind="task", ref=task["id"])
+            self._delivered(task)
 
     def sync(self, tid: str) -> None:
         """Przepisuje raport na karty zadania (koniec, ponowienie, integracja zmian)."""
         task = self.service.db.task(tid)
-        text = report(task)
-        for card in self.cards(tid):
-            if self.store.message(card["id"])["text"] != text:
-                self.store.update_message(card["id"], text=text)
-                self.service.emit("thread", {"conversation": card["conversation_id"]}, "codex")
+        text, cards = report(task), self.cards(tid)
+        changed = []
+        with self.store.tx():
+            for card in cards:
+                if self.store.message(card["id"])["text"] != text:
+                    self.store.update_message(card["id"], text=text)
+                    changed.append(card["conversation_id"])
+            if cards:
+                self._delivered(task)
+        for cid in changed:
+            self.service.emit("thread", {"conversation": cid}, "codex" if self.conversation(cid) else "")
+
+    def _delivered(self, task: dict) -> None:
+        """Karta z raportem w rozmowie to dostarczony wynik."""
+        if task["status"] not in UNFINISHED:
+            self.service.db.update_task(task["id"], delivered=1)
 
     def recover(self) -> None:
         """Po zamknięciu aplikacji zadania w toku są nieudane: ich karty też mają to mówić."""
@@ -112,6 +133,10 @@ class Work:
                                   WHERE m.kind='task' AND m.text=''""")
         for row in rows:
             self.sync(row["ref"])
+        # Karta dopisywana po odpowiedzi czekała tylko w pamięci: odtwarzamy brakujące powiązania.
+        for row in self.store._all("""SELECT t.id, t.conversation_id FROM tasks t JOIN conversations c ON c.id=t.conversation_id
+                WHERE c.module='codex' AND t.delivered=0 AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.kind='task' AND m.ref=t.id)"""):
+            self.link(row["conversation_id"], row["id"])
 
     def adopt(self, tid: str) -> str:
         """Rozmowa, w której można omówić lub poprawić zadanie. Zadanie spoza rozmów (od Claude, z formularza) dostaje nową."""
