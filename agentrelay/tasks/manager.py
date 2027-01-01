@@ -170,6 +170,8 @@ class Tasks:
         model = model or spec["model"]
         provider, model, effort, instructions = self.executor(role, project_id, provider, model, effort or spec["effort"], spec["operation"])
         spec.update(model=model, effort=effort, instructions_text=instructions)
+        if not self.adapter_for(provider).capabilities().pdf and any(a["kind"] == "pdf" for a in self._files(spec)):
+            raise ValueError(tr("codex.no_pdf"))
         open_tasks = self.db.tasks(UNFINISHED)
         if len(open_tasks) >= MAX_UNFINISHED:
             raise ValueError(tr("codex.too_many"))

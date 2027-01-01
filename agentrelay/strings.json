@@ -1433,5 +1433,7 @@
   "result.fresh": ["Od nowa (odrzuć zmiany)", "Start over (discard changes)"],
   "result.fresh_confirm": ["Niezastosowane zmiany tego zadania zostaną usunięte bez możliwości odzyskania.", "The unapplied changes of this task will be deleted permanently."],
   "result.session_command": ["Nie znaleziono terminala. Uruchom sam: {command}", "No terminal found. Run it yourself: {command}"],
-  "result.not_durable": ["za duży na kopię — plik istnieje tylko w folderze źródłowym", "too large to copy — the file exists only in its source folder"]
+  "result.not_durable": ["za duży na kopię — plik istnieje tylko w folderze źródłowym", "too large to copy — the file exists only in its source folder"],
+  "center.newer": ["Nowsze", "Newer"],
+  "center.older": ["Starsze", "Older"]
 }

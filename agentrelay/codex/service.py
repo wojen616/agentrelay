@@ -280,10 +280,9 @@ class CodexService:
         return self.db.tasks(UNFINISHED, 50)
 
     def counts(self) -> dict:
-        tasks = self.db.tasks((*UNFINISHED, "completed"), 200)
-        of = lambda status: sum(t["status"] == status for t in tasks)
-        return {"running": of("running"), "queued": of("queued") + of("rate_limited"), "approval": of("approval"),
-                "review": sum(t["integration"] == "pending" for t in tasks), "paused": self.tasks.paused}
+        found = self.db.tally({"running": "status='running'", "queued": "status IN ('queued','rate_limited')", "approval": "status='approval'",
+                               "review": "integration='pending'"})
+        return {**found, "paused": self.tasks.paused}
 
     def state(self) -> dict:
         return {"enabled": self.config["codex.enabled"], "active": self.active_module, "info": self.info, "account": self.account,
@@ -298,18 +297,19 @@ class CodexService:
 
     def project_summary(self, project_id: str | None) -> dict:
         """Stan projektu po powrocie: co skończone, co trwa, co padło, co czeka na decyzję i czego użytkownik nie widział."""
-        tasks = [t for t in self.db.tasks(limit=500) if t["spec"].get("project") == project_id]
-        brief = lambda rows: [{"id": t["id"], "title": t["title"], "status": t["status"], "provider": t["provider"],
-                               "summary": ((t["result"] or {}).get("summary") or (t["error"] or {}).get("message") or t["question"])[:300]} for t in rows[:8]]
-        of = lambda *states: [t for t in tasks if t["status"] in states]
+        def brief(*where: str) -> list[dict]:
+            rows = self.db.summaries(*where, project=project_id or "none", limit=8)
+            return [{"id": t["id"], "title": t["title"], "status": t["status"], "provider": t["provider"],
+                     "summary": (t["summary"] or (t["error"] or {}).get("message") or t["question"])[:300]} for t in rows]
+        of = lambda *states: brief(f"status IN ({','.join(map(repr, states))})")
         threads = self.app.store._all("""SELECT id,title,module,updated_at,thread_of FROM conversations
                                         WHERE project_id IS ? AND done=0 AND archived=0 AND thread_of IS NOT NULL
                                         ORDER BY updated_at DESC LIMIT 8""", project_id)
         chats = self.app.store._all("""SELECT id,title,module,updated_at FROM conversations
                                       WHERE project_id IS ? AND archived=0 AND thread_of IS NULL ORDER BY updated_at DESC LIMIT 5""", project_id)
-        return {"completed": brief(of("completed")), "running": brief(of("queued", "starting", "running", "paused", "rate_limited")),
-                "errors": brief(of(*ERRORS)), "waiting": brief(of("approval", "input")),
-                "unseen": brief([t for t in of("completed") if not t["seen"]]), "threads": threads, "chats": chats}
+        return {"completed": of("completed"), "running": of("queued", "starting", "running", "paused", "rate_limited"),
+                "errors": of(*ERRORS), "waiting": of("approval", "input"), "unseen": brief("status='completed' AND seen=0"),
+                "threads": threads, "chats": chats}
 
     def task_state(self, conversation: str) -> str:
         """Dla konsultanta bez narzędzi: zadania projektu tej rozmowy (bez projektu: zlecone z niej)."""

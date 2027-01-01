@@ -239,6 +239,7 @@ CREATE INDEX tasks_created ON tasks(created_at DESC);
 CREATE INDEX tasks_project ON tasks(json_extract(spec,'$.project'), created_at DESC);
 CREATE INDEX tasks_undelivered ON tasks(delivered) WHERE delivered=0;
 CREATE INDEX messages_card ON messages(ref) WHERE kind='task';
+CREATE INDEX tasks_pending ON tasks(id) WHERE integration='pending';
 """]
 
 

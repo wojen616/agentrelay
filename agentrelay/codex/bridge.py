@@ -183,10 +183,10 @@ class Bridge:
         if status and status not in FILTERS:
             raise ValueError(f"status: {', '.join(FILTERS)}")
         since = self.service.now() - int(since_hours) * 3600 if since_hours else 0
-        found = [t for t in self.service.db.tasks(FILTERS.get(status, ()), 500)
-                 if (scope == "all" or not project_id or t["spec"].get("project") == project_id) and (not provider or t["provider"] == provider)
-                 and (not query or query.casefold() in f"{t['title']} {t['spec']['goal']}".casefold()) and t["created_at"] >= since]
-        return {"tasks": [brief(t) for t in found[:30]], "total": len(found)}
+        db = self.service.db
+        where = [f"status IN ({','.join(map(repr, FILTERS[status]))})"] if status else []
+        terms = {"project": None if scope == "all" else project_id, "provider": provider, "query": query, "since": since}
+        return {"tasks": [brief(db.task(t["id"])) for t in db.summaries(*where, **terms, limit=30)], "total": db.count(*where, **terms)}
 
     async def task_status(self, task_id: str) -> dict:
         return brief(self.service.db.task(task_id))

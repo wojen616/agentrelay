@@ -6,6 +6,8 @@ import zipfile
 import pytest
 
 from agentrelay import legacy, migration, paths
+from agentrelay.config import Config
+from agentrelay.core import db
 from agentrelay.core.media import Media
 from agentrelay.core.store import Store
 
@@ -112,3 +114,58 @@ def test_nothing_to_migrate(tmp_path, monkeypatch):
         monkeypatch.setenv(var, str(tmp_path / var))
     assert not migration.needed()
     assert migration.run() == {}
+
+
+def old_database(folder, schema=13):
+    """Baza w kształcie sprzed przebudowy (schemat 13), zrobiona samym SQL, a nie obecnym `Store`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(folder / "history.sqlite3", isolation_level=None)
+    con.create_function("fold", 1, db.fold, deterministic=True)
+    for script in db.MIGRATIONS[:schema]:
+        con.executescript(script)
+    con.execute(f"PRAGMA user_version={schema}")
+    con.execute("INSERT INTO conversations(id,title,created_at,updated_at,opened_at) VALUES('c1','Stara',1,1,1)")
+    con.execute("INSERT INTO messages(id,conversation_id,role,text,created_at) VALUES('m1','c1','user','z własnego katalogu',1)")
+    con.execute("UPDATE conversations SET leaf_id='m1'")
+    con.execute("INSERT INTO codex_tasks(id,title,spec,status,source,created_at) VALUES('t1','Audyt','{}','completed','user',1)")
+    con.close()
+
+
+def tables(database):
+    con = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        return con.execute("PRAGMA user_version").fetchone()[0], {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("interrupt", [None, "_data", "_settings"])
+def test_custom_data_folder_is_copied_and_never_opened_in_place(old, tmp_path, monkeypatch, interrupt):
+    custom = tmp_path / "dysk" / legacy.APP_ID
+    old_database(custom)
+    (old["config"] / "settings.json").write_text(json.dumps({"data.dir": str(custom)}))
+    if interrupt:
+        with monkeypatch.context() as m:
+            m.setattr(migration, interrupt, lambda *a, **k: (_ for _ in ()).throw(OSError("przerwano")))
+            with pytest.raises(OSError):
+                migration.run()
+    report = migration.run()
+    target = tmp_path / "dysk" / "agentrelay"
+    assert report["state"] == "done" and report["data_dir"] == str(target)
+    assert Config().data_dir() == target
+    store = Store(target)  # to tutaj AgentRelay zmienia schemat
+    assert [m["text"] for m in store.thread("c1")] == ["z własnego katalogu"]
+    assert store._one("SELECT title FROM tasks WHERE id='t1'")["title"] == "Audyt"
+    store.close()
+    version, names = tables(custom / "history.sqlite3")
+    assert version == 13 and "codex_tasks" in names and "tasks" not in names  # dawna aplikacja nadal ją otworzy
+    archive = zipfile.ZipFile(report["backup"])
+    archive.extract("history.sqlite3", tmp_path / "z-kopii")
+    assert tables(tmp_path / "z-kopii" / "history.sqlite3")[0] == 13  # kopia to ta baza, której naprawdę używano
+
+
+def test_missing_custom_data_folder_stops_the_migration(old, tmp_path):
+    (old["config"] / "settings.json").write_text(json.dumps({"data.dir": str(tmp_path / "odlaczony")}))
+    with pytest.raises(migration.MigrationError):
+        migration.run()
+    assert not (paths.config_dir() / "settings.json").exists() and not (paths.default_data_dir() / "history.sqlite3").exists()

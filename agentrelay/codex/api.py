@@ -288,11 +288,12 @@ def handover_context(app: App, id: str, message: str = "") -> str:
 @rpc("codex.task_create")
 def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder: str = "", project_id: str | None = None,
                 conversation_id: str | None = None, source_chat: str | None = None, answer_to: str | None = None, role: str = "worker",
-                provider: str = "", model: str = "", effort: str = "") -> dict:
+                provider: str = "", model: str = "", effort: str = "", from_chat: bool = False) -> dict:
     """Katalog: `folder` (token z natywnego dialogu), katalog rozmowy `source_chat`, folder projektu, domyślny katalog modułu.
 
     Tę samą kolejność pokazuje przycisk folderu w edytorze. `source_chat` (rozmowa z Codexem) dostaje kartę zadania;
     `conversation_id` to czat Claude, do którego wróci raport. `answer_to`: wiadomość z Chat, którą zadanie wykonuje.
+    `from_chat`: zlecenie z edytora czatu — powstaje w rozmowie (w razie potrzeby nowej) jako wiadomość i karta.
     """
     spec = {k: v for k, v in spec.items() if k not in ("cwd", "chat", "inherited", "seeded")}
     chat = app.codex.work.conversation(source_chat)
@@ -307,8 +308,18 @@ def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder
         cwd = app.store.project(project_id)["folder"]
     if not cwd and (spec.get("kind") not in ("consult", "plan") or spec.get("operation", "read") != "read"):
         cwd = app.config["codex.workdir"]
-    row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id, role=role,
-                                 provider=provider, model=model, effort=effort, answer_to=answer_to)
+    new = None
+    if from_chat and not chat and not conversation_id:  # najpierw odbiorca wyniku, potem zlecenie
+        new = conversation_id = app.store.create_conversation(project_id)["id"]
+    try:
+        row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id, role=role,
+                                     provider=provider, model=model, effort=effort, answer_to=answer_to, card=True if from_chat else None)
+    except Exception:
+        if new:
+            app.store.delete_conversation(new)
+        raise
+    if new:
+        app.emit("lists", {})
     return _summary(app, row)
 
 

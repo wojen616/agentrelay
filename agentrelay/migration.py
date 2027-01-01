@@ -41,6 +41,22 @@ def old_dirs() -> dict[str, Path]:
             "state": paths.state_dir().with_name(legacy.APP_ID)}
 
 
+def custom_data_dir(old: dict[str, Path]) -> Path | None:
+    """Katalog danych wskazany w dawnych ustawieniach (`data.dir`); to on, a nie domyślny, jest wtedy w użyciu."""
+    try:
+        value = json.loads((old["config"] / "settings.json").read_text("utf-8")).get("data.dir", "")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return Path(value) if isinstance(value, str) and value.startswith("/") else None
+
+
+def beside(source: Path) -> Path:
+    """Miejsce kopii danych z katalogu użytkownika: obok niego, a gdy tam nie wolno pisać, w domyślnym katalogu XDG."""
+    name = "agentrelay" if source.name == legacy.APP_ID else f"{source.name}-agentrelay"
+    target = source.with_name(name)
+    return target if os.access(source.parent, os.W_OK) else paths.default_data_dir()
+
+
 def marker_file() -> Path:
     return paths.config_dir() / MARKER
 
@@ -141,8 +157,8 @@ def _copy_tree(source: Path, target: Path, report: dict, what: str) -> None:
     os.replace(staging, target)
 
 
-def _data(old: dict[str, Path], report: dict) -> None:
-    source, target = old["data"], paths.default_data_dir()
+def _data(old: dict[str, Path], target: Path, report: dict) -> None:
+    source = old["data"]
     if not (source / DATABASE).is_file():
         return
     if (target / DATABASE).exists():  # poprzednia próba przeniosła już dane albo AgentRelay był używany: nie nadpisujemy
@@ -171,23 +187,22 @@ def _data(old: dict[str, Path], report: dict) -> None:
     report["data"] = "copied"
 
 
-def _settings(old: dict[str, Path], report: dict) -> None:
+def _settings(old: dict[str, Path], data: Path | None, report: dict) -> None:
+    """`data`: nowe miejsce kopii, gdy dawne ustawienia wskazywały własny katalog danych."""
     source, target = old["config"] / "settings.json", paths.config_dir() / "settings.json"
     if not source.is_file() or target.exists():
         return
     raw = source.read_bytes()
+    if data is not None:  # dopiero po sprawdzonej kopii: odtąd AgentRelay nie dotyka dawnego katalogu
+        values = json.loads(raw)
+        values["data.dir"] = "" if data == paths.default_data_dir() else str(data)
+        raw = json.dumps(values, ensure_ascii=False, indent=2).encode()
     paths.private_dir(target.parent)
     tmp = target.with_suffix(".tmp")
     tmp.write_bytes(raw)
     tmp.chmod(0o600)
     os.replace(tmp, target)
     report["settings"] = "copied"
-    try:
-        custom = json.loads(raw).get("data.dir", "")
-    except ValueError:
-        custom = ""
-    if custom:  # dane w miejscu wybranym przez użytkownika zostają tam, gdzie są
-        report["custom_data_dir"] = custom
 
 
 def _worktrees(old: dict[str, Path]) -> list[str]:
@@ -201,13 +216,21 @@ def run() -> dict:
         if not needed():
             return status()
         old = old_dirs()
+        target = paths.default_data_dir()
+        custom = custom_data_dir(old)
+        if custom:
+            if not (custom / DATABASE).is_file():  # np. odłączony dysk: lepiej nie startować niż pokazać starą historię
+                raise MigrationError(f"data folder from settings is not available: {custom}")
+            old["data"], target = custom, beside(custom)
         report = {"state": "copying", "from": {k: str(v) for k, v in old.items()}, "files": {}, "started": time.time(), "backup": status().get("backup", "")}
         if not report["backup"]:
             # Obok znacznika, nie w katalogu danych: ten powstaje dopiero jako gotowa, sprawdzona całość.
             report["backup"] = _backup(old, paths.config_dir() / "backups")
         _mark(report)
-        _data(old, report)
-        _settings(old, report)
+        _data(old, target, report)
+        _settings(old, target if custom else None, report)
+        if custom:
+            report["data_dir"] = str(target)
         review = old["state"] / "review"  # migawki plików do review pracy agenta
         if review.is_dir() and not (paths.state_dir() / "review").exists():
             _copy_tree(review, paths.state_dir() / "review", report, "review")

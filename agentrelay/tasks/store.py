@@ -26,6 +26,25 @@ def retryable(task: dict) -> bool:
 DONE = ("completed", "failed", "cancelled", "blocked", "interrupted", "disconnected")
 
 
+def _in(column: str, values: tuple) -> str:
+    return f"{column} IN ({','.join(repr(v) for v in values)})"  # wyłącznie stałe z tego modułu
+
+
+# Warunki filtrów Task Center. „Uwaga”: czeka na decyzję albo skończyło się źle, a użytkownik jeszcze nie widział.
+PROJECT = "json_extract(spec,'$.project')"
+ATTENTION = f"(status IN ('approval','input') OR seen=0 AND ({_in('status', ERRORS)} OR status='completed' AND {_in('outcome', UNSURE)}))"
+FILTERS = {"all": "1", "active": _in("status", ACTIVE), "waiting": _in("status", ("queued", "paused", "rate_limited")),
+           "attention": ATTENTION, "completed": "status='completed'", "failed": _in("status", ERRORS)}
+# Wiersz listy: bez pełnego zlecenia, raportu i treści wysłanej do wykonawcy.
+SUMMARY = ("id,title,status,stage,source,priority,integration,created_at,started_at,finished_at,error,provider,role,model,outcome,question,"
+           "heartbeat,seen,conversation_id,group_id,parent_id,resume_at,chat_id,worktree,"
+           f"{PROJECT} AS project,json_extract(spec,'$.operation') AS operation,json_extract(spec,'$.kind') AS kind,"
+           "json_extract(spec,'$.cwd') AS cwd,json_extract(spec,'$.session_provider') AS session_provider,"
+           "substr(json_extract(result,'$.summary'),1,400) AS summary")
+SEARCHED = ("fold(id||' '||title||' '||coalesce(json_extract(spec,'$.goal'),'')||' '||"
+            "coalesce(json_extract(result,'$.summary'),''))")
+
+
 class TaskStore:
     """Mieszanka dla obiektu z `store`, `_load` i `_update` (zob. `codex.store.CodexStore`)."""
 
@@ -48,6 +67,45 @@ class TaskStore:
     def tasks(self, statuses: tuple[str, ...] = (), limit: int = 200) -> list[dict]:
         where = f"WHERE status IN ({','.join('?' * len(statuses))})" if statuses else ""
         return [self._load(r) for r in self.store._all(f"SELECT * FROM tasks {where} ORDER BY created_at DESC, rowid DESC LIMIT ?", *statuses, limit)]
+
+    @staticmethod
+    def _where(where: tuple[str, ...], project: str | None, provider: str, query: str, since: float) -> tuple[str, list]:
+        """`project`: identyfikator, „none” (bez projektu) albo None lub pusty (wszystkie)."""
+        parts, args = list(where) or ["1"], []
+        if project == "none":
+            parts.append(f"{PROJECT} IS NULL")
+        elif project:
+            parts.append(f"{PROJECT}=?")
+            args.append(project)
+        if provider:
+            parts.append("provider=?")
+            args.append(provider)
+        if query.strip():
+            parts.append(f"instr({SEARCHED}, fold(?))>0")
+            args.append(query.strip())
+        if since:
+            parts.append("created_at>=?")
+            args.append(since)
+        return " AND ".join(f"({p})" for p in parts), args
+
+    def summaries(self, *where: str, project: str | None = None, provider: str = "", query: str = "", since: float = 0,
+                  limit: int = 100, offset: int = 0) -> list[dict]:
+        sql, args = self._where(where, project, provider, query, since)
+        rows = self.store._all(f"SELECT {SUMMARY} FROM tasks WHERE {sql} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                               *args, limit, offset)
+        for row in rows:
+            row["error"] = json.loads(row["error"]) if row["error"] else None
+        return rows
+
+    def count(self, *where: str, project: str | None = None, provider: str = "", query: str = "", since: float = 0) -> int:
+        sql, args = self._where(where, project, provider, query, since)
+        return self.store._one(f"SELECT count(*) AS n FROM tasks WHERE {sql}", *args)["n"]
+
+    def tally(self, sums: dict[str, str], project: str | None = None) -> dict[str, int]:
+        """Kilka liczników jednym przebiegiem po tabeli: {nazwa: warunek}."""
+        sql, args = self._where((), project, "", "", 0)
+        columns = ",".join(f"coalesce(sum({condition}),0) AS {name}" for name, condition in sums.items())
+        return self.store._one(f"SELECT {columns} FROM tasks WHERE {sql}", *args)
 
     def update_task(self, tid: str, **changes: Any) -> dict:
         self._update("tasks", TASK_FIELDS, tid, changes)

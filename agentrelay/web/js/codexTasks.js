@@ -238,9 +238,10 @@ export function taskForm(defaults = {}) {
       button(tr("codex.delegate"), async () => {
         const token = folder;
         folder = null;
-        await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, ...executor() });
+        const task = await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, from_chat: !!defaults.done, ...executor() });
         d.close();
         toast(tr("codex.task_added"));
+        await defaults.done?.(task);
       }, "primary")));
   goal.focus();
 }

@@ -8,68 +8,60 @@ from typing import TYPE_CHECKING
 
 from ..codex.detect import environment
 from ..services.api import rpc
-from .store import ACTIVE, ERRORS, UNFINISHED
+from .store import ATTENTION, ERRORS, FILTERS
 
 if TYPE_CHECKING:
     from ..app import App
 
-FILTERS = {"all": (), "active": ACTIVE, "waiting": ("queued", "paused", "rate_limited"), "attention": ("approval", "input", *ERRORS),
-           "completed": ("completed",), "failed": ERRORS}
+PAGE = 100
+FINISHED = ("completed", "cancelled", *ERRORS)
 
-
-def needs_attention(task: dict) -> bool:
-    """Czeka na decyzję albo skończyło się błędem, którego użytkownik jeszcze nie widział."""
-    return task["status"] in ("approval", "input") or task["status"] in ERRORS and not task["seen"]
 
 
 def row(app: App, task: dict) -> dict:
-    """Wiersz listy: bez wyniku i treści zlecenia, bo te czyta się dopiero po rozwinięciu."""
-    spec, result = task["spec"], task["result"] or {}
+    """Wiersz listy z `summaries` (albo z pełnego rekordu zadania): wynik i zlecenie czyta się dopiero po rozwinięciu."""
+    if "spec" in task:
+        spec, result = task["spec"], task["result"] or {}
+        task = {**task, "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"],
+                "session_provider": spec.get("session_provider"), "summary": (result.get("summary") or "")[:400]}
     asking = app.codex.tasks.asks.get(task["id"])
+    session = app.codex.tasks.session_actions({**task, "spec": {"session_provider": task["session_provider"]}})
     return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "provider", "role", "model", "outcome", "question", "heartbeat", "seen",
-                                     "conversation_id", "group_id", "parent_id", "resume_at")},
-            "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"],
-            "summary": (result.get("summary") or "")[:400], "ask": asking[0] if asking else None,
+                                     "conversation_id", "group_id", "parent_id", "resume_at", "project", "operation", "kind", "cwd")},
+            **session, "summary": task["summary"] or "", "ask": asking[0] if asking else None,
             "full_access": app.codex.tasks.has_full(task["id"])}
 
 
 @rpc("tasks.overview")
 def overview(app: App, project: str = "") -> dict:
-    tasks = [t for t in app.codex.db.tasks(limit=500) if not project or t["spec"].get("project") == project]
-    return {"active": [row(app, t) for t in tasks if t["status"] in (*ACTIVE, "approval", "input")][:20],
-            "running": sum(t["status"] in ACTIVE for t in tasks),
-            "queued": sum(t["status"] in FILTERS["waiting"] for t in tasks),
-            "attention": sum(needs_attention(t) for t in tasks),
-            "unseen": sum(t["status"] == "completed" and not t["seen"] for t in tasks),
-            "paused": app.codex.tasks.paused}
+    db = app.codex.db
+    counts = db.tally({"running": FILTERS["active"], "queued": FILTERS["waiting"], "attention": ATTENTION,
+                       "unseen": "status='completed' AND seen=0"}, project or None)
+    live = db.summaries("status IN ('starting','running','approval','input')", project=project or None, limit=20)
+    return {"active": [row(app, t) for t in live], **counts, "paused": app.codex.tasks.paused}
 
 
 @rpc("tasks.list")
-def listing(app: App, filter: str = "all", project: str = "", provider: str = "", query: str = "", limit: int = 100) -> dict:
-    needle = query.casefold().strip()
-
-    def match(task: dict) -> bool:
-        if filter == "attention" and not needs_attention(task):
-            return False
-        if project and task["spec"].get("project") != (None if project == "none" else project):
-            return False
-        if provider and task["provider"] != provider:
-            return False
-        return not needle or needle in " ".join((task["id"], task["title"], task["spec"]["goal"], (task["result"] or {}).get("summary", ""))).casefold()
-
-    found = [t for t in app.codex.db.tasks(FILTERS.get(filter, ()), 1000) if match(t)]
-    return {"tasks": [row(app, t) for t in found[:max(1, min(500, int(limit)))]], "total": len(found)}
+def listing(app: App, filter: str = "all", project: str = "", provider: str = "", query: str = "", limit: int = PAGE,
+            offset: int = 0) -> dict:
+    db, where = app.codex.db, FILTERS.get(filter, "1")
+    terms = {"project": project or None, "provider": provider, "query": query}
+    found = db.summaries(where, **terms, limit=max(1, min(500, int(limit))), offset=max(0, int(offset)))
+    return {"tasks": [row(app, t) for t in found], "total": db.count(where, **terms), "page": PAGE}
 
 
 @rpc("tasks.seen")
 def seen(app: App, id: str = "") -> None:
     """Bez `id`: wszystkie zakończone."""
-    ids = [id] if id else [t["id"] for t in app.codex.db.tasks(("completed", "cancelled", *ERRORS), 1000) if not t["seen"]]
-    for tid in ids:
-        if not app.codex.db.task(tid)["seen"]:
-            app.codex.db.update_task(tid, seen=1)
-    if ids:
+    sql = f"UPDATE tasks SET seen=1 WHERE seen=0 AND status IN ({','.join('?' * len(FINISHED))})"
+    with app.codex.db.store.tx() as con:
+        changed = con.execute(sql + (" AND id=?" if id else ""), (*FINISHED, *([id] if id else []))).rowcount
+    if id and not changed:  # otwarte zadanie, które jeszcze trwa
+        changed = int(not app.codex.db.task(id)["seen"])
+        if changed:
+            app.codex.db.update_task(id, seen=1)
+    if changed:
         app.codex.emit_tasks()
 
 

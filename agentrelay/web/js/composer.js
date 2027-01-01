@@ -61,9 +61,17 @@ export class Composer {
     this.access = h("select.access", { title: tr("composer.mode"), "aria-label": tr("composer.mode"), onchange: act(() => this.pane.change({ params: { ...this.pane.params(), access: this.access.value } })) },
       [["", "composer.mode_auto"], ["chat", "composer.mode_chat"], ["read", "operation.read"], ["test", "operation.test"], ["write", "operation.write"]].map(([value, key]) => h("option", { value }, tr(key))));
     return [this.access, h("button.button.small.new-task", { type: "button", title: tr("composer.new_task_hint"), onclick: () => taskForm({ goal: this.input.value,
-      project_id: this.pane.conversation?.project_id ?? this.pane.pending?.project_id ?? null, conversation_id: this.pane.id }) }, icon("plus"), h("span", tr("composer.new_task")))];
+      attachments: this.attachments.map((a) => a.id), project_id: this.pane.conversation?.project_id ?? this.pane.pending?.project_id ?? null,
+      conversation_id: this.pane.id, done: (task) => this.delegated(task) }) }, icon("plus"), h("span", tr("composer.new_task")))];
   }
   actions() { return []; }
+  /** Treść i załączniki poszły do zadania: edytor i szkic są puste, a widać rozmowę, do której wróci wynik. */
+  async delegated(task) {
+    this.saveDraft.flush();
+    this.fill("", []);
+    await this.pane.call("draft.save", { key: this.key, text: "", attachments: [] });
+    if (task.conversation_id) await this.pane.open(task.conversation_id);
+  }
   effort() { return this.pane.params().effort ?? defaultEffort(this.pane); }
 
   // ---- szkic ---------------------------------------------------------------
