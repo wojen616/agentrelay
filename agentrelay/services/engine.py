@@ -16,6 +16,7 @@ from ..core.media import Media
 from ..core.secrets import Vault
 from ..core.store import Store
 from ..i18n import tr
+from ..providers.adapter import MODES
 from ..providers.base import Provider, ProviderError, Request, Turn
 from ..providers.claude_code import describe
 from ..providers.registry import PROVIDERS, provider_for
@@ -98,6 +99,7 @@ class Engine:
         self._watch: Any = None  # pilnowanie godzin wznowienia
         self.stages: dict[str, str] = {}  # co teraz robi każda odpowiedź (panel agentów)
         self.started: dict[str, float] = {}
+        self.external: Callable[[str], Provider] | None = None  # dostawcy spoza rejestru (Codex), z adaptera
         self.app_tools: Callable[[str, Callable], Any] | None = None  # (rozmowa, pytanie o zgodę) → serwer narzędzi aplikacji
         self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
         self.work: Any = None  # migawki plików wokół odpowiedzi z dostępem do nich: before(rozmowa, odpowiedź, folder), after(odpowiedź)
@@ -118,6 +120,8 @@ class Engine:
         self.loop.run_forever()
 
     def provider(self, pid: str) -> Provider:
+        if pid not in self.providers and pid not in PROVIDERS and self.external:
+            self.providers[pid] = self.external(pid)
         if pid not in self.providers:
             self.providers[pid] = PROVIDERS[pid](self.config.__getitem__, lambda: self.vault.get(pid),
                                                  lambda a: self.media.b64(a), lambda a: self.media.read(a).decode("utf-8"))
@@ -665,7 +669,7 @@ class Engine:
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
                        context_files=files, folder=folder, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
                        effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],
-                       fallback=self.config["claude.fallback"])
+                       fallback=self.config["claude.fallback"], access=params.get("access") if params.get("access") in MODES else "")
 
     async def _snapshot(self, request: Request, cid: str, mid: str) -> None:
         """Stan plików sprzed pracy; bez dostępu do plików nie ma czego porównywać."""

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from .. import paths
 from ..i18n import tr
 from . import detect, permissions, usage
+from .adapter import CodexAdapter
 from .bridge import Bridge
 from .client import AppServer, CodexError
 from .engine import CodexEngine
@@ -47,6 +48,7 @@ class CodexService:
         self.tasks = Tasks(self)
         self.reviews = Reviews(self)
         self.work = Work(self)
+        self.adapter = CodexAdapter(self)
         self.closing = False
         self._lock = threading.Lock()
         self._poll: Any = None
@@ -176,6 +178,8 @@ class CodexService:
 
     def emit_state(self) -> None:
         self.emit("codex_state", self.state())
+        if hasattr(self.app, "adapters"):
+            self.emit("models", self.app.models)
 
     def emit_lists(self) -> None:
         self.emit("lists", {}, "codex")
@@ -280,6 +284,10 @@ class CodexService:
 
     def busy(self) -> bool:
         return bool(self.engine.active() or self.tasks.running or self.reviews.running)
+
+    @staticmethod
+    def scratch_dir() -> Path:
+        return paths.private_dir(paths.cache_dir() / "codex-chat")
 
     @staticmethod
     def worktrees_dir() -> Path:

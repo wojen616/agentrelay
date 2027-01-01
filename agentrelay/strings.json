@@ -1235,5 +1235,8 @@
   "sh.legacy_running": ["Claude Overlay nadal działa. Dane przeniosą się przy pierwszym uruchomieniu AgentRelay po jego zamknięciu.", "Claude Overlay is still running. Your data will be moved on the first start of AgentRelay after you quit it."],
   "sh.legacy_failed": ["Nie udało się przenieść danych z Claude Overlay. Stare dane są nietknięte; instalacja przerwana.", "Could not move your Claude Overlay data. The old data is untouched; installation stopped."],
   "sh.legacy_kept": ["Dane Claude Overlay skopiowano. Stare pliki i dane zostały; program usuniesz poleceniem packaging/uninstall.sh --legacy.", "Claude Overlay data was copied. The old files and data are still there; remove the old program with packaging/uninstall.sh --legacy."],
-  "sh.legacy_removed": ["Usunięto program Claude Overlay. Jego dane zostały w: {path}", "Removed the Claude Overlay program. Its data is still in: {path}"]
+  "sh.legacy_removed": ["Usunięto program Claude Overlay. Jego dane zostały w: {path}", "Removed the Claude Overlay program. Its data is still in: {path}"],
+  "provider.api_key": ["Klucz API", "API key"],
+  "provider.claude_tasks_need_plan": ["Zadania w tle dla Claude wymagają zalogowanego Claude Code (sam klucz API nie daje narzędzi).", "Claude background tasks need a signed-in Claude Code (an API key alone provides no tools)."],
+  "provider.denied_by_mode": ["Tryb tego zadania nie pozwala na to działanie.", "This task's mode does not allow that action."]
 }

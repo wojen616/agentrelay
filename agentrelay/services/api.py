@@ -97,6 +97,20 @@ def boot(app: App, view: str) -> dict:
             "game_mode": app.game_mode, "eye": app.eye, "lists": lists(Scope(app)), "codex": app.codex.state()}
 
 
+@rpc("providers.list")
+def providers_list(app: App) -> list:
+    """Dostawcy z ich stanem, możliwościami i modelami: interfejs pokazuje tylko to, co naprawdę działa."""
+    return app.adapters.describe()
+
+
+@rpc("providers.refresh")
+def providers_refresh(app: App) -> list:
+    for adapter in app.adapters:
+        app.engine.submit(adapter.refresh()).result(90)
+    app.emit("models", app.models)
+    return app.adapters.describe()
+
+
 @shared("app.lists")
 def lists(s: Scope) -> dict:
     store = s.store

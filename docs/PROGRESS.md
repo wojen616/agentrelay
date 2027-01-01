@@ -5,7 +5,7 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 ## Stan etapów
 - [x] 1. Audyt, branch, testy bazowe, pomiary „przed”
 - [x] 2. Rebranding, ścieżki, instalacja, migracja (testy: komplet 32 grup + test_migration, test_install)
-- [ ] 3. Adaptery dostawców i wykrywanie możliwości
+- [x] 3. Adaptery dostawców i wykrywanie możliwości (testy: 337 jednostkowych)
 - [ ] 4. Role, profile, uprawnienia, wspólny kontekst
 - [ ] 5. Task Manager niezależny od dostawcy
 - [ ] 6. Zdarzenia, wyniki, artefakty, konsultant
@@ -41,3 +41,8 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - Klucz API nie jest kopiowany: magazyn haseł czytany także pod dawnym atrybutem.
 - Drzewa robocze Git niezastosowanych zadań zostają w `~/.local/state/claude-overlay/` (repozytoria użytkownika trzymają ich pełne ścieżki). Nie wolno usuwać tego katalogu, dopóki są tam zmiany.
 - Katalog projektu (`claude_ui`) nie został przeniesiony: trwa w nim praca i działa z niego bieżąca sesja.
+
+### Etap 3
+- `providers/adapter.py` (`Adapter`, `Capabilities`, `Job`, `Outcome`), `providers/adapters.py` (lista), `providers/claude_adapter.py`, `codex/adapter.py`.
+- Codex może prowadzić rozmowę w głównym oknie (`codex:model`): sesja na odpowiedź, historia w treści, więc zmiana dostawcy nie gubi rozmowy.
+- Tryby chat/read/test/write: Claude dostaje tylko narzędzia trybu (`--tools`), Codex sandbox. Claude nie ma sandboxa poleceń, więc `Capabilities.sandbox = False` i każde polecenie zadania wymaga zgody.

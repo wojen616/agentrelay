@@ -38,6 +38,8 @@ MODELS = [
 FORMAT_NOTE = ("Wiadomość użytkownika zawiera całą dotychczasową rozmowę w znacznikach <turn role=\"user\"> i <turn role=\"assistant\"> "
                "(assistant to Twoje wcześniejsze odpowiedzi). Odpowiedz na ostatnią turę użytkownika samą treścią, bez znaczników i bez wspominania o tym formacie.")
 TOOLS = "Bash,Read,Edit,Write,NotebookEdit,Glob,Grep,WebFetch,WebSearch"
+# Tryby pracy egzekwuje sam program: narzędzia spoza listy dla niego nie istnieją.
+ACCESS_TOOLS = {"chat": "", "read": "Read,Glob,Grep", "test": "Bash,Read,Glob,Grep", "write": TOOLS}
 TOOLS_NOTE = ("Działasz w nakładce na pulpicie i masz dostęp do plików oraz poleceń na komputerze użytkownika. Zmiany mogą wymagać jego zgody; "
               "gdy odmówi, nie próbuj tego obejść inną drogą. Jeśli projekt, nad którym pracujesz, ma plik CLAUDE.md, najpierw go przeczytaj. "
               "Zapis rozmowy nie zawiera wyników narzędzi z wcześniejszych tur, więc w razie potrzeby sprawdź je ponownie. "
@@ -189,7 +191,9 @@ class ClaudeCodeProvider(Provider):
         return blocks
 
     def tools(self, req: Request) -> bool:
-        return req.approve is not None and self.setting("tools.mode") != "off"
+        if req.approve is None:
+            return False
+        return bool(ACCESS_TOOLS[req.access]) if req.access else self.setting("tools.mode") != "off"
 
     def folder(self, tools: bool, project: str = "") -> Path:
         if not tools:
@@ -206,7 +210,7 @@ class ClaudeCodeProvider(Provider):
         where = f"Folder z plikami projektu to {req.folder} i jest to Twój katalog roboczy." if tools and req.folder else ""
         system = "\n\n".join(s for s in (req.system.strip(), TOOLS_NOTE if tools else "", where, FORMAT_NOTE) if s)
         args = [program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                "--replay-user-messages", "--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", TOOLS if tools else "", "--disable-slash-commands",
+                "--replay-user-messages", "--no-session-persistence", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", (ACCESS_TOOLS.get(req.access) or TOOLS) if tools else "", "--disable-slash-commands",
                 *(("--permission-mode", "manual", "--permission-prompts", "host", "--permission-prompt-tool", "stdio") if tools else ("--permission-prompts", "none")),
                 "--thinking-display", "summarized" if req.show_thinking else "omitted",
                 "--model", req.model, "--append-system-prompt" if tools else "--system-prompt", system]

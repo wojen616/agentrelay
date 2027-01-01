@@ -32,6 +32,8 @@ from .desktop.shortcuts import Shortcuts
 from .desktop.windows import TITLES, Windows
 from .i18n import in_game_mode, tr
 from .providers import claude_code
+from .providers.adapters import Adapters
+from .providers.claude_adapter import ClaudeAdapter
 from .providers.registry import provider_for
 from .services import api
 from .services.engine import Engine
@@ -79,6 +81,12 @@ class App(QObject):
         self.command.connect(self.trigger)
         self.codex = CodexService(self)
         self.shortcuts.disabled = {"codex"}  # skrót Codexa rejestrujemy dopiero, gdy moduł działa
+        self.adapters = Adapters()
+        self.adapters.register(ClaudeAdapter(self.config.__getitem__, self.engine, lambda: self.plan,
+                                             lambda: bool(self.vault.peek("anthropic") or os.environ.get("ANTHROPIC_API_KEY")),
+                                             lambda: self.api_models))
+        self.adapters.register(self.codex.adapter)
+        self.engine.external = lambda pid: self.adapters[pid].provider()
         self.engine.app_tools = self.codex.claude_tools
         self.engine.reserved_by = self.codex.tasks.reserved
         self.engine.work = self.codex.reviews
@@ -356,10 +364,8 @@ class App(QObject):
 
     @property
     def models(self) -> list[dict]:
-        """Najpierw modele z planu; modele API, gdy jest klucz albo gdy nie ma innego wyjścia."""
-        plan = [asdict(m) for m in self.engine.provider("plan").default_models()] if self.plan["ready"] else []
-        api_ready = self.vault.peek("anthropic") or os.environ.get("ANTHROPIC_API_KEY")
-        return plan + (self.api_models if api_ready or not plan else [])
+        """Modele wszystkich dostawców, z którymi można teraz rozmawiać w głównym oknie."""
+        return [{**m, "provider": a.id} for a in self.adapters for m in a.models()]
 
     def refresh_plan(self) -> None:
         self.plan = claude_code.status()
@@ -388,7 +394,7 @@ class App(QObject):
         """Bez klucza API jedyną działającą drogą jest plan, więc ustawiamy jego model jako domyślny."""
         has_key = self.vault.peek("anthropic") or os.environ.get("ANTHROPIC_API_KEY")
         if self.plan["ready"] and not has_key and provider_for(self.config["claude.model"]) != "plan":
-            self.config.set("claude.model", self.models[0]["id"])
+            self.config.set("claude.model", self.adapters["claude"].models()[0]["id"])
             self.emit("settings", self.config.all())
 
     # ---- ustawienia i dane ---------------------------------------------------
