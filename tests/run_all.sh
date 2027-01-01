@@ -4,8 +4,8 @@
 cd "$(dirname "$0")/.." || exit 1
 py=$PWD/.dev/venv/bin/python fail=0
 # Resztki po przerwanych i nieudanych przebiegach; tylko starsze niż doba, więc trwające zostają.
-find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'claude-overlay-test.*' -user "$(id -u)" -mmin +1440 -exec rm -rf {} +
-out=$(mktemp -d -t claude-overlay-test.XXXXXX) || exit 1
+find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'agentrelay-test.*' -user "$(id -u)" -mmin +1440 -exec rm -rf {} +
+out=$(mktemp -d -t agentrelay-test.XXXXXX) || exit 1
 # Po udanym lub przerwanym przebiegu katalog znika, po błędzie zostaje do wglądu. KEEP=1 zostawia zawsze.
 cleanup() { if [ "$fail" = 0 ] && [ -z "${KEEP:-}" ]; then rm -rf "$out"; fi; }
 trap cleanup EXIT

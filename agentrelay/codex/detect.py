@@ -37,7 +37,7 @@ def _version_key(path: str) -> list[int]:
 
 def candidates(custom: str = "", search: bool = True) -> list[str]:
     """Kolejność: wskazany plik, zmienna testowa, PATH, typowe miejsca (z najnowszej wersji Node)."""
-    if forced := os.environ.get("CLAUDE_OVERLAY_CODEX"):
+    if forced := os.environ.get("AGENTRELAY_CODEX"):
         return [forced]
     out = [custom] if custom else []
     if search:

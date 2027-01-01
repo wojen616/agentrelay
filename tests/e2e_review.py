@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 tmp = Path(os.environ["XDG_DATA_HOME"]).parent
-for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OVERLAY_CODEX")):
+for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CODEX")):
     (tmp / f"bin-{name}").mkdir()
     program = tmp / f"bin-{name}" / name
     shutil.copy(Path(__file__).with_name(f"fake_{name}.py"), program)
@@ -56,7 +56,7 @@ def show():
 
 def setup():
     h.ready("full")
-    h.until(lambda: h.window("Claude"), "okno")
+    h.until(lambda: h.window("AgentRelay"), "okno")
     h.until(lambda: h.app.codex.active_module, "Codex", 15)
     project = h.app.store.save_project({"name": "Projekt", "folder": str(folder)})
     made["cid"] = h.app.store.create_conversation(project["id"])["id"]

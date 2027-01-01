@@ -9,7 +9,7 @@ shift $((OPTIND-1)); work=$1; shift
 mkdir -p "$work"/{config,data,cache,state,run}; chmod 700 "$work/run"
 printf '#!/usr/bin/env bash\n%s\necho $? > %q\nexit 0\n' "$(printf '%q ' "$@") > $(printf %q "$work/out.log") 2>&1" "$work/exit" > "$work/session.sh"
 rm -f "$work/exit"
-sock="wl-co-$$"
+sock="wl-ar-$$"
 # setsid: osobna grupa procesów, którą na końcu zamykamy w całości.
 setsid env -u DISPLAY -u WAYLAND_DISPLAY -u QT_WAYLAND_RECONNECT -u DBUS_SESSION_BUS_ADDRESS \
   XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" XDG_STATE_HOME="$work/state" \

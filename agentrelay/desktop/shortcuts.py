@@ -14,7 +14,7 @@ from ..i18n import tr
 from .dbus import Bus
 
 log = logging.getLogger(__name__)
-COMPONENT = "claude_overlay"
+COMPONENT = "agentrelay"
 ACCEL = ("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel")
 PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GlobalShortcuts")
 SET_PRESENT, NO_AUTOLOADING = 2, 4
@@ -153,9 +153,9 @@ class Shortcuts(QObject):
                     return
 
 
-def forget() -> None:
-    """Usuwa wpisy aplikacji z KGlobalAccel; używane przy odinstalowaniu."""
+def forget(component: str = COMPONENT) -> None:
+    """Usuwa wpisy aplikacji z KGlobalAccel; używane przy odinstalowaniu i po migracji z dawnej nazwy."""
     bus = Bus()
     if bus.has(ACCEL[0]):
         for action in SHORTCUTS:
-            bus.call(*ACCEL, "unregister", "ss", COMPONENT, action)
+            bus.call(*ACCEL, "unregister", "ss", component, action)

@@ -9,9 +9,9 @@ from test_codex import codex, until  # noqa: F401  (fixtura)
 from test_core import FakeVault, env, xdg  # noqa: F401  (fixtury)
 from test_plan import plan  # noqa: F401
 
-from claude_overlay.core.store import Store
-from claude_overlay.services import api
-from claude_overlay.services.engine import Engine
+from agentrelay.core.store import Store
+from agentrelay.services import api
+from agentrelay.services.engine import Engine
 
 
 def counts(working=0, asking=0, error=0, paused=0, unread=0):

@@ -4,7 +4,7 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 
 ## Stan etapów
 - [x] 1. Audyt, branch, testy bazowe, pomiary „przed”
-- [ ] 2. Rebranding, ścieżki, instalacja, migracja
+- [x] 2. Rebranding, ścieżki, instalacja, migracja (testy: komplet 32 grup + test_migration, test_install)
 - [ ] 3. Adaptery dostawców i wykrywanie możliwości
 - [ ] 4. Role, profile, uprawnienia, wspólny kontekst
 - [ ] 5. Task Manager niezależny od dostawcy
@@ -14,7 +14,7 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - [ ] 9. Optymalizacja, testy, dokumentacja
 
 ## Audyt (stan wyjściowy, commit 92ba093)
-- Python 3.13 + PySide6/QtWebEngine, frontend z modułów ES bez budowania, SQLite (11 migracji).
+- Python 3.13 + PySide6/QtWebEngine, frontend z modułów ES bez budowania, SQLite (13 migracji).
 - `services/engine.py`: silnik rozmów (drzewo wariantów, wątki, kolejka, wtrącenia/FORCE, czekanie na limit). Historia należy do aplikacji, nie do sesji CLI.
 - Claude: `providers/claude_code.py` (`claude -p`, stream-json, bez zapisu sesji) i `providers/anthropic_provider.py` (API).
 - Codex: `codex/` (App Server, własny silnik rozmów, kolejka zadań w worktree, review, pamięć wątku, przekazywanie promptów).
@@ -33,3 +33,11 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 | CPU w bezczynności (z pętlą testową) | 1,3 % |
 | otwarcie rozmowy z 600 wiadomościami | 0,68 s |
 | pamięć z długą rozmową | 696 MB |
+
+## Decyzje
+### Etap 2
+- Pakiet, polecenie, katalogi XDG, D-Bus (`org.agentrelay.App`), skróty, skrypt KWin, pliki desktop: `agentrelay`. Dawne nazwy są tylko w `agentrelay/legacy.py`.
+- Migracja (`agentrelay/migration.py`): kopia do katalogu przejściowego, weryfikacja (quick_check, liczby wierszy, sumy plików), zmiana nazwy; znacznik `migration.json`; archiwum bazy i ustawień w `~/.config/agentrelay/backups/`. Stare dane tylko czytane.
+- Klucz API nie jest kopiowany: magazyn haseł czytany także pod dawnym atrybutem.
+- Drzewa robocze Git niezastosowanych zadań zostają w `~/.local/state/claude-overlay/` (repozytoria użytkownika trzymają ich pełne ścieżki). Nie wolno usuwać tego katalogu, dopóki są tam zmiany.
+- Katalog projektu (`claude_ui`) nie został przeniesiony: trwa w nim praca i działa z niego bieżąca sesja.

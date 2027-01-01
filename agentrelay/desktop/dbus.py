@@ -10,8 +10,8 @@ from jeepney.bus_messages import message_bus
 from jeepney.io.blocking import open_dbus_connection
 
 log = logging.getLogger(__name__)
-SERVICE = "org.claudeoverlay.App"
-PATH = "/org/claudeoverlay/App"
+SERVICE = "org.agentrelay.App"
+PATH = "/org/agentrelay/App"
 
 
 class DBusError(RuntimeError):

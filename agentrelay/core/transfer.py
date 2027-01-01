@@ -14,12 +14,14 @@ from datetime import datetime
 from pathlib import Path
 
 from . import db
+from .. import legacy
 from ..i18n import STRINGS, tr
 from .media import BadFile, Media
 from .store import Store
 
 log = logging.getLogger(__name__)
-FORMAT = "claude-overlay/1"
+FORMAT = "agentrelay/1"
+OLD_FORMATS = (legacy.EXPORT_FORMAT,)  # eksporty z Claude Overlay wczytujemy tak samo
 WHO = {"user": tr("export.you"), "assistant": "Claude"}
 # Eksport z jednego języka musi dać się zaimportować w drugim.
 USER_NAMES = tuple(STRINGS["export.you"])
@@ -79,7 +81,7 @@ def _parse(raw: str, name: str) -> list[dict]:
         data = json.loads(raw)
     except ValueError:
         return [_parse_markdown(raw, name)]
-    if isinstance(data, dict) and data.get("format") == FORMAT:
+    if isinstance(data, dict) and data.get("format") in (FORMAT, *OLD_FORMATS):
         return data["conversations"]
     if isinstance(data, dict) and "chat_messages" in data:
         data = [data]

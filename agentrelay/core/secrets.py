@@ -12,11 +12,12 @@ import time
 import secretstorage
 from jeepney import DBusAddress, new_method_call
 
-from .. import APP_ID
+from .. import APP_ID, legacy
 from ..i18n import tr
 
 log = logging.getLogger(__name__)
 _ATTRS = {"application": APP_ID, "type": "api-key"}
+_OLD_ATTRS = {"application": legacy.APP_ID, "type": "api-key"}  # klucz zapisany przez Claude Overlay
 
 
 class VaultError(RuntimeError):
@@ -55,10 +56,12 @@ class Vault:
                 return
             time.sleep(0.1)
 
-    def _items(self, bus, provider: str) -> list:
+    def _items(self, bus, provider: str, old: bool = True) -> list:
         # Szukamy we wszystkich kolekcjach: sam odczyt nie zakłada magazynu i nie pyta o hasło,
-        # dopóki naprawdę nie ma w nim naszego klucza.
+        # dopóki naprawdę nie ma w nim naszego klucza. Klucz dawnej aplikacji liczy się, gdy nie ma nowego.
         items = list(secretstorage.search_items(bus, {**_ATTRS, "provider": provider}))
+        if old:
+            items += secretstorage.search_items(bus, {**_OLD_ATTRS, "provider": provider})
         for item in items:
             if item.is_locked() and item.unlock():
                 raise VaultError(tr("vault.locked"))
@@ -88,7 +91,7 @@ class Vault:
             self._memory[provider] = value
             self._loaded.add(provider)
             try:
-                self._run(lambda bus: self._collection(bus).create_item(f"Claude Overlay ({provider})", {**_ATTRS, "provider": provider}, value.encode(), replace=True))
+                self._run(lambda bus: self._collection(bus).create_item(f"AgentRelay ({provider})", {**_ATTRS, "provider": provider}, value.encode(), replace=True))
                 self.persistent = True
             except Exception as exc:
                 log.warning("Nie zapisano klucza w magazynie: %s", type(exc).__name__)

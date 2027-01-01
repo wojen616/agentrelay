@@ -35,7 +35,7 @@ def set_autostart(enabled: bool) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(f"""[Desktop Entry]
 Type=Application
-Name=Claude Overlay
+Name=AgentRelay
 Comment={tr("system.autostart_comment")}
 Exec="{launcher()}" --hidden
 Icon={APP_ID}

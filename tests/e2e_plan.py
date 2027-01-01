@@ -11,8 +11,8 @@ if LIVE:
 else:
     fake = OUT_DIR / "claude"
     shutil.copy(Path(__file__).with_name("fake_claude.py"), fake)
-    os.environ["CLAUDE_OVERLAY_CLAUDE"] = str(fake)
-os.environ["CLAUDE_OVERLAY_CLAUDE"] = os.environ.get("CLAUDE_OVERLAY_CLAUDE") or str(Path.home() / ".local/bin/claude")
+    os.environ["AGENTRELAY_CLAUDE"] = str(fake)
+os.environ["AGENTRELAY_CLAUDE"] = os.environ.get("AGENTRELAY_CLAUDE") or str(Path.home() / ".local/bin/claude")
 import harness  # noqa: E402
 
 del os.environ["ANTHROPIC_API_KEY"]

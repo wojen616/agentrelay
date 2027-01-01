@@ -1,18 +1,18 @@
 [Desktop Entry]
 Type=Application
-Name=Claude Overlay
-GenericName=Claude AI client
-GenericName[pl]=Klient Claude AI
-Comment=Chat with Claude, with an overlay on top of any application
-Comment[pl]=Rozmowy z Claude i nakładka dostępna nad każdą aplikacją
+Name=AgentRelay
+GenericName=AI agent command center
+GenericName[pl]=Centrum dowodzenia agentami AI
+Comment=Your AI Agent Command Center
+Comment[pl]=Your AI Agent Command Center
 Exec="@BIN@"
-Icon=claude-overlay
+Icon=agentrelay
 Terminal=false
 Categories=Utility;
-Keywords=claude;ai;chat;overlay;
-Keywords[pl]=claude;ai;czat;nakładka;overlay;
+Keywords=agentrelay;ai;agents;claude;codex;chat;overlay;
+Keywords[pl]=agentrelay;ai;agenci;claude;codex;czat;nakładka;
 StartupNotify=true
-StartupWMClass=claude-overlay
+StartupWMClass=agentrelay
 Actions=toggle;new;look;screenshot;quit;
 
 [Desktop Action toggle]
@@ -26,13 +26,13 @@ Name[pl]=Nowa rozmowa
 Exec="@BIN@" --new
 
 [Desktop Action look]
-Name=Show Claude the screen
-Name[pl]=Pokaż Claude ekran
+Name=Show the agent your screen
+Name[pl]=Pokaż ekran agentowi
 Exec="@BIN@" --look
 
 [Desktop Action screenshot]
-Name=Screenshot to Claude
-Name[pl]=Screenshot do Claude
+Name=Screenshot to chat
+Name[pl]=Screenshot do rozmowy
 Exec="@BIN@" --screenshot
 
 [Desktop Action quit]

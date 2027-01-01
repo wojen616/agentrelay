@@ -12,7 +12,7 @@ from test_codex import codex, until  # noqa: F401  (fixtura)
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 from test_plan import plan  # noqa: F401  (fixtura)
 
-from claude_overlay.providers.base import FORCE_NOTE
+from agentrelay.providers.base import FORCE_NOTE
 
 SAID = "zmien kierunek"
 

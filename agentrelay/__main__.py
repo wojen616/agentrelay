@@ -39,6 +39,24 @@ def main() -> int:
     if command == "quit":
         return 0
 
+    # Migracja przed pierwszym otwarciem ustawień i bazy. Działająca stara aplikacja mogłaby jeszcze pisać, więc czekamy.
+    from . import legacy, migration
+    if migration.needed() and bus and bus.has(legacy.SERVICE):
+        log.error(tr("migration.close_old"))
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        qt = QApplication(sys.argv[:1])
+        QMessageBox.information(None, APP_NAME, tr("migration.close_old"))
+        return 1
+    try:
+        migration.run()
+    except Exception as exc:  # dawne dane są nietknięte; nie startujemy z pustą historią, żeby nikt jej nie uznał za utraconą
+        log.exception("Migracja nieudana")
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        qt = QApplication(sys.argv[:1])
+        QMessageBox.critical(None, APP_NAME, tr("migration.failed", detail=str(exc)[:300]))
+        return 1
+    migration.integrate(bus)
+
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 

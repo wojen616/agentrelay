@@ -89,7 +89,7 @@ def seed(repo: str, tree: str, paths: set[str]) -> str:
         elif not source.exists():
             target.unlink(missing_ok=True)
     git(tree, "add", "-A")
-    git(tree, "-c", "user.name=Claude Overlay", "-c", "user.email=worker@localhost", "-c", "commit.gpgsign=false",
+    git(tree, "-c", "user.name=AgentRelay", "-c", "user.email=worker@localhost", "-c", "commit.gpgsign=false",
         "commit", "-q", "--allow-empty", "--no-verify", "-m", "Worker: stan z poprzednich zadań")
     return git(tree, "rev-parse", "HEAD").stdout.decode().strip()
 

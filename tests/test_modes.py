@@ -8,7 +8,7 @@ import pytest
 from test_codex import codex, repo, until  # noqa: F401  (fixtury)
 from test_core import env, xdg  # noqa: F401
 
-from claude_overlay.codex import api, memory
+from agentrelay.codex import api, memory
 
 
 @pytest.fixture

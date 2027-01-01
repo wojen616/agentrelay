@@ -1,0 +1,262 @@
+"""Przeniesienie danych Claude Overlay do AgentRelay.
+
+Dawne pliki są wyłącznie czytane, więc powrót do starej aplikacji zawsze jest możliwy. Dane trafiają najpierw do
+katalogu przejściowego, są sprawdzane i dopiero wtedy jedną zmianą nazwy stają się katalogiem AgentRelay. Przerwanie
+w dowolnym miejscu kończy się ponowieniem od początku, a zakończona migracja zostawia znacznik i się nie powtarza.
+
+Nie kopiujemy: pamięci podręcznej, logów, kluczy (zostają w magazynie haseł, czytamy je stamtąd) ani drzew roboczych
+Gita niezastosowanych zadań. Te ostatnie są zapisane w repozytoriach użytkownika pełną ścieżką, więc zostają na miejscu.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+from . import legacy, paths
+
+log = logging.getLogger(__name__)
+MARKER = "migration.json"
+DATABASE = "history.sqlite3"
+SKIP_DATA = {DATABASE, f"{DATABASE}-wal", f"{DATABASE}-shm", f"{DATABASE}-journal"}
+
+
+class MigrationError(RuntimeError):
+    pass
+
+
+def old_dirs() -> dict[str, Path]:
+    return {"config": paths.config_dir().with_name(legacy.APP_ID), "data": paths.default_data_dir().with_name(legacy.APP_ID),
+            "state": paths.state_dir().with_name(legacy.APP_ID)}
+
+
+def marker_file() -> Path:
+    return paths.config_dir() / MARKER
+
+
+def status() -> dict:
+    try:
+        return json.loads(marker_file().read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def needed() -> bool:
+    old = old_dirs()
+    return status().get("state") != "done" and any((old[k] / name).is_file() for k, name in (("data", DATABASE), ("config", "settings.json")))
+
+
+def _mark(report: dict) -> None:
+    paths.private_dir(paths.config_dir())
+    tmp = marker_file().with_suffix(".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), "utf-8")
+    tmp.chmod(0o600)
+    os.replace(tmp, marker_file())
+
+
+@contextmanager
+def _locked() -> Iterator[None]:
+    paths.private_dir(paths.state_dir())
+    with open(paths.state_dir() / "migration.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _counts(database: Path) -> dict[str, int]:
+    con = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise MigrationError(f"quick_check: {database}")
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'messages_fts%' AND name NOT LIKE 'sqlite_%'")]
+        return {t: con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0] for t in sorted(tables)}
+    finally:
+        con.close()
+
+
+def _snapshot(source: Path, target: Path) -> None:
+    """Spójna kopia bazy, także z niescalonym dziennikiem WAL."""
+    con = sqlite3.connect(source)
+    copy = sqlite3.connect(target)
+    try:
+        con.backup(copy)
+    finally:
+        copy.close()
+        con.close()
+    target.chmod(0o600)
+
+
+def _files(root: Path, skip: set[str] = frozenset()) -> dict[str, str]:
+    """Ścieżka względna → suma pliku (albo cel dowiązania)."""
+    found = {}
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        if name in skip:
+            continue
+        if path.is_symlink():
+            found[name] = f"link:{os.readlink(path)}"
+        elif path.is_file():
+            with open(path, "rb") as handle:
+                found[name] = hashlib.file_digest(handle, "sha256").hexdigest()
+    return found
+
+
+def _backup(old: dict[str, Path], target: Path) -> str:
+    """Archiwum tego, co najtrudniej odtworzyć (baza i ustawienia), zanim cokolwiek powstanie po nowej stronie."""
+    paths.private_dir(target)
+    archive = target / f"before-migration-{time.strftime('%Y-%m-%d-%H%M%S')}.zip"
+    with tempfile.TemporaryDirectory(dir=target) as tmp:
+        partial = Path(tmp) / "backup.zip"
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as z:
+            if (old["data"] / DATABASE).is_file():
+                _snapshot(old["data"] / DATABASE, Path(tmp) / DATABASE)
+                z.write(Path(tmp) / DATABASE, DATABASE)
+            if (old["config"] / "settings.json").is_file():
+                z.write(old["config"] / "settings.json", "settings.json")
+        partial.chmod(0o600)
+        os.replace(partial, archive)
+    return str(archive)
+
+
+def _copy_tree(source: Path, target: Path, report: dict, what: str) -> None:
+    """Kopiuje katalog przez miejsce przejściowe i porównuje sumy; gotowy katalog pojawia się w jednym kroku."""
+    staging = target.with_name(f"{target.name}.migrating")
+    shutil.rmtree(staging, ignore_errors=True)
+    shutil.copytree(source, staging, symlinks=True)
+    copied = _files(staging)
+    if copied != _files(source):
+        raise MigrationError(f"{what}: copy differs")
+    report["files"][what] = len(copied)
+    staging.chmod(0o700)
+    os.replace(staging, target)
+
+
+def _data(old: dict[str, Path], report: dict) -> None:
+    source, target = old["data"], paths.default_data_dir()
+    if not (source / DATABASE).is_file():
+        return
+    if (target / DATABASE).exists():  # poprzednia próba przeniosła już dane albo AgentRelay był używany: nie nadpisujemy
+        report["data"] = report.get("data") or "kept-existing"
+        return
+    if target.exists():
+        if any(target.iterdir()):
+            raise MigrationError(f"target is not empty: {target}")
+        target.rmdir()
+    staging = target.with_name(f"{target.name}.migrating")
+    shutil.rmtree(staging, ignore_errors=True)
+    paths.private_dir(staging)
+    shutil.copytree(source, staging, symlinks=True, dirs_exist_ok=True,
+                    ignore=lambda folder, names: [n for n in names if Path(folder) == source and n in SKIP_DATA])
+    _snapshot(source / DATABASE, staging / DATABASE)
+    before, after = _counts(source / DATABASE), _counts(staging / DATABASE)
+    if before != after:
+        raise MigrationError(f"database differs: {before} != {after}")
+    original = {k: v for k, v in _files(source).items() if k not in SKIP_DATA}
+    copied = {k: v for k, v in _files(staging).items() if k not in SKIP_DATA}  # dziennik kopii powstaje przy jej sprawdzaniu
+    if original != copied:
+        raise MigrationError("attachments differ")
+    report["rows"], report["files"]["data"] = after, len(copied)
+    staging.chmod(0o700)
+    os.replace(staging, target)
+    report["data"] = "copied"
+
+
+def _settings(old: dict[str, Path], report: dict) -> None:
+    source, target = old["config"] / "settings.json", paths.config_dir() / "settings.json"
+    if not source.is_file() or target.exists():
+        return
+    raw = source.read_bytes()
+    paths.private_dir(target.parent)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_bytes(raw)
+    tmp.chmod(0o600)
+    os.replace(tmp, target)
+    report["settings"] = "copied"
+    try:
+        custom = json.loads(raw).get("data.dir", "")
+    except ValueError:
+        custom = ""
+    if custom:  # dane w miejscu wybranym przez użytkownika zostają tam, gdzie są
+        report["custom_data_dir"] = custom
+
+
+def _worktrees(old: dict[str, Path]) -> list[str]:
+    folder = old["state"] / "codex-worktrees"
+    return sorted(str(p) for p in folder.glob("*") if p.is_dir()) if folder.is_dir() else []
+
+
+def run() -> dict:
+    """Wykonuje migrację, jeśli jest potrzebna. Zwraca raport (ten sam, który zostaje w znaczniku)."""
+    with _locked():
+        if not needed():
+            return status()
+        old = old_dirs()
+        report = {"state": "copying", "from": {k: str(v) for k, v in old.items()}, "files": {}, "started": time.time(), "backup": status().get("backup", "")}
+        if not report["backup"]:
+            # Obok znacznika, nie w katalogu danych: ten powstaje dopiero jako gotowa, sprawdzona całość.
+            report["backup"] = _backup(old, paths.config_dir() / "backups")
+        _mark(report)
+        _data(old, report)
+        _settings(old, report)
+        review = old["state"] / "review"  # migawki plików do review pracy agenta
+        if review.is_dir() and not (paths.state_dir() / "review").exists():
+            _copy_tree(review, paths.state_dir() / "review", report, "review")
+        report["worktrees_left_in_place"] = _worktrees(old)
+        report.update(state="done", finished=time.time())
+        _mark(report)
+        log.info("Przeniesiono dane Claude Overlay (pliki: %s)", report["files"])
+        return report
+
+
+def integrate(bus) -> None:
+    """Jednorazowo po przeniesieniu: zwalnia skróty i autostart dawnej aplikacji, żeby nie kolidowały z nowymi."""
+    report = status()
+    if report.get("state") != "done" or report.get("integrated"):
+        return
+    try:
+        if bus:
+            from .desktop.shortcuts import forget
+            forget(legacy.SHORTCUT_COMPONENT)
+        report["autostart"] = adopt_autostart()
+        _mark({**report, "integrated": True})
+    except Exception:
+        log.warning("Nie przejęto skrótów lub autostartu dawnej aplikacji", exc_info=True)
+
+
+def adopt_autostart() -> bool:
+    """Autostart starej aplikacji zastępujemy nowym; dawny plik zostaje w katalogu ustawień."""
+    old = paths.autostart_file().with_name(f"{legacy.APP_ID}.desktop")
+    if not old.is_file():
+        return False
+    from .desktop import integration
+    try:
+        integration.set_autostart(True)
+    except ValueError:  # uruchomienie z repozytorium, bez instalacji
+        return False
+    os.replace(old, paths.config_dir() / "legacy-autostart.desktop")
+    return True
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    try:
+        report = run()
+    except (MigrationError, OSError, sqlite3.Error) as exc:
+        print(f"migration failed: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

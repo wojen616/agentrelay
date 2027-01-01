@@ -11,10 +11,10 @@ from types import SimpleNamespace
 import pytest
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 
-from claude_overlay.codex import detect, isolation, permissions, usage
-from claude_overlay.codex.engine import extract_prompt
-from claude_overlay.codex.service import CodexService
-from claude_overlay.services.engine import Busy
+from agentrelay.codex import detect, isolation, permissions, usage
+from agentrelay.codex.engine import extract_prompt
+from agentrelay.codex.service import CodexService
+from agentrelay.services.engine import Busy
 
 
 def until(check, what, timeout=10):
@@ -31,7 +31,7 @@ def codex(env, tmp_path, monkeypatch):  # noqa: F811
     bin_dir.mkdir()
     program = bin_dir / "codex"
     shutil.copy(Path(__file__).with_name("fake_codex.py"), program)
-    monkeypatch.setenv("CLAUDE_OVERLAY_CODEX", str(program))
+    monkeypatch.setenv("AGENTRELAY_CODEX", str(program))
     monkeypatch.setenv("OPENAI_API_KEY", "sk-platny")
     notes = []
     app = SimpleNamespace(config=env.cfg, store=env.store, media=env.media, engine=env.engine,
@@ -98,7 +98,7 @@ def test_detects_installation_and_hides_keys(codex):
 
 
 def test_missing_codex_leaves_the_app_alone(codex, monkeypatch):
-    monkeypatch.setenv("CLAUDE_OVERLAY_CODEX", "/brak")
+    monkeypatch.setenv("AGENTRELAY_CODEX", "/brak")
     service = codex.start()
     assert not service.info["installed"] and not service.active_module and service.claude_tools("x", None) is None
     with pytest.raises(ValueError, match="Nie znaleziono"):
@@ -116,7 +116,7 @@ def test_logged_out(codex):
 
 
 def test_finds_user_space_installs(tmp_path, monkeypatch):
-    monkeypatch.delenv("CLAUDE_OVERLAY_CODEX")
+    monkeypatch.delenv("AGENTRELAY_CODEX")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", "/usr/bin")
     for version in ("v18.1.0", "v22.3.0"):
@@ -258,7 +258,7 @@ def test_workshop_extracts_prompt_and_keeps_versions(codex):
 
 def test_import_cli_session_and_continue_it(codex):
     codex.start()
-    from claude_overlay.codex import api
+    from agentrelay.codex import api
     app = SimpleNamespace(codex=codex.service, engine=codex.engine, store=codex.store, emit=lambda *a: None)
     assert api.sessions(app)[0]["id"] == "cli-1"
     chat = api.import_session(app, "cli-1")
@@ -269,15 +269,15 @@ def test_import_cli_session_and_continue_it(codex):
 
 
 def test_shared_methods_exist_for_both_modules():
-    from claude_overlay.codex import api as _  # noqa: F401
-    from claude_overlay.services.api import METHODS
+    from agentrelay.codex import api as _  # noqa: F401
+    from agentrelay.services.api import METHODS
     for name in ("chat.open", "chat.send", "chat.search", "folder.save", "draft.save", "app.lists", "data.export", "shot.take", "screen.eye"):
         assert name in METHODS and f"codex.{name}" in METHODS
 
 
 def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
-    from claude_overlay.core import db
-    from claude_overlay.core.store import Store
+    from agentrelay.core import db
+    from agentrelay.core.store import Store
     every = db.MIGRATIONS
     monkeypatch.setattr(db, "MIGRATIONS", every[:-5])  # bez przenosin do wspólnej historii i nowszych
     old = Store(tmp_path)
@@ -489,7 +489,7 @@ def test_claude_delegates_through_mcp(codex, tmp_path, monkeypatch):
     claude = tmp_path / "claudebin" / "claude"
     claude.parent.mkdir()
     shutil.copy(Path(__file__).with_name("fake_claude.py"), claude)
-    monkeypatch.setenv("CLAUDE_OVERLAY_CLAUDE", str(claude))
+    monkeypatch.setenv("AGENTRELAY_CLAUDE", str(claude))
     codex.cfg.set("claude.model", "plan:claude-sonnet-5-6")
     service = codex.start()
     cid = codex.chat()

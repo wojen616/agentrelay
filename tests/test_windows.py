@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from claude_overlay.app import App
-from claude_overlay.desktop.windows import Windows
+from agentrelay.app import App
+from agentrelay.desktop.windows import Windows
 
 
 class FakeWindow:

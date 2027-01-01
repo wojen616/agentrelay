@@ -8,14 +8,14 @@ import zipfile
 import pytest
 from PySide6.QtGui import QColor, QImage
 
-from claude_overlay import config as config_module
-from claude_overlay.config import Config
-from claude_overlay.core import db, transfer
-from claude_overlay.core.media import BadFile, Media, encode
-from claude_overlay.core.store import Store
-from claude_overlay.desktop.gamepad import EVENT, Pad
-from claude_overlay.logs import redact
-from claude_overlay.services.engine import Busy, Engine
+from agentrelay import config as config_module
+from agentrelay.config import Config
+from agentrelay.core import db, transfer
+from agentrelay.core.media import BadFile, Media, encode
+from agentrelay.core.store import Store
+from agentrelay.desktop.gamepad import EVENT, Pad
+from agentrelay.logs import redact
+from agentrelay.services.engine import Busy, Engine
 from mock_api import serve
 
 

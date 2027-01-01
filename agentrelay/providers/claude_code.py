@@ -50,7 +50,7 @@ LIMIT_TEXT = re.compile(r"usage limit reached(?:\|(\d+))?|hit your (?:[\w-]+ )?l
 
 def executable() -> str | None:
     """Z menu lub ze Steam PATH bywa ubogi, więc sprawdzamy też stałe miejsce instalacji."""
-    if custom := os.environ.get("CLAUDE_OVERLAY_CLAUDE"):
+    if custom := os.environ.get("AGENTRELAY_CLAUDE"):
         return custom if os.access(custom, os.X_OK) else None
     local = Path.home() / ".local" / "bin" / "claude"
     return shutil.which("claude") or (str(local) if os.access(local, os.X_OK) else None)
@@ -58,7 +58,7 @@ def executable() -> str | None:
 
 def environment(**extra: str) -> dict[str, str]:
     """Bez kluczy i ustawień API z otoczenia: ta ścieżka ma korzystać wyłącznie z logowania claude.ai."""
-    keep = {"CLAUDE_CONFIG_DIR", "CLAUDE_OVERLAY_CLAUDE"}
+    keep = {"CLAUDE_CONFIG_DIR", "AGENTRELAY_CLAUDE"}
     env = {k: v for k, v in os.environ.items() if k in keep or not k.startswith(("ANTHROPIC_", "CLAUDE", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHON"))}
     return {**env, **extra}
 

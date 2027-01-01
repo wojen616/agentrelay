@@ -1,0 +1,5 @@
+"""AgentRelay — Your AI Agent Command Center."""
+__version__ = "2.0.0"
+APP_ID = "agentrelay"
+APP_NAME = "AgentRelay"
+TAGLINE = "Your AI Agent Command Center"

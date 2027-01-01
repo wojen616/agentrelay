@@ -23,14 +23,14 @@ class _RedactingFormatter(logging.Formatter):
 def setup(verbose: bool = False) -> None:
     directory = paths.private_dir(paths.state_dir())
     fmt = _RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-    file = logging.handlers.RotatingFileHandler(directory / "claude-overlay.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    file = logging.handlers.RotatingFileHandler(directory / "agentrelay.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
     file.setFormatter(fmt)
     console = logging.StreamHandler(sys.stderr)
     console.setFormatter(fmt)
     root = logging.getLogger()
     root.handlers[:] = [file, console]
     root.setLevel(logging.INFO)
-    logging.getLogger("claude_overlay").setLevel(logging.DEBUG if verbose else logging.INFO)
+    logging.getLogger("agentrelay").setLevel(logging.DEBUG if verbose else logging.INFO)
     # Biblioteki HTTP na poziomie DEBUG wypisują treść żądań, więc trzymamy je wyżej.
     for name in ("anthropic", "httpx2", "httpcore2", "httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)

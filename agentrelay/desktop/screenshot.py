@@ -60,7 +60,7 @@ class Capture(QObject):
 
     def _spectacle(self) -> None:
         # XDG_RUNTIME_DIR to prywatny tmpfs: zrzut nie dotyka dysku i znika po wczytaniu.
-        folder = tempfile.TemporaryDirectory(prefix="claude-overlay-", dir=os.environ.get("XDG_RUNTIME_DIR"))
+        folder = tempfile.TemporaryDirectory(prefix="agentrelay-", dir=os.environ.get("XDG_RUNTIME_DIR"))
         target = Path(folder.name) / "shot.png"
         process = self._process = QProcess(self)
         settled = False

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 
-from claude_overlay.providers import claude_code
+from agentrelay.providers import claude_code
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def plan(env, tmp_path, monkeypatch):  # noqa: F811
     program = tmp_path / "bin" / "claude"
     program.parent.mkdir()
     shutil.copy(Path(__file__).with_name("fake_claude.py"), program)
-    monkeypatch.setenv("CLAUDE_OVERLAY_CLAUDE", str(program))
+    monkeypatch.setenv("AGENTRELAY_CLAUDE", str(program))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-platny")
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
     env.cfg.set("claude.model", "plan:claude-sonnet-5-6")
@@ -85,7 +85,7 @@ def test_status_requires_subscription_login(plan, monkeypatch):
     assert claude_code.status() == {"installed": True, "ready": True, "type": "pro"}
     monkeypatch.setenv("FAKE_AUTH", "console")
     assert not claude_code.status()["ready"]
-    monkeypatch.setenv("CLAUDE_OVERLAY_CLAUDE", "/brak")
+    monkeypatch.setenv("AGENTRELAY_CLAUDE", "/brak")
     assert claude_code.status() == {"installed": False, "ready": False, "type": ""}
     assert ask(plan, plan.chat(), "x")["error"]["kind"] == "no_plan"
 
@@ -277,7 +277,7 @@ def test_no_delegation_outside_projects(plan):
 
 
 def test_marker_split_anywhere_and_summary():
-    from claude_overlay.services import dispatch
+    from agentrelay.services import dispatch
     source = 'a <b> <watekX> c <watek tytul="T">zrób\nto</watek> d <watek>sam tytuł</watek><wat'
     for size in (1, 3, 7, len(source)):
         w = dispatch.Watcher()
@@ -389,7 +389,7 @@ def test_request_from_a_thread_while_main_chat_is_busy(plan):
 
 
 def test_questions_and_quoted_markers():
-    from claude_overlay.services import dispatch
+    from agentrelay.services import dispatch
     assert dispatch.asks("Zrobić to?") and dispatch.asks("Czy usunąć plik?\n\nWynik: czekam.") and dispatch.asks("**Która wersja?**")
     assert not dispatch.asks("Gotowe.\n\nWynik: działa.") and not dispatch.asks("Pytanie? Nie ma.")
     for size in (1, 4, 100):

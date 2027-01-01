@@ -257,7 +257,7 @@ def migrate(con: sqlite3.Connection) -> None:
 
 
 def check_file(path: Path) -> None:
-    """Rzuca ValueError, jeżeli plik nie jest zdrową bazą Claude Overlay."""
+    """Rzuca ValueError, jeżeli plik nie jest zdrową bazą AgentRelay."""
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:

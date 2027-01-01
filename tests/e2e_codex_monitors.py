@@ -8,7 +8,7 @@ tmp = Path(os.environ["XDG_DATA_HOME"]).parent
 program = tmp / "bin-codex" / "codex"
 shutil.copy(Path(__file__).with_name("fake_codex.py"), program)
 program.chmod(0o755)
-os.environ["CLAUDE_OVERLAY_CODEX"] = str(program)
+os.environ["AGENTRELAY_CODEX"] = str(program)
 from harness import Harness  # noqa: E402
 
 h = Harness("hidden", settings={"codex.docked": False})

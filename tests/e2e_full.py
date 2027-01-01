@@ -232,7 +232,7 @@ def shot_whole():
     from PySide6.QtGui import QImage
 
     def leftovers():  # XDG_RUNTIME_DIR jest wspólny z pulpitem, więc liczą się tylko katalogi powstałe w tym teście
-        return set(Path(os.environ["XDG_RUNTIME_DIR"]).glob("claude-overlay-*"))
+        return set(Path(os.environ["XDG_RUNTIME_DIR"]).glob("agentrelay-*"))
 
     row, before = {}, leftovers()
     h.app.show_shot, original = lambda a: row.update(a), h.app.show_shot
@@ -252,7 +252,7 @@ def shot_whole():
 
 # ---- bez myszy ---------------------------------------------------------------------
 def gamepad():
-    from claude_overlay.desktop.gamepad import EVENT, Pad
+    from agentrelay.desktop.gamepad import EVENT, Pad
     r, w = os.pipe()
     os.set_blocking(r, False)
     h.app.gamepads.adopt("test", r, Pad(), "Wirtualny pad")

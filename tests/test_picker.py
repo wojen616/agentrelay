@@ -4,8 +4,8 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
-from claude_overlay.config import Config
-from claude_overlay.services import api
+from agentrelay.config import Config
+from agentrelay.services import api
 from test_core import env, xdg  # noqa: F401  (fixtury)
 
 

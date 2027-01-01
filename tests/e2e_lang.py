@@ -1,9 +1,9 @@
-"""Uruchamia aplikację w języku z CLAUDE_OVERLAY_LANG i przegląda ekrany. Użycie: e2e_lang.py pl|en"""
+"""Uruchamia aplikację w języku z AGENTRELAY_LANG i przegląda ekrany. Użycie: e2e_lang.py pl|en"""
 import os
 import re
 import sys
 
-os.environ["CLAUDE_OVERLAY_LANG"] = LANG = sys.argv.pop(1)
+os.environ["AGENTRELAY_LANG"] = LANG = sys.argv.pop(1)
 
 from harness import Harness  # noqa: E402
 

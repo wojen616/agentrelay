@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from claude_overlay.desktop import links
+from agentrelay.desktop import links
 
 
 @pytest.fixture

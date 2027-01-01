@@ -8,7 +8,7 @@ import pytest
 from test_codex import codex, repo  # noqa: F401  (fixtury)
 from test_core import env, picture, xdg  # noqa: F401
 
-from claude_overlay.codex import api
+from agentrelay.codex import api
 
 TEXT = "sprawdz co zostalo zakonczone z threadow claude, pokomituj co sie da, wypchnij na git i zainstaluj najnowsza wersje"
 
@@ -38,7 +38,7 @@ def chat_with_folder(worker, path, **options):
 def test_folder_chosen_for_the_chat_reaches_the_task(worker):
     """Regresja: przycisk pokazywał folder rozmowy, a zlecenie go nie czytało („Wybierz folder roboczy dla zadania”)."""
     root = Path(worker.folder("claude_ui"))
-    path = root / "claude_overlay"  # jak u użytkownika: podfolder repozytorium
+    path = root / "agentrelay"  # jak u użytkownika: podfolder repozytorium
     path.mkdir()
     task = worker.create(source_chat=chat_with_folder(worker, str(path)))
     assert task["cwd"] == str(path) and task["operation"] == "write"
@@ -47,7 +47,7 @@ def test_folder_chosen_for_the_chat_reaches_the_task(worker):
     row = worker.service.db.task(task["id"])
     started = [c["params"] for c in worker.calls("thread/start") if c["params"]["sandbox"] == "workspace-write"]
     tree = worker.service.worktrees_dir() / task["id"]  # drzewo bez zmian jest już sprzątnięte
-    assert row["repo"] == str(root) and started[-1]["cwd"] == str(tree / "claude_overlay"), (row, started)
+    assert row["repo"] == str(root) and started[-1]["cwd"] == str(tree / "agentrelay"), (row, started)
 
 
 def test_folder_precedence_chat_then_project_then_default(worker):

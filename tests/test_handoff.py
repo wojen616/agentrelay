@@ -6,8 +6,8 @@ from PySide6.QtGui import QColor, QImage
 from test_codex import codex, until  # noqa: F401  (fixtura)
 from test_core import env, xdg  # noqa: F401  (fixtury)
 
-from claude_overlay.codex import prompts
-from claude_overlay.services import api, handoff
+from agentrelay.codex import prompts
+from agentrelay.services import api, handoff
 
 PROMPT = "```prompt\nZbuduj moduł X.\n```"
 

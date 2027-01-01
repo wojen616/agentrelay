@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from claude_overlay.config import Config
-from claude_overlay.core.store import Store
-from claude_overlay.services import api
+from agentrelay.config import Config
+from agentrelay.core.store import Store
+from agentrelay.services import api
 
 
 @pytest.fixture(autouse=True)

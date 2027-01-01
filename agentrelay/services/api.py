@@ -660,7 +660,7 @@ def data_info(app: App) -> dict:
     size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
     cache = sum(f.stat().st_size for f in paths.cache_dir().rglob("*") if f.is_file())
     backups = sorted((d / "backups").glob("*.zip"), reverse=True)
-    return {"dir": str(d), "size": size, "cache": cache, "log": str(paths.state_dir() / "claude-overlay.log"),
+    return {"dir": str(d), "size": size, "cache": cache, "log": str(paths.state_dir() / "agentrelay.log"),
             "backups": [{"name": b.name, "size": b.stat().st_size} for b in backups]}
 
 
@@ -668,7 +668,7 @@ def data_info(app: App) -> dict:
 def export_pick(s: Scope, format: str, id: str | None = None) -> str | None:
     if format not in ("md", "txt", "json"):
         raise ValueError(tr("api.unknown_format"))
-    title = s.store.conversation(id)["title"] if id else f"claude-overlay-{datetime.now():%Y-%m-%d}"
+    title = s.store.conversation(id)["title"] if id else f"agentrelay-{datetime.now():%Y-%m-%d}"
     return s.app.desktop.pick_save(f"{transfer.safe_name(title)}.{format}")
 
 

@@ -94,7 +94,7 @@ def detect(env: Mapping[str, str] = os.environ, home: Path | None = None) -> str
                lambda: steam_language(home)]
     if in_game_mode(env):
         sources.insert(0, sources.pop())
-    sources.insert(0, lambda: env.get("CLAUDE_OVERLAY_LANG", ""))  # wymuszenie: testy i diagnostyka
+    sources.insert(0, lambda: env.get("AGENTRELAY_LANG", ""))  # wymuszenie: testy i diagnostyka
     value = next((v for source in sources if (v := source())), "")
     return "pl" if is_polish(value) else "en"
 

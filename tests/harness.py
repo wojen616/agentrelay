@@ -10,18 +10,18 @@ import traceback
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parent)]
-assert os.environ.get("WAYLAND_DISPLAY", "").startswith("wl-co-"), "Uruchamiaj przez tests/nested.sh"
-os.environ.setdefault("CLAUDE_OVERLAY_CLAUDE", "/brak")  # testy nie zużywają prawdziwego planu
-os.environ.setdefault("CLAUDE_OVERLAY_CODEX", "/brak")  # ani prawdziwego Codexa
-os.environ.setdefault("CLAUDE_OVERLAY_LANG", "pl")  # scenariusze sprawdzają polskie napisy; e2e_lang ustawia własny
+assert os.environ.get("WAYLAND_DISPLAY", "").startswith("wl-ar-"), "Uruchamiaj przez tests/nested.sh"
+os.environ.setdefault("AGENTRELAY_CLAUDE", "/brak")  # testy nie zużywają prawdziwego planu
+os.environ.setdefault("AGENTRELAY_CODEX", "/brak")  # ani prawdziwego Codexa
+os.environ.setdefault("AGENTRELAY_LANG", "pl")  # scenariusze sprawdzają polskie napisy; e2e_lang ustawia własny
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-good-test-key"  # atrapa dla lokalnego serwera
 
 from mock_api import serve  # noqa: E402
 
-from claude_overlay import logs  # noqa: E402
-from claude_overlay.config import Config  # noqa: E402
-from claude_overlay.desktop import windows  # noqa: E402
-from claude_overlay.desktop.dbus import SERVICE, Bus  # noqa: E402
+from agentrelay import logs  # noqa: E402
+from agentrelay.config import Config  # noqa: E402
+from agentrelay.desktop import windows  # noqa: E402
+from agentrelay.desktop.dbus import SERVICE, Bus  # noqa: E402
 
 OUT = Path(os.environ["XDG_DATA_HOME"]).parent
 
@@ -34,16 +34,16 @@ class Harness:
         config = Config()
         config.update({"claude.base_url": f"http://127.0.0.1:{self.server.server_port}", "claude.retries": 0, **(settings or {})})
         if not vault:  # magazyn haseł sesji testowej pokazałby kreator; testujemy go osobno
-            from claude_overlay.core import secrets
+            from agentrelay.core import secrets
             secrets.Vault.get = lambda self, p: self._memory.setdefault(p, "sk-ant-good-test-key-0000000000")
         self.bus = Bus()
         assert self.bus.own(SERVICE)
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--renderer-process-limit=1"
         windows.register_scheme()
-        QApplication.setDesktopFileName("claude-overlay")
-        self.qt = QApplication(["claude-overlay"])
+        QApplication.setDesktopFileName("agentrelay")
+        self.qt = QApplication(["agentrelay"])
         self.qt.setQuitOnLastWindowClosed(False)
-        from claude_overlay.app import App
+        from agentrelay.app import App
         self.app = App(self.qt, self.bus)
         self.app.start(command)
         from fakeinput import FakeInput
@@ -83,7 +83,7 @@ class Harness:
         marker, script = f"M{time.time_ns()}", OUT / "query.js"
         got = []
         self.bus.expose("TestReport", got.append)
-        script.write_text(f"""callDBus("{SERVICE}", "/org/claudeoverlay/App", "{SERVICE}", "TestReport", JSON.stringify(workspace.stackingOrder.filter(w => w.normalWindow).map(w => (
+        script.write_text(f"""callDBus("{SERVICE}", "/org/agentrelay/App", "{SERVICE}", "TestReport", JSON.stringify(workspace.stackingOrder.filter(w => w.normalWindow).map(w => (
             {{c: String(w.caption), g: [w.frameGeometry.x, w.frameGeometry.y, w.frameGeometry.width, w.frameGeometry.height], above: w.keepAbove, active: w.active, full: w.fullScreen, skip: w.skipTaskbar}}))));""")
         self.bus.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", str(script), marker)
         self.bus.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "start")

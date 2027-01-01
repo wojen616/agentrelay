@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 tmp = Path(os.environ["XDG_DATA_HOME"]).parent
-for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OVERLAY_CODEX")):
+for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CODEX")):
     (tmp / f"bin-{name}").mkdir()
     program = tmp / f"bin-{name}" / name
     shutil.copy(Path(__file__).with_name(f"fake_{name}.py"), program)
@@ -20,7 +20,7 @@ QUESTION = "To zadanie wymaga trybu Worker. Czy chcesz się przełączyć?"
 h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
 HELPERS = ("js", "wait", "say", "click", "tab", "mode", "value", "store", "messages", "tasks", "choose", "new_chat", "clear", "work")
 REPO = tmp / "claude_ui"
-FOLDER = REPO / "claude_overlay"  # jak u użytkownika: podfolder repozytorium Git
+FOLDER = REPO / "agentrelay"  # jak u użytkownika: podfolder repozytorium Git
 choice = {"path": None, "asked": 0}
 
 
@@ -123,7 +123,7 @@ def proposal_and_refusal_change_nothing():
 def accept_in_existing_chat_keeps_text_files_and_folder():
     choice["path"] = str(FOLDER)
     click(".composer .folder")
-    wait("document.querySelector('.composer .folder').textContent.includes('claude_overlay')", "folder na przycisku")
+    wait("document.querySelector('.composer .folder').textContent.includes('agentrelay')", "folder na przycisku")
     image = QImage(64, 48, QImage.Format.Format_RGB32)
     image.fill(QColor("#22aa55"))
     QGuiApplication.clipboard().setImage(image)
@@ -139,7 +139,7 @@ def accept_in_existing_chat_keeps_text_files_and_folder():
     wait("document.querySelector('main .composer textarea').value.length > 0", "treść w edytorze")
     assert value() == TEXT, value()
     assert js("document.querySelectorAll('main .composer .attachment').length") == 1
-    assert js("document.querySelector('.composer .folder').textContent").strip() == "claude_overlay"
+    assert js("document.querySelector('.composer .folder').textContent").strip() == "agentrelay"
     assert js("document.querySelector('.worker-bar select:last-of-type').value") == "write"
     assert js("!document.querySelector('.worker-bar .carried').hidden && !document.querySelector('.worker-offer')")
     h.spin(1)
@@ -156,7 +156,7 @@ def accept_in_existing_chat_keeps_text_files_and_folder():
     start = [c for c in calls if c.get("method") == "thread/start" and c["params"].get("sandbox") == "workspace-write"][-1]
     row = h.app.codex.db.task(task["id"])
     tree = h.app.codex.worktrees_dir() / task["id"]
-    assert row["repo"] == str(REPO) and start["params"]["cwd"] == str(tree / "claude_overlay"), (row, start["params"])
+    assert row["repo"] == str(REPO) and start["params"]["cwd"] == str(tree / "agentrelay"), (row, start["params"])
 
 
 def manual_switching_keeps_the_text():
