@@ -344,6 +344,22 @@ def task_discard(app: App, id: str) -> None:
     app.codex.tasks.discard(id)
 
 
+# ---- review pracy Claude ---------------------------------------------------------
+@rpc("review.start")
+def review_start(app: App, conversation: str, message: str) -> str:
+    return app.codex.reviews.start(conversation, message)
+
+
+@rpc("review.cancel")
+def review_cancel(app: App, id: str) -> None:
+    app.codex.reviews.cancel(id)
+
+
+@rpc("review.fix")
+def review_fix(app: App, id: str, findings: list) -> None:
+    app.codex.reviews.fix(id, findings)
+
+
 @rpc("codex.review_message")
 def review_message(app: App, conversation: str, message: str) -> dict:
     """„Ask Codex for Review” przy odpowiedzi Claude: kliknięcie jest zgodą na przekazanie tej treści."""

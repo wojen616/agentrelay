@@ -14,6 +14,7 @@ from . import detect, permissions, usage
 from .bridge import Bridge
 from .client import AppServer, CodexError
 from .engine import CodexEngine
+from .review import Reviews
 from .runner import Runner, failure
 from .store import UNFINISHED, CodexStore
 from .tasks import Tasks
@@ -43,6 +44,7 @@ class CodexService:
         self.current: str | None = app.store.view("codex").last_conversation()
         self.eye = False  # celowo nie przeżywa zamknięcia aplikacji
         self.tasks = Tasks(self)
+        self.reviews = Reviews(self)
         self.closing = False
         self._lock = threading.Lock()
         self._poll: Any = None
@@ -67,6 +69,7 @@ class CodexService:
     # ---- cykl życia -----------------------------------------------------------
     def start(self) -> None:
         self.db.recover()
+        self.reviews.recover()
         self.engine.attach_store()
 
         async def poll() -> None:
@@ -101,6 +104,7 @@ class CodexService:
             if not self.config["codex.enabled"]:
                 for tid in list(self.tasks.running):
                     self.tasks.cancel(tid)
+                self.reviews.cancel_all()
                 for cid in self.engine.active():
                     self.engine.stop(cid)
             self.app.engine.submit(self.redetect())
@@ -118,6 +122,7 @@ class CodexService:
 
         async def stop() -> None:
             await self.tasks.shutdown()
+            await self.reviews.shutdown()
             await self.client.close()
         try:
             self.app.engine.submit(stop()).result(12)
@@ -263,7 +268,7 @@ class CodexService:
         return False
 
     def busy(self) -> bool:
-        return bool(self.engine.active() or self.tasks.running)
+        return bool(self.engine.active() or self.tasks.running or self.reviews.running)
 
     @staticmethod
     def worktrees_dir() -> Path:

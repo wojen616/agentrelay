@@ -42,6 +42,7 @@ jobs=(
   "one wskazniki '-t 90' tests/e2e_activity.py"
   "one codex '-t 150' tests/e2e_codex.py"
   "one przekazywanie '-t 170' tests/e2e_handoff.py"
+  "one review '-t 150' tests/e2e_review.py"
   "one wtracenia '-t 170' tests/e2e_followup.py"
   "one worker '-t 120' tests/e2e_worker.py"
   "one codex-monitory '-n 2 -t 90' tests/e2e_codex_monitors.py"

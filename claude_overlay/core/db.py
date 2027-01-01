@@ -172,6 +172,22 @@ CREATE TABLE handoffs(
 """, """
 -- Dodatkowe instrukcje dla działającego zadania Workera: treść i czy Codex ją już dostał.
 ALTER TABLE codex_tasks ADD COLUMN instructions TEXT;
+""", """
+-- Migawki plików projektu przed turą Claude (before) i po niej (after): drzewa w osobnym repozytorium w katalogu stanu.
+-- dirty: pliki z niezacommitowanymi zmianami sprzed tury; overlap: w folderze pracowała naraz inna rozmowa.
+CREATE TABLE work_segments(
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL, root TEXT NOT NULL DEFAULT '', before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '',
+  dirty TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', overlap INTEGER NOT NULL DEFAULT 0,
+  finished INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+CREATE INDEX work_segments_conversation ON work_segments(conversation_id);
+-- Review Codexa przypięty do odpowiedzi Claude. report: uwagi w JSON; raw: odpowiedź, której nie dało się odczytać.
+CREATE TABLE reviews(
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  status TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', report TEXT, raw TEXT NOT NULL DEFAULT '', error TEXT, scope TEXT,
+  prompt TEXT NOT NULL DEFAULT '', sent TEXT, model TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, finished_at REAL);
+CREATE INDEX reviews_conversation ON reviews(conversation_id);
 """]
 
 

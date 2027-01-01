@@ -135,6 +135,30 @@ def finish(thread, tid, text, said):
     note("turn/completed", threadId=thread, turn={"id": tid, "status": status, "error": None})
 
 
+def review_turn(thread, tid, text):
+    """Raport review. Pliki obok programu: `review_raw` (odpowiedź spoza formatu), `review_hold` (trwa, dopóki plik istnieje),
+    `review_die` (proces pada), `review_limit`. Bez `review_raw` uwagi znikają, gdy diff zawiera „NAPRAWIONE”."""
+    base = {"threadId": thread, "turnId": tid}
+    has = lambda name: os.path.exists(os.path.join(here, name))
+    done = lambda status, error=None: note("turn/completed", threadId=thread, turn={"id": tid, "status": status, "error": error})
+    if has("review_die"):
+        os._exit(3)
+    if has("review_limit"):
+        return done("failed", {"message": "limit", "codexErrorInfo": "usageLimitExceeded"})
+    while has("review_hold"):
+        if tid in interrupted:
+            return done("interrupted")
+        time.sleep(.02)
+    finding = lambda priority, title: {"priority": priority, "title": title, "location": "a.txt:1", "description": f"opis <b>{title}</b>",
+                                       "consequences": "skutek",
+                                       "suggestion": "ZMIEN:a.txt=NAPRAWIONE" if priority == "critical" else "poprawka"}
+    found = [] if "+NAPRAWIONE" in text else [finding("low", "Drobiazg"), finding("critical", "Utrata danych"), finding("medium", "Brak testu")]
+    final = open(os.path.join(here, "review_raw")).read() if has("review_raw") else json.dumps(
+        {"summary": "Werdykt: do poprawy." if found else "Werdykt: poprawione.", "findings": found, "not_checked": ""}, ensure_ascii=False)
+    note("item/completed", **base, item={"id": "m1", "type": "agentMessage", "text": final})
+    done("completed")
+
+
 def turn(thread, tid, params):
     text = "\n".join(i.get("text", "") for i in params["input"])
     base = {"threadId": thread, "turnId": tid}
@@ -200,6 +224,8 @@ def turn(thread, tid, params):
         final += "\n\n```prompt\nZbuduj moduł X.\n```"
     if "ZAGNIEZDZONY" in text:
         final += "\n\nWstęp.\n\n```prompt\nUruchom:\n\n```bash\nmake test\n```\n\nPopraw błędy.\n```\n\nKomentarz po bloku."
+    if "not_checked" in ((params.get("outputSchema") or {}).get("properties") or {}):  # code review
+        return review_turn(thread, tid, text)
     if params.get("outputSchema"):
         final = json.dumps({"summary": "Gotowe: atrapa.", "report": final, "findings": ["jedno"], "tests": [], "errors": [], "next_steps": []}, ensure_ascii=False)
     note("thread/tokenUsage/updated", **base, tokenUsage={"last": {"totalTokens": 120, "inputTokens": 100, "outputTokens": 20},
@@ -212,6 +238,8 @@ def handle(method, params):
     global counter
     if method == "initialize":
         return {"userAgent": "fake"}
+    if method == "config/read":
+        return {"config": {"mcp_servers": {"cudzy": {"command": "x"}}}}
     if method == "model/list":
         model = lambda name, default: {"model": name, "displayName": name.upper(), "isDefault": default, "inputModalities": ["text", "image"],
                                        "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}], "defaultReasoningEffort": "low"}

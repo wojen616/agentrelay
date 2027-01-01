@@ -18,7 +18,7 @@ export class Pane {
   }
 
   blank(pending = {}) {
-    return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, wait: null, queue: [], interjections: [], threads: [],
+    return { id: null, review: null, conversation: null, messages: [], usage: null, draft: null, ask: null, wait: null, queue: [], interjections: [], threads: [],
       // ustawienia rozmowy, której jeszcze nie ma w bazie
       pending: { model: null, project_id: null, params: {}, ...(this.isCodex && { mode: this.panel ? setting("codex.claude_panel")?.mode ?? "chat" : this.main && setting("codex.mode") === "workshop" ? "workshop" : "chat" }), ...pending } };
   }
@@ -52,7 +52,7 @@ export class Pane {
     const changed = this.id !== id;
     data.messages.forEach(merge);
     data.active ? state.active.add(id) : state.active.delete(id);
-    Object.assign(this, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask, wait: data.wait, queue: data.queue, interjections: data.interjections, threads: data.threads });
+    Object.assign(this, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, review: data.review, ask: data.ask, wait: data.wait, queue: data.queue, interjections: data.interjections, threads: data.threads });
     if (changed) { this.draft = data.draft; if (this.main) call("app.set_current", { id }); }
     this.emit("chat", { changed });
   }
@@ -187,6 +187,7 @@ on("thread", ({ conversation }) => {
   if (side.target && conversation === side.parentId) side.reload(); // „zakończony” przychodzi z numerem czatu, z którego wątek wyrasta
 });
 on("ask", ({ conversation }) => { if (family(conversation)) reload(); });
+on("review", ({ conversation }) => { for (const p of panes) if (conversation === p.target) p.reload(); });
 on("queue", ({ conversation, items }) => { for (const p of panes) if (conversation === p.id) { p.queue = items; p.emit("queue-ready"); } });
 on("interject", ({ conversation, items }) => { for (const p of panes) if (conversation === p.id) { p.interjections = items; p.emit("interject-ready"); } });
 on("generation", ({ conversation, message, state: phase }) => {

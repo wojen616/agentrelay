@@ -77,7 +77,9 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **Narzędzia dla Claude** to serwer MCP typu `sdk`, obsługiwany przez protokół sterujący `claude -p` po tym samym stdin/stdout. Działa z `--safe-mode`, więc izolacja Claude Code zostaje, a zwykłe serwery MCP użytkownika nadal się nie ładują.
 
-**Wyłączalność.** Wyłączony moduł nie uruchamia żadnego procesu Codexa, chowa przyciski i zwalnia skrót. Reszta aplikacji dostaje od niego tylko trzy punkty zaczepienia: `Engine.app_tools`, `Engine.reserved_by` i `Request.mcp`.
+**Review pracy Claude** (`codex/review.py`, `codex/snapshots.py`, `web/js/review.js`). Silnik przed turą z dostępem do plików i po niej robi migawkę (`Engine.work`): drzewo Git w osobnym repozytorium w katalogu stanu, więc repozytorium użytkownika służy tylko do odczytu, a projekt bez Gita działa tak samo. Para migawek każdej tury trafia do `work_segments`; z nich powstaje diff zadania, a zmiany sprzed tury, między turami i po pracy są nazwane osobno. Review to nowa sesja App Servera z `read-only`, `approvalPolicy: never`, bez funkcji zewnętrznych i z wyłączonymi serwerami MCP. Raport (`outputSchema`) leży w tabeli `reviews` przy odpowiedzi i nie wchodzi do historii modelu; do Claude trafiają tylko wybrane uwagi, jako zwykła wiadomość użytkownika.
+
+**Wyłączalność.** Wyłączony moduł nie uruchamia żadnego procesu Codexa, chowa przyciski i zwalnia skrót. Reszta aplikacji dostaje od niego tylko cztery punkty zaczepienia: `Engine.app_tools`, `Engine.reserved_by`, `Engine.work` i `Request.mcp`.
 
 **Jedno okno, dwa położenia.** Przypięcie przenosi ten sam `QWebEngineView` między oknami, więc strona i strumień zostają nietknięte.
 

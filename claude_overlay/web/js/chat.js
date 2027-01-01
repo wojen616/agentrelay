@@ -9,6 +9,7 @@ import { PROMPT_HINT, insertIntoClaude, promptBody } from "./handoff.js";
 import { open, setting, state, ready, threadNote } from "./state.js";
 import { activity, slot } from "./activity.js";
 import { clean, declinedOffer, offerCard, offered } from "./workerOffer.js";
+import { reviewKey, reviewNodes } from "./review.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -50,6 +51,7 @@ export class Chat {
     on(at("ask"), (a) => { if (a.conversation === this.pane.id) { this.pane.ask = a.id ? a : null; this.drawStatus(a.message); if (this.follow) this.toBottom(); } });
     on(at("generation"), (g) => { if (g.conversation === pane.id && g.state === "started") this.phase = null; });
     on(at("notice"), (n) => { if (n.conversation === this.pane.id) toast(n.text); });
+    on("codex-changed", () => this.draw()); // przycisk review zależy od dostępności Codexa
   }
 
   onScroll() {
@@ -110,9 +112,10 @@ export class Chat {
     node.status = h("div.status");
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
+    node.review = h("div.review-area", { hidden: true });
     node.el = h("article.message", { class: [m.role, ["report", "relay", "codex"].includes(m.kind) && "report"].filter(Boolean).join(" "), tabindex: 0,
       "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "codex" ? tr("codex.result") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : this.pane.isCodex ? tr("codex.reply") : tr("chat.claude_reply"), "data-id": m.id },
-      node.think, node.files, node.body, node.status, node.threads, node.tools);
+      node.think, node.files, node.body, node.status, node.review, node.threads, node.tools);
     return node;
   }
 
@@ -124,7 +127,7 @@ export class Chat {
     const threads = this.pane.panel ? [] : this.pane.threads.filter((t) => t.anchor_id === m.id);
     node.offer = codex && !this.pane.panel && last && m.role === "assistant" && m.kind === "normal" && m.status === "done" && !declinedOffer(m.id)
       && this.pane.mode() === "chat" && !(this.pane.main && setting("codex.mode") === "worker") && offered(m.text) !== null;
-    const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id, this.pane.wait, node.offer]);
+    const signature = JSON.stringify([threads, m.status, m.error, m.stop_reason, m.variants, last, m.attachments.length, this.pane.busy(), this.pane.ask?.id, this.pane.wait, node.offer, reviewKey(this.pane, m)]);
     if (signature === node.signature) return;
     node.signature = signature;
     node.message = m;
@@ -136,6 +139,8 @@ export class Chat {
     group?.addEventListener("toggle", () => { node.doneOpen = group.open; });
     node.threads.replaceChildren(...threads.filter((t) => !t.done).map(link), ...(group ? [group] : []));
     node.threads.hidden = !threads.length;
+    node.review.replaceChildren(...reviewNodes(this.pane, m));
+    node.review.hidden = !node.review.childElementCount;
     node.el.classList.toggle("streaming", m.status === "streaming");
     this.drawStatus(m.id);
     this.drawTools(node, m, last);

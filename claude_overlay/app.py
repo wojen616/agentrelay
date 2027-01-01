@@ -80,6 +80,7 @@ class App(QObject):
         self.shortcuts.disabled = {"codex"}  # skrót Codexa rejestrujemy dopiero, gdy moduł działa
         self.engine.app_tools = self.codex.claude_tools
         self.engine.reserved_by = self.codex.tasks.reserved
+        self.engine.work = self.codex.reviews
         self.shot_target = ""  # okno, które poprosiło o zrzut, jeśli to nie Claude
         self.gamepads = Gamepads(self.config.__getitem__, self.windows.any_active)
         self.gamepads.button.connect(self._pad)
@@ -436,6 +437,7 @@ class App(QObject):
         self.config.set("session.pending", None)  # przywrócone dane mogą mieć inne projekty
         self.codex.current = self.store.view("codex").last_conversation()
         self.codex.db.recover()
+        self.codex.reviews.recover()
         self.codex.engine.attach_store()
         for w in self.windows.items.values():
             w.load()

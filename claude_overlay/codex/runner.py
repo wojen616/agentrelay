@@ -34,6 +34,7 @@ class Policy:
     developer: str = ""
     schema: dict | None = None
     approve: Callable[[str, str], Awaitable[bool]] | None = None  # (rodzaj, opis) → zgoda użytkownika
+    off_servers: tuple[str, ...] = ()  # serwery MCP z konfiguracji, których ta sesja nie dostaje
 
     def sandbox_mode(self) -> str:
         return "workspace-write" if self.operation in ("test", "write") else "read-only"
@@ -48,7 +49,7 @@ class Policy:
 
     def config(self) -> dict[str, Any]:
         off = ALWAYS_OFF + (NO_COMMANDS if self.operation == "none" else ())
-        return {f"features.{name}": False for name in off}
+        return {**{f"features.{name}": False for name in off}, **{f"mcp_servers.{name}.enabled": False for name in self.off_servers}}
 
     def thread_params(self) -> dict[str, Any]:
         params = {"cwd": self.cwd, "approvalPolicy": self.approval(), "sandbox": self.sandbox_mode(), "config": self.config(),

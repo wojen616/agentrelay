@@ -145,7 +145,8 @@ def chat_open(s: Scope, id: str) -> dict:
     store = s.store
     live, active = dict(s.engine.live), id in s.engine.active()
     messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in store.thread(id)]
-    return {"conversation": store.conversation(id), "messages": messages, "active": active, "draft": store.draft(id), "usage": store.usage_total(id),
+    review = s.app.codex.reviews.view(id, messages) if s.claude else None
+    return {"conversation": store.conversation(id), "review": review, "messages": messages, "active": active, "draft": store.draft(id), "usage": store.usage_total(id),
             "ask": s.engine.pending(id), "wait": s.engine.waiting(id), "queue": s.engine.queued(id), "threads": threads(s, id),
             "interjections": s.engine.interjections(id)}
 
@@ -254,6 +255,8 @@ def chat_delete(s: Scope, id: str) -> None:
     family = [id, *(t["id"] for t in s.store.threads(id))]
     if set(family) & set(s.engine.active()):
         raise ValueError(tr("api.stop_chat_first"))
+    if s.claude:
+        s.app.codex.reviews.drop(family)
     s.store.delete_conversation(id)
     for cid in family:
         s.engine.queue.pop(cid, None)

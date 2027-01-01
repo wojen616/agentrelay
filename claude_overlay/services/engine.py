@@ -46,6 +46,19 @@ class Busy(RuntimeError):
     pass
 
 
+async def to_the_end(fn: Callable, *args: Any) -> bool:
+    """Wykonuje `fn` w wątku do końca także wtedy, gdy w tym czasie przyjdzie zatrzymanie. True: przyszło."""
+    job = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled = False
+    while not job.done():
+        try:
+            await asyncio.wait([job])
+        except asyncio.CancelledError:
+            cancelled = True
+    job.result()
+    return cancelled
+
+
 def resume_prompt(thinking: str, tasks: list[tuple[str, str]]) -> str:
     parts = [RESUME_PROMPT]
     if actions := ACTION.findall(thinking):
@@ -87,6 +100,7 @@ class Engine:
         self.started: dict[str, float] = {}
         self.app_tools: Callable[[str, Callable], Any] | None = None  # (rozmowa, pytanie o zgodę) → serwer narzędzi aplikacji
         self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
+        self.work: Any = None  # migawki plików wokół odpowiedzi z dostępem do nich: before(rozmowa, odpowiedź, folder), after(odpowiedź)
         self.loop = loop or asyncio.new_event_loop()
         self.thread = None if loop else threading.Thread(target=self._run, name="engine", daemon=True)
         if self.thread:
@@ -649,6 +663,19 @@ class Engine:
                        effort=params.get("effort") or self.config["claude.effort"], show_thinking=self.config["claude.show_thinking"],
                        fallback=self.config["claude.fallback"])
 
+    async def _snapshot(self, request: Request, cid: str, mid: str) -> None:
+        """Stan plików sprzed pracy; bez dostępu do plików nie ma czego porównywać."""
+        provider = self.provider("plan")
+        if not provider.tools(request):
+            return
+        try:  # przerwana migawka zostałaby niedomknięta, więc najpierw ją kończymy
+            if await to_the_end(self.work.before, cid, mid, str(provider.folder(True, request.folder))):
+                raise asyncio.CancelledError
+        except ProviderError:
+            pass  # brak folderu zgłosi sama odpowiedź
+        except Exception:
+            log.exception("Nie zrobiono migawki przed pracą")
+
     async def _generate(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
         prior = self.store.message(mid) if held else {"text": "", "thinking": ""}
         text: list[str] = [prior["text"]] if prior["text"] else []
@@ -712,6 +739,8 @@ class Engine:
                 delegator = dispatch.Watcher(delegating, waiting=in_thread) if delegating or in_thread else None
                 shown = delegator.feed if delegator else lambda part: part
                 self.prepare_request(request, cid, mid)
+                if pid == "plan" and self.work:
+                    await self._snapshot(request, cid, mid)
                 async with aclosing(self.provider(pid).stream(request)) as events:
                     async for event in events:
                         if self.stale(mid):  # także zdarzenia końcowe: nic ze starej generacji nie może się już zapisać
@@ -806,6 +835,11 @@ class Engine:
         finally:
             tick.cancel()
             flush()
+            if pid == "plan" and self.work and not self.closing:  # przed zapisaniem stanu: przycisk review pojawia się przy gotowej migawce
+                try:
+                    await to_the_end(self.work.after, mid)
+                except Exception:
+                    log.exception("Nie zrobiono migawki po pracy")
             if "status" not in result or self.closing and result["status"] == "stopped":
                 result["status"] = "interrupted"
             if held and prior["text"] and result["status"] == "done":

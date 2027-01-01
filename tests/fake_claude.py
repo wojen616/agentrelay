@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -141,6 +142,13 @@ elif "PADNIJ" not in last:
         steerable(last)
         child.kill()
         sys.exit()
+    if "ZMIEN:" in last:  # praca na plikach: ZMIEN:plik=treść (także w poprawkach po review)
+        for name, value in re.findall(r"ZMIEN:([\w./-]+)=(\w+)", last):
+            path = os.path.abspath(name)  # katalog roboczy programu to folder projektu
+            with open(path, "w") as f:
+                f.write(value + "\n")
+            out(type="assistant", parent_tool_use_id=None, message={"content": [{"type": "tool_use", "id": "t1", "name": "Write",
+                "input": {"file_path": path}}]})
     if "WTRAC" in last:  # przyjęcie wtrącenia w trakcie tury albo, przy "POZNO", po wyniku
         extra = json.loads(sys.stdin.readline())
         if "POZNO" in last:

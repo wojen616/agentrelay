@@ -146,6 +146,12 @@ Pokazuje, co robi Claude, co robi Codex, co czeka w kolejce i na zgodę. Zadanie
 - Sesje z aplikacji widać też w historii samego Codexa.
 - W trybie gry okno Codexa jest pełnoekranowe i nie da się go przypiąć; skrótu globalnego tam nie ma.
 
+## Code review przez Codexa
+
+Gdy Claude skończy pracę, która dotykała plików, pod odpowiedzią pojawia się przycisk **Review przez Codex** (tylko przy włączonym module i zainstalowanym Codexie). Nic nie rusza, dopóki go nie naciśniesz. Codex pracuje w sandboxie tylko do odczytu, bez sieci i bez zatwierdzeń, więc nie może zmienić projektu. Raport pojawia się pod odpowiedzią, z podziałem na priorytety, i zostaje w rozmowie. Zaznacz uwagi, naciśnij **Zleć poprawki Claude**, a potem uruchom review ponownie.
+
+Żeby odróżnić zmiany Claude od Twoich, aplikacja przed każdą turą z dostępem do plików i po niej kopiuje pliki projektu do własnego katalogu danych (w Twoim repozytorium nic nie zapisuje). Nie da się tego zrobić dla katalogu domowego, bardzo dużych folderów i pracy wykonanej przy wyłączonym Codexie; raport wtedy to napisze. Treść rozmowy i zmiany trafiają do OpenAI.
+
 ## Skróty
 
 | Skrót | Działanie | Zasięg |

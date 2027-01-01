@@ -164,6 +164,12 @@ From a terminal or your own key binding: `claude-overlay --toggle | --mini | --n
 
 These are single pictures, not a live view, and Claude cannot click anything. The overlay hides while the picture is taken, but everything else on the screen is captured, including game chat and notifications. The screenshot is sent to Anthropic and stays in your chat history.
 
+## Code review by Codex
+
+When Claude finishes work that touched files, the reply gets a **Review with Codex** button (only if the Codex module is on and Codex is installed). Nothing runs until you press it. Codex works in a read-only sandbox with no network and no approvals, so it cannot change your project. The report appears under the reply, grouped by priority, and stays in the chat. Tick the findings you want fixed and press **Have Claude fix them**, then run the review again.
+
+To tell Claude's changes apart from your own, the app copies the project files into its own data folder before and after each turn with file access (your repository is not written to). This is not possible for your home folder, very large folders, or work done while Codex was off; the report then says so. The chat and the changes are sent to OpenAI.
+
 ## Steam and gamepads
 
 - **Add to Steam**: use `install.sh --steam`, or in Steam choose Games → Add a Non-Steam Game → Claude Overlay.
