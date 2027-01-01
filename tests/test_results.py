@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import pytest
 
 from agentrelay.core.events import EventLog
@@ -117,3 +119,42 @@ def test_consultant_manages_tasks_through_the_real_state(results):
     assert run("task_retry", task_id=task["id"])["status"] == "queued"
     assert run("task_list", status="zle")["error"]
     assert {p["id"] for p in run("provider_status")["providers"]} == {"codex", "fake"}
+
+
+def test_task_center_counts_filters_and_marks_as_read(results):
+    from agentrelay.tasks import api
+
+    app = SimpleNamespace(codex=results.service)
+    good = results.create("raport wydajności")
+    results.finished(good["id"])
+
+    async def gone(job):
+        return Outcome("error", error={"kind": "closed", "message": "program zniknął", "retryable": True})
+    results.fake.script = gone
+    bad = results.create("zepsute")
+    results.finished(bad["id"])
+    counts = api.overview(app)
+    assert (counts["unseen"], counts["attention"], counts["running"]) == (1, 1, 0)
+    assert [t["id"] for t in api.listing(app, "attention")["tasks"]] == [bad["id"]]
+    assert [t["id"] for t in api.listing(app, "all", query="WYDAJNOŚCI")["tasks"]] == [good["id"]]
+    assert api.listing(app, "all", provider="codex")["total"] == 0 and api.listing(app, "completed")["total"] == 1
+    api.seen(app)
+    counts = api.overview(app)
+    assert (counts["unseen"], counts["attention"]) == (0, 0)
+
+
+def test_muted_notification_types_stay_silent(results):
+    results.cfg.set("notify.muted", ["completed"])
+    before = len(results.notes)
+    results.finished(results.create("cisza")["id"])
+    assert len(results.notes) == before
+
+    async def make(job):
+        (Path(job.cwd) / "plik.md").write_text("x")
+        return await outcome(artifacts=["plik.md"])(job)
+    results.fake.script = make
+    results.finished(results.create("z plikiem")["id"])
+    until(lambda: len(results.notes) == before + 1, "nowy plik nie jest wyciszony")
+    results.cfg.set("notify.muted", [])
+    with pytest.raises(ValueError):
+        results.cfg.set("notify.muted", ["wszystko"])

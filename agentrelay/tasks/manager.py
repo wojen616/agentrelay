@@ -59,6 +59,8 @@ def kill_orphan(identity: str) -> bool:
 
 
 class Tasks:
+    max_chain = MAX_CHAIN
+
     def __init__(self, service: CodexService):
         self.service = service
         self.running: dict[str, asyncio.Task] = {}
@@ -135,6 +137,10 @@ class Tasks:
         timeout = spec.get("timeout") or self.config["tasks.timeout"]
         if spec.get("previous"):
             out["previous"] = str(spec["previous"])[:20_000]
+        for key in ("takeover", "diff_of"):  # przekazanie pracy i przegląd cudzych zmian (tasks/collab.py)
+            if spec.get(key):
+                self.db.task(str(spec[key]))
+                out[key] = str(spec[key])
         if spec.get("chat"):
             out["chat"] = str(spec["chat"])  # rozmowa z Codexem, w której to zadanie jest kolejnym krokiem
         return {**out, "operation": operation, "kind": str(spec.get("kind") or "analyze"), "files": files[:100], "depends": depends,
@@ -174,7 +180,7 @@ class Tasks:
         self._changed(task["id"])
         if status == "approval":
             self.service.event("task.approval_required", task["id"])
-            self.service.notify(tr("codex.note_approval", title=title), task["id"])
+            self.service.notify(tr("codex.note_approval", title=title), task["id"], "approval")
         self.kick()
         return self.db.task(task["id"])
 
@@ -264,7 +270,10 @@ class Tasks:
             if other["result"]:
                 reports.append((other["title"], other["result"]["summary"]))
         names = [a["name"] for a in self._files(spec)]
-        return context.build(task["title"], {**spec, "attachment_names": names}, project, reports, self.config["tasks.context"], isolated)
+        text = context.build(task["title"], {**spec, "attachment_names": names}, project, reports, self.config["tasks.context"], isolated)
+        if spec.get("diff_of") and (diff := self.service.collab.diff_text(spec["diff_of"])):
+            text += f"\n\n## Zmiany do przejrzenia\n```diff\n{diff}\n```"
+        return text
 
     def _files(self, spec: dict) -> list[dict]:
         return [self.service.app.store.attachment(a) for a in spec.get("attachments") or []]
@@ -430,6 +439,7 @@ class Tasks:
                 if self._fallback(task):
                     continue
                 self.db.update_task(tid, status="rate_limited", stage=blocked, resume_at=adapter.limit_resets() or now + 900)
+                self.service.notify(tr("task.note_limit", title=task["title"], provider=adapter.name), tid, "limit")
                 self.service.event("provider.limit_reached", tid, {"provider": task["provider"]}, key=f"limit:{tid}:{task['attempts']}")
                 self._changed(tid)
                 continue
@@ -471,7 +481,7 @@ class Tasks:
         self.db.update_task(task["id"], provider=provider, model=model, effort=effort, spec=spec, status="queued", stage="", error=None,
                             resume_at=None, finished_at=None)
         self.service.event("task.message", task["id"], {"text": tr("task.fell_back", provider=other.name)})
-        self.service.notify(tr("task.note_fallback", title=task["title"], provider=other.name), task["id"])
+        self.service.notify(tr("task.note_fallback", title=task["title"], provider=other.name), task["id"], "limit")
         self._changed(task["id"])
         self.kick()
         return True
@@ -573,7 +583,7 @@ class Tasks:
                 self.db.update_task(tid, question=result["question"], result=result, usage=out.tokens, stage="", finished_at=None)
                 self.db.update_task(tid, status="input")
                 self.service.event("task.input_required", tid, {"question": result["question"]})
-                self.service.notify(tr("task.note_input", title=task["title"]), tid)
+                self.service.notify(tr("task.note_input", title=task["title"]), tid, "input")
                 self.service.task_finished(self.db.task(tid))
                 self._changed(tid)
             elif out.status == "done":
@@ -646,7 +656,9 @@ class Tasks:
         name = tid
         while str(self.service.worktrees_dir() / name) in taken:
             name += "r"
-        history = [t for t in self.db.tasks(limit=200) if chat and t["id"] != tid and t["spec"].get("chat") == chat and t["repo"] == repo]
+        takeover = spec.get("takeover")
+        history = [t for t in self.db.tasks(limit=200) if t["id"] != tid and t["repo"] == repo
+                   and (chat and t["spec"].get("chat") == chat or t["id"] == takeover)]
         pending = next((t for t in sorted(history, key=lambda t: t["finished_at"] or 0, reverse=True)
                         if t["integration"] == "pending" and t["worktree"] and t["id"] not in self.running and Path(t["worktree"]).is_dir()), None)
         if pending and spec["operation"] == "write":  # przejmuje drzewo: do integracji trafi całość zmian
@@ -746,7 +758,7 @@ class Tasks:
             self.db.update_task(tid, status="approval")
             self.service.event("task.approval_required", tid, {"tool": kind})
             self._changed(tid)
-            self.service.notify(tr("codex.note_approval", title=task["title"]), tid)
+            self.service.notify(tr("codex.note_approval", title=task["title"]), tid, "approval")
             try:
                 return await future
             finally:
@@ -790,7 +802,10 @@ class Tasks:
                            key=f"{status}:{tid}:{task['attempts']}")
         if status in ("completed", "failed", "blocked", "disconnected", "interrupted") and not self.service.closing:
             note = "failed" if status in ("disconnected", "interrupted") else status
-            self.service.notify(tr(f"codex.note_{note}", title=task["title"]), tid)
+            files = len(self.artifacts.list(tid)) if status == "completed" else 0
+            text = tr(f"codex.note_{note}", title=task["title"]) + (f" · {tr('task.note_files', count=files)}" if files else "")
+            kind = "completed" if status == "completed" else "crash" if status in ("disconnected", "interrupted") else "failed"
+            self.service.notify(text, tid, kind, files)
         for event in self._waiters.pop(tid, []):
             self.loop.call_soon_threadsafe(event.set)
         self.service.task_finished(task)

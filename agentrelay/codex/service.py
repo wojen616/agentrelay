@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import paths
-from ..core import consult
+from ..core import consult, notices
 from ..i18n import tr
 from . import detect, permissions, usage
 from .adapter import CodexAdapter
@@ -18,6 +18,7 @@ from .client import AppServer, CodexError
 from .engine import CodexEngine
 from .review import Reviews
 from .runner import Runner, failure
+from ..tasks.collab import Collaboration
 from ..tasks.manager import Tasks
 from ..tasks.store import ERRORS, UNFINISHED
 from .store import CodexStore
@@ -50,6 +51,7 @@ class CodexService:
         self.tasks = Tasks(self)
         self.reviews = Reviews(self)
         self.work = Work(self)
+        self.collab = Collaboration(self)
         self.adapter = CodexAdapter(self)
         self.closing = False
         self._lock = threading.Lock()
@@ -210,7 +212,7 @@ class CodexService:
         self.emit("codex_usage", self.usage_data)
         if self.config["codex.notify"]:
             for w in self.warnings.check(self.usage_data, self.config["codex.warn_percent"]):
-                self.notify(tr("codex.note_limit", used=round(w["used"])))
+                self.notify(tr("codex.note_limit", used=round(w["used"])), kind="limit")
         self.tasks.kick()
 
     # ---- zdarzenia ------------------------------------------------------------
@@ -229,8 +231,9 @@ class CodexService:
         if not self.closing:
             self.emit("codex_tasks", {"task": tid, **self.counts()})
 
-    def notify(self, text: str, task: str | None = None) -> None:
-        self.app.codex_note(text, task)
+    def notify(self, text: str, task: str | None = None, kind: str = "completed", files: int = 0) -> None:
+        if notices.allowed(kind, self.config["notify.muted"], files):
+            self.app.codex_note(text, task)
 
     def unfinished(self) -> list[dict]:
         return self.db.tasks(UNFINISHED, 50)
@@ -251,6 +254,21 @@ class CodexService:
         if not (self.config["codex.delegation"] and any(a.capabilities().tasks and a.status().ready for a in adapters)):
             return None
         return Bridge(self, conversation, ask)
+
+    def project_summary(self, project_id: str | None) -> dict:
+        """Stan projektu po powrocie: co skończone, co trwa, co padło, co czeka na decyzję i czego użytkownik nie widział."""
+        tasks = [t for t in self.db.tasks(limit=500) if t["spec"].get("project") == project_id]
+        brief = lambda rows: [{"id": t["id"], "title": t["title"], "status": t["status"], "provider": t["provider"],
+                               "summary": ((t["result"] or {}).get("summary") or (t["error"] or {}).get("message") or t["question"])[:300]} for t in rows[:8]]
+        of = lambda *states: [t for t in tasks if t["status"] in states]
+        threads = self.app.store._all("""SELECT id,title,module,updated_at,thread_of FROM conversations
+                                        WHERE project_id IS ? AND done=0 AND archived=0 AND thread_of IS NOT NULL
+                                        ORDER BY updated_at DESC LIMIT 8""", project_id)
+        chats = self.app.store._all("""SELECT id,title,module,updated_at FROM conversations
+                                      WHERE project_id IS ? AND archived=0 AND thread_of IS NULL ORDER BY updated_at DESC LIMIT 5""", project_id)
+        return {"completed": brief(of("completed")), "running": brief(of("queued", "starting", "running", "paused", "rate_limited")),
+                "errors": brief(of(*ERRORS)), "waiting": brief(of("approval", "input")),
+                "unseen": brief([t for t in of("completed") if not t["seen"]]), "threads": threads, "chats": chats}
 
     def task_state(self, conversation: str) -> str:
         """Dla konsultanta bez narzędzi: zadania projektu tej rozmowy (bez projektu: zlecone z niej)."""

@@ -10,7 +10,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import paths
-from .core import roles
+from .core import notices, roles
 from .i18n import tr
 
 log = logging.getLogger(__name__)
@@ -136,6 +136,8 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "data.dir": ("", lambda v: v == "" or (isinstance(v, str) and v.startswith("/"))),
     "data.auto_backup": (True, _bool),
     "data.backup_keep": (7, _num(1, 60)),
+    "notify.system": (True, _bool),
+    "notify.muted": ([], notices.valid_muted),
     "roles": ({}, roles.valid_roles),
     "roles.custom": ([], roles.valid_custom),
     "roles.profile": ("", _str(60)),

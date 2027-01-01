@@ -1234,5 +1234,18 @@
   "task.outcome_partial": ["Uwaga: wynik jest niepełny.", "Note: the result is incomplete."],
   "task.outcome_failed": ["Uwaga: wykonawca ocenił, że celu nie osiągnięto.", "Note: the worker reports the goal was not met."],
   "codex.result": ["Wynik zadania", "Task result"],
-  "composer.screenshot_title": ["Screenshot", "Screenshot"]
+  "composer.screenshot_title": ["Screenshot", "Screenshot"],
+  "task.note_files": ["pliki: {count}", "files: {count}"],
+  "task.note_limit": ["„{title}” czeka: {provider} wyczerpał limit.", "“{title}” is waiting: {provider} is out of quota."],
+  "task.title_handoff": ["Przejęcie: {title}", "Handover: {title}"],
+  "task.title_review": ["Przegląd: {title}", "Review: {title}"],
+  "task.title_fix": ["Poprawki: {title}", "Fixes: {title}"],
+  "task.title_opinion": ["Druga opinia: {title}", "Second opinion: {title}"],
+  "task.title_compare": ["{provider}: {title}", "{provider}: {title}"],
+  "task.title_summary": ["Zestawienie: {title}", "Comparison: {title}"],
+  "task.review_goal": ["Zrób niezależny code review tej pracy. Wskaż konkretne błędy i ryzyka z miejscem w kodzie; nie poprawiaj plików. Jeśli nie ma uwag, napisz to wprost.", "Review this work independently. Point out concrete bugs and risks with their location; do not change files. If there is nothing to fix, say so."],
+  "task.fix_goal": ["Popraw uwagi z przeglądu. Te, z którymi się nie zgadzasz, opisz i uzasadnij.", "Fix the review findings. Explain any you disagree with."],
+  "task.summary_goal": ["Zestaw niezależne analizy z raportów poprzednich zadań: co się zgadza, czym się różnią i co z tego wynika. Zlecenie, którego dotyczyły: {goal}", "Compare the independent analyses from the previous reports: where they agree, where they differ and what follows. The question they answered: {goal}"],
+  "task.not_finished": ["To zadanie jeszcze trwa.", "That task has not finished yet."],
+  "task.compare_two": ["Do porównania potrzebni są co najmniej dwaj wykonawcy.", "Comparing needs at least two providers."]
 }

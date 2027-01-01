@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import APP_ID, APP_NAME, __version__, paths
 from .config import Config
+from .tasks import api as tasks_api  # noqa: F401  (rejestruje metody Task Center)
 from .codex import api as codex_api  # noqa: F401  (rejestruje metody modułu dla interfejsu)
 from .codex.service import CodexService
 from .core import transfer
@@ -69,6 +70,7 @@ class App(QObject):
         self.unread: set[str] = set()  # wątki z odpowiedzią, której użytkownik jeszcze nie widział
         self._notified: str | None = None  # wątek z ostatniego powiadomienia systemowego
         self._review: dict | None = None  # review z ostatniego powiadomienia systemowego
+        self._task = ""  # zadanie z ostatniego powiadomienia systemowego
         self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
         self.open_store()
         self.events = EventLog(lambda: self.store)
@@ -261,10 +263,11 @@ class App(QObject):
             noticed = self._notify_thread(payload["conversation"], tr("note.ask", tool=payload["tool"]))
             if not noticed and self.tray and not self.windows.any_active():
                 self._notified = self._review = None
+                self._task = ""
                 self.tray.showMessage(APP_NAME, tr("note.ask_tray", tool=payload["tool"]), self.icon)
-        elif name == "codex_note" and self.tray and not self.windows.any_active() and self.config["codex.notify"]:
-            self._notified, self._review = None, payload.get("review")
-            self.tray.showMessage("Codex", payload["text"], self.icon)
+        elif name == "codex_note" and self.tray and not self.windows.any_active() and self.config["notify.system"]:
+            self._notified, self._review, self._task = None, payload.get("review"), payload.get("task") or ""
+            self.tray.showMessage(APP_NAME, payload["text"], self.icon)  # powiadomienie systemowe nie zabiera fokusu
         elif name == "generation" and payload["state"] == "finished":
             self._thread_finished(payload["conversation"], payload["message"])
         for w in self.windows.items.values():
@@ -315,7 +318,7 @@ class App(QObject):
         text = tr("note.thread", title=conv["title"] or tr("common.thread"), what=what)
         self.emit("thread_note", {"thread": cid, "parent": conv["thread_of"], "text": text}, "codex" if conv["module"] == "codex" else "")
         if self.tray and not self.windows.any_active():
-            self._notified = cid
+            self._notified, self._task = cid, ""
             self.tray.showMessage(APP_NAME, text, self.icon)
         return True
 
@@ -323,6 +326,8 @@ class App(QObject):
         review, self._review = self._review, None
         if review and not self._notified:
             return self._send(self._target(), "open_review", review)
+        if not self._notified and self._task:  # kliknięcie prowadzi do zadania i jego wyniku
+            return self._send(self._target(), "open_task", {"task": self._task})
         if not self._notified:
             return self.trigger("show")
         try:
