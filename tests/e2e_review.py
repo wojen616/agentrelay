@@ -66,7 +66,7 @@ def setup():
 
 
 def button_appears_only_after_work_and_nothing_runs_by_itself():
-    wait("document.querySelector('.review-offer .review-start')?.textContent.includes('Review przez Codex')", "przycisk")
+    wait("document.querySelector('.review-offer .review-start')?.textContent.includes('Code review')", "przycisk")
     h.spin(1)
     assert not h.app.codex.reviews.running and not (binaries / "codex_calls.jsonl").read_text().count('"method": "turn/start"')
     h.picture("1-przycisk")
@@ -76,7 +76,7 @@ def running_review_can_be_cancelled_and_retried():
     (binaries / "review_hold").touch()
     click(".review-offer .review-start")
     wait("document.querySelector('.review[data-status=running] .review-cancel')", "postęp")
-    wait("document.querySelector('.review-progress').textContent.includes('Codex')", "etap")
+    wait("document.querySelector('.review-progress').textContent.includes('Recenzent')", "etap")
     h.picture("2-w-toku")
     click(".review-cancel")
     wait("document.querySelector('.review[data-status=cancelled] .review-again')", "anulowano")
@@ -127,10 +127,20 @@ def reports_stay_after_reload_and_in_the_narrow_overlay():
 
 
 def disabled_module_keeps_history_without_buttons():
+    h.app.roles.set("reviewer", {"provider": "codex"})  # wybrany recenzent niedostępny: bez cichej podmiany
     h.app.config.set("codex.enabled", False)
     h.app.codex.settings_changed({"codex.enabled"})
     h.app.emit("settings", h.app.config.all())
     wait("document.querySelectorAll('.review').length === 3 && !document.querySelector('.review-start')", "bez przycisków")
+
+
+def without_codex_the_automatic_reviewer_is_claude():
+    h.app.roles.set("reviewer", {"provider": ""})
+    h.app.emit("settings", h.app.config.all())
+    wait("document.querySelector('.review-start')?.title.startsWith('Claude')", "przycisk z Claude")
+    click(".review-start")
+    wait("document.querySelectorAll('.review[data-status=done]').length === 3", "review od Claude", 30)
+    h.picture("6-review-claude")
 
 
 h.run(globals())

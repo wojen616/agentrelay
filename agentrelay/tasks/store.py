@@ -41,8 +41,6 @@ SUMMARY = ("id,title,status,stage,source,priority,integration,created_at,started
            f"{PROJECT} AS project,json_extract(spec,'$.operation') AS operation,json_extract(spec,'$.kind') AS kind,"
            "json_extract(spec,'$.cwd') AS cwd,json_extract(spec,'$.session_provider') AS session_provider,"
            "substr(json_extract(result,'$.summary'),1,400) AS summary")
-SEARCHED = ("fold(id||' '||title||' '||coalesce(json_extract(spec,'$.goal'),'')||' '||"
-            "coalesce(json_extract(result,'$.summary'),''))")
 
 
 class TaskStore:
@@ -81,7 +79,7 @@ class TaskStore:
             parts.append("provider=?")
             args.append(provider)
         if query.strip():
-            parts.append(f"instr({SEARCHED}, fold(?))>0")
+            parts.append("id IN (SELECT id FROM task_search WHERE instr(text, fold(?))>0)")
             args.append(query.strip())
         if since:
             parts.append("created_at>=?")

@@ -192,7 +192,7 @@ def claude_delegates_while_user_chats():
 def message_actions_in_claude():
     h.app.windows.show("full")
     claude("document.querySelector('.message.assistant [aria-label=\"Więcej\"]').click()")
-    h.wait_js("document.body.textContent.includes('Poproś Codexa o review') && document.body.textContent.includes('Zleć Codexowi')", "menu wiadomości", "full")
+    h.wait_js("document.body.textContent.includes('Poproś recenzenta o review') && document.body.textContent.includes('Zleć Codexowi')", "menu wiadomości", "full")
     h.picture("claude-menu")
     claude("[...document.querySelectorAll('button')].find(b => b.textContent.includes('Wyślij do Codexa')).click()")
     h.until(lambda: h.window("Codex"), "okno Codexa")

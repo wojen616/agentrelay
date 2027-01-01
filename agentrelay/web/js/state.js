@@ -102,7 +102,7 @@ const defaultModel = (pane) => pane.isCodex ? setting("codex.model") || (pane.mo
 export const defaultEffort = (pane) => consultant(pane)?.effort ?? setting("claude.effort");
 /** Czy jest czym rozmawiać: plan przez Claude Code albo klucz API. */
 export const ready = () => !!(state.key.present || state.key.plan?.ready || state.consultants[""]?.ready);
-on("consultants", (found) => { state.consultants = found; state.emit("options"); side.emit("options"); });
+on("consultants", (found) => { state.consultants = found; state.emit("options"); side.emit("options"); emit("codex-changed"); }); // przycisk review zależy od Recenzenta
 export const save = (values) => call("settings.set", { values });
 // Skróty dla części interfejsu, które dotyczą tylko głównego czatu.
 export const model = () => state.model();

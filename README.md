@@ -54,6 +54,7 @@ Run `packaging/install.sh`. It closes the old app, copies settings, chats, proje
 - The API key is not copied; AgentRelay reads the existing keyring entry. Claude Code and Codex credentials are never touched.
 - Keep `~/.local/state/claude-overlay` while it holds unapplied task changes.
 - The old program files stay. Remove them with `packaging/uninstall.sh --legacy` (keeps old chats and settings).
+- A custom data folder set in the old settings is copied too (next to it, as `agentrelay` or `<name>-agentrelay`); the old one is never opened for writing.
 - `--no-restart` with the old app running skips the migration; run the installer again without it.
 
 ## Providers
@@ -80,7 +81,7 @@ A conversation can move between Claude and Codex: AgentRelay keeps its own histo
 
 ## Modes and permissions
 
-**Chat** (no tools), **Read** (read files), **Test** (run commands, no edits), **Write** (change files). They are enforced by the tools and sandbox given to the provider, not by prompt text, and switching the model or handing a task over never widens them. Claude has no command sandbox, so each command in a Claude task asks for your approval; Codex runs inside its sandbox (no network, no writes outside the task folder except `/tmp`).
+**Chat** (no tools), **Read** (read files), **Test** (run commands, no edits), **Write** (change files). They are enforced by the tools and sandbox given to the provider, not by prompt text, and switching the model or handing a task over never widens them. Claude has no command sandbox, so each command in a Claude task asks for your approval; Codex runs inside its sandbox (no network, no writes outside the task folder except `/tmp`). With Codex, Test mode never works on the original: tasks and chats get a copy (a Git worktree), so a chat in this mode needs a repository. Automatic fallback never moves a non-read task from a sandboxed provider to one without a sandbox. In Test mode, Claude asks before every command.
 
 ## Background tasks
 
@@ -89,6 +90,8 @@ Start one with **+ Task** next to the message box, from **Task Center**, or ask 
 A task can be queued, held, starting, running, waiting for your answer or approval, waiting for a limit, completed, failed, cancelled, blocked, interrupted or disconnected. A finished task is also rated: success, partial, failed or unknown. There are no made-up progress bars: you see elapsed time, the last confirmed step and the log.
 
 You can cancel (including child processes), retry, send further instructions, hand over to another provider, ask for a review and send the findings back for fixing, ask for a second opinion, or compare models with a summary at the end. Handover chains are limited to 4. Automatic fallback to another provider on a limit is off until you choose one.
+
+Once you assign a Worker, work the consultant hands off with a `<watek>` marker goes to the task queue (without one it stays a thread). **Resume** continues the provider's saved session, **Retry** starts a new one on the preserved changes, and **Start over** discards them after confirmation. The consultant cannot rerun a task you rejected or cancelled without your consent.
 
 Tasks belong to the app, not to the window: closing or hiding it does not stop them. Quitting or a crash does stop them; after restart they show as interrupted with their last confirmed state and can be resumed or retried.
 
@@ -164,9 +167,9 @@ From a terminal or your own key binding: `agentrelay --toggle | --mini | --new |
 
 These are single pictures, not a live view, and Claude cannot click anything. The overlay hides while the picture is taken, but everything else on the screen is captured, including game chat and notifications. The screenshot is sent to Anthropic and stays in your chat history.
 
-## Code review by Codex
+## Code review
 
-When Claude finishes work that touched files, the reply gets a **Review with Codex** button (only if the Codex module is on and Codex is installed). Nothing runs until you press it. Codex works in a read-only sandbox with no network and no approvals, so it cannot change your project. The report appears under the reply, grouped by priority, and stays in the chat. Tick the findings you want fixed and press **Have Claude fix them**, then run the review again.
+When Claude finishes work that touched files, the reply gets a **Code review** button. The provider assigned to the Reviewer role does the review (automatic: one other than Claude, or Claude if there is none). Nothing runs until you press it. The reviewer works read-only with no approvals, so it cannot change your project. The report appears under the reply, grouped by priority, and stays in the chat. Tick the findings you want fixed and press **Have Claude fix them**, then run the review again.
 
 The chat list shows where each review stands (requested, running, OK, number of findings, failed, fixing, to be re-checked, cancelled), also for chats you are not looking at. Unread results are highlighted until you see the report, clicking a mark opens it, and the filter above the list narrows it to running, unread or needs-you chats.
 
@@ -178,7 +181,7 @@ To tell Claude's changes apart from your own, the app copies the project files i
 
 ## Adding a provider
 
-Implement `Adapter` (`agentrelay/providers/adapter.py`): `id`, `name`, `color`, `capabilities()`, `status()`, `models()`, `refresh()` and, for background tasks, `run(job) -> Outcome`; for the chat also a provider from `providers/base.py` (`stream`, `models`, `close`). Register it in `agentrelay/app.py`. Roles, Task Center, cards and settings pick it up from its capabilities. `tests/fakes.py` is a minimal example.
+Implement `Adapter` (`agentrelay/providers/adapter.py`): `id`, `name`, `color`, `capabilities()`, `status()`, `models()`, `refresh()` and, for background tasks, `execute(job) -> Outcome`; for the chat also `provider()` returning a provider from `providers/base.py` (`stream`, `models`, `close`; models are named `provider:model`). Register it in `agentrelay/app.py`. Roles, Task Center, cards and settings pick it up from its capabilities. `tests/fakes.py` is a minimal example.
 
 ## SteamOS and Game Mode
 

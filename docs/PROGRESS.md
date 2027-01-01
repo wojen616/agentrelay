@@ -85,16 +85,18 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 | otwarcie rozmowy z 600 wiadomościami | 0,68 s | 0,65 s |
 | pamięć z długą rozmową | 696 MB | 701–704 MB |
 
-Procesów nadal 5. Obciążenia przy wielu działających zadaniach i bardzo dużej liczbie zadań nie mierzono.
+Procesów nadal 5.
+
+Task Center przy 10 000 zadań w historii, 8 działających i 17 w kolejce (limity aplikacji), testowy dostawca, mediana: przegląd 24 ms, lista 1–67 ms, szukanie 50 ms (przed tabelą `task_search` 1,7 s), liczniki 20 ms. Mierzono same metody Pythona, bez rysowania w oknie.
 
 ## Znane ograniczenia
 - Po przebudowie nie uruchamiano prawdziwego Claude ani Codexa; adaptery sprawdzone tylko na atrapach.
 - Nie sprawdzono instalacji w prawdziwej sesji, X11/portali ani restartu komputera.
-- Nie ma otwierania natywnej sesji wykonawcy; jest dziennik, odpowiedź i dosyłanie instrukcji.
+- Wznowienie i otwarcie natywnej sesji (Codex) sprawdzone tylko na atrapie i z pomocą `codex resume`; terminala nie otwierano.
 - Konsultant nie przełącza widoku projektu („wróćmy do projektu X” daje podsumowanie, nie nawigację).
 - Claude nie ma sandboxa poleceń: każde polecenie w jego zadaniu wymaga zgody.
 - Klucz API Anthropic: tylko rozmowa.
-- Lista rozmów i wiadomości nie jest wirtualizowana; Task Center pokazuje najwyżej 100 pozycji, liczniki obejmują 500 ostatnich zadań.
+- Lista rozmów i wiadomości nie jest wirtualizowana; Task Center stronicuje po 100.
 - Artefakty nie wchodzą do kopii zapasowych ani eksportu.
 
 ## Dalsze prace

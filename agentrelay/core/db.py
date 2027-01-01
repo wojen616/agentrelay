@@ -240,7 +240,24 @@ CREATE INDEX tasks_project ON tasks(json_extract(spec,'$.project'), created_at D
 CREATE INDEX tasks_undelivered ON tasks(delivered) WHERE delivered=0;
 CREATE INDEX messages_card ON messages(ref) WHERE kind='task';
 CREATE INDEX tasks_pending ON tasks(id) WHERE integration='pending';
-"""]
+""", """
+-- Tekst do szukania w zadaniach, liczony przy zapisie: liczenie go przy szukaniu trwało sekundy przy tysiącach zadań.
+CREATE TABLE task_search(id TEXT PRIMARY KEY, text TEXT NOT NULL) WITHOUT ROWID;
+INSERT INTO task_search SELECT id, fold(id||' '||title||' '||coalesce(json_extract(spec,'$.goal'),'')||' '||
+  coalesce(json_extract(result,'$.summary'),'')) FROM tasks;
+CREATE TRIGGER task_search_added AFTER INSERT ON tasks BEGIN
+  INSERT OR REPLACE INTO task_search VALUES(new.id, fold(new.id||' '||new.title||' '||coalesce(json_extract(new.spec,'$.goal'),'')||' '||
+    coalesce(json_extract(new.result,'$.summary'),'')));
+END;
+CREATE TRIGGER task_search_changed AFTER UPDATE OF title, spec, result ON tasks BEGIN
+  INSERT OR REPLACE INTO task_search VALUES(new.id, fold(new.id||' '||new.title||' '||coalesce(json_extract(new.spec,'$.goal'),'')||' '||
+    coalesce(json_extract(new.result,'$.summary'),'')));
+END;
+CREATE TRIGGER task_search_removed AFTER DELETE ON tasks BEGIN
+  DELETE FROM task_search WHERE id=old.id;
+END;
+"""
+]
 
 
 def fold(text: str | None) -> str:

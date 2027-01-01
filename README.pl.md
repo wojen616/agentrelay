@@ -46,6 +46,7 @@ Uruchom `packaging/install.sh`. Zamknie starą aplikację, skopiuje ustawienia, 
 - Klucz API nie jest kopiowany; AgentRelay czyta istniejący wpis w magazynie haseł. Logowań Claude Code i Codexa nie rusza.
 - Nie usuwaj `~/.local/state/claude-overlay`, dopóki są tam niezastosowane zmiany zadań.
 - Pliki starego programu zostają; usuwa je `packaging/uninstall.sh --legacy` (stare rozmowy i ustawienia zostają).
+- Własny folder danych ze starych ustawień też jest kopiowany (obok, jako `agentrelay` lub `<nazwa>-agentrelay`); stary nie jest otwierany do zapisu.
 - `--no-restart` przy działającej starej aplikacji pomija migrację; uruchom wtedy instalator jeszcze raz bez tej opcji.
 
 ## Dostawcy
@@ -72,7 +73,7 @@ Rozmowa może przechodzić między Claude i Codexem, bo historia należy do apli
 
 ## Tryby i uprawnienia
 
-**Chat** (bez narzędzi), **Odczyt**, **Test** (polecenia bez zmian w plikach), **Zapis**. Egzekwują je narzędzia i sandbox dostawcy, nie treść promptu; zmiana modelu ani przekazanie zadania ich nie poszerza. Claude nie ma sandboxa poleceń, więc w jego zadaniach każde polecenie wymaga zgody; Codex działa w sandboxie (bez sieci, zapis tylko w folderze zadania i w `/tmp`).
+**Chat** (bez narzędzi), **Odczyt**, **Test** (polecenia bez zmian w plikach), **Zapis**. Egzekwują je narzędzia i sandbox dostawcy, nie treść promptu; zmiana modelu ani przekazanie zadania ich nie poszerza. Claude nie ma sandboxa poleceń, więc w jego zadaniach i w trybie Test każde polecenie wymaga zgody; Codex działa w sandboxie (bez sieci, zapis tylko w folderze zadania i w `/tmp`). Tryb Test nigdy nie pracuje na oryginale u Codexa: zadanie i rozmowa dostają kopię (drzewo Git), więc rozmowa w tym trybie wymaga repozytorium. Automatyczne przejęcie nie przenosi zadania innego niż odczyt z sandboxa do dostawcy bez sandboxa.
 
 ## Zadania w tle
 
@@ -81,6 +82,8 @@ Zadanie zlecisz przyciskiem **+ Zadanie** przy polu wiadomości, w **Task Center
 Stany: w kolejce, wstrzymane, uruchamianie, w toku, czeka na odpowiedź lub zgodę, czeka na limit, ukończone, nieudane, anulowane, zablokowane, przerwane, rozłączone. Ukończone zadanie ma też ocenę: cel osiągnięty, częściowo, nieosiągnięty albo nieznany. Nie ma zmyślonych pasków postępu: widać czas, ostatni potwierdzony etap i dziennik.
 
 Można anulować (z procesami potomnymi), ponowić, dosłać instrukcje, przekazać innemu dostawcy, zlecić przegląd i poprawki, poprosić o drugą opinię albo porównać modele z zestawieniem. Łańcuch przekazań ma najwyżej 4 ogniwa. Automatyczne przejęcie po limicie jest wyłączone, dopóki nie wskażesz dostawcy.
+
+Gdy przypiszesz Wykonawcę, zadania zlecane przez konsultanta znacznikiem `<watek>` trafiają do kolejki jako zadania w tle (bez przypisania to nadal wątki). **Wznów** kontynuuje zapisaną sesję dostawcy, **Ponów** zaczyna nową na zachowanych zmianach, a **Od nowa** je odrzuca po potwierdzeniu. Konsultant nie ponowi bez twojej zgody zadania, które odrzuciłeś lub anulowałeś.
 
 Zadania należą do aplikacji, nie do okna: jego zamknięcie ich nie zatrzymuje. Zakończenie aplikacji lub awaria je przerywa; po restarcie widać je jako przerwane i można je wznowić lub ponowić.
 
@@ -134,9 +137,9 @@ Po zatrzymaniu lub błędzie kolejka czeka na „Wyślij”. Kolejka znika po za
 
 Przy modelach z planu kółko obok przycisku modelu pokazuje, ile bieżącej 5-godzinnej sesji już wykorzystano. Kliknięcie (albo **Ustawienia → Dostawcy**) otwiera limity sesji i tygodniowe, czasy resetu i dodatkowe użycie. To te same dane co `/usage` w Claude Code, a ich pobranie nie zużywa tokenów. Anthropic podaje procenty, nie liczbę tokenów.
 
-## Code review przez Codexa
+## Code review
 
-Gdy Claude skończy pracę, która dotykała plików, pod odpowiedzią pojawia się przycisk **Review przez Codex** (tylko przy włączonym module i zainstalowanym Codexie). Nic nie rusza, dopóki go nie naciśniesz. Codex pracuje w sandboxie tylko do odczytu, bez sieci i bez zatwierdzeń, więc nie może zmienić projektu. Raport pojawia się pod odpowiedzią, z podziałem na priorytety, i zostaje w rozmowie. Zaznacz uwagi, naciśnij **Zleć poprawki Claude**, a potem uruchom review ponownie.
+Gdy Claude skończy pracę, która dotykała plików, pod odpowiedzią pojawia się przycisk **Code review**. Sprawdza dostawca przypisany do roli Recenzenta (automatycznie: inny niż Claude, a gdy go nie ma, Claude). Nic nie rusza, dopóki go nie naciśniesz. Recenzent pracuje tylko do odczytu, bez zatwierdzeń, więc nie może zmienić projektu. Raport pojawia się pod odpowiedzią, z podziałem na priorytety, i zostaje w rozmowie. Zaznacz uwagi, naciśnij **Zleć poprawki Claude**, a potem uruchom review ponownie.
 
 Na liście czatów widać, co dzieje się z każdym review (zlecone, w toku, OK, liczba uwag, błąd, poprawki w toku, do weryfikacji, anulowane), także w czatach, których nie oglądasz. Nieprzeczytany wynik jest wyróżniony, dopóki nie zobaczysz raportu, kliknięcie oznaczenia otwiera raport, a filtr nad listą zawęża ją do trwających, nieprzeczytanych albo wymagających uwagi.
 
@@ -176,7 +179,7 @@ To pojedyncze zdjęcia. Nakładka chowa się na czas zrzutu, ale trafia na niego
 
 ## Dodawanie dostawcy
 
-Zaimplementuj `Adapter` (`agentrelay/providers/adapter.py`): `id`, `name`, `color`, `capabilities()`, `status()`, `models()`, `refresh()` oraz dla zadań w tle `run(job) -> Outcome`; dla rozmowy także dostawcę z `providers/base.py` (`stream`, `models`, `close`). Zarejestruj go w `agentrelay/app.py`. Role, Task Center, karty i ustawienia biorą resztę z jego możliwości. Najprostszy przykład: `tests/fakes.py`.
+Zaimplementuj `Adapter` (`agentrelay/providers/adapter.py`): `id`, `name`, `color`, `capabilities()`, `status()`, `models()`, `refresh()` oraz dla zadań w tle `execute(job) -> Outcome`; dla rozmowy także `provider()` zwracający dostawcę z `providers/base.py` (`stream`, `models`, `close`; model ma postać `dostawca:model`). Zarejestruj go w `agentrelay/app.py`. Role, Task Center, karty i ustawienia biorą resztę z jego możliwości. Najprostszy przykład: `tests/fakes.py`.
 
 ## SteamOS i tryb gry
 

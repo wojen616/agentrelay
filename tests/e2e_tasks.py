@@ -2,10 +2,12 @@
 obrazu, Task Center, anulowanie, pytanie do użytkownika, przyciski z propozycji konsultanta, projekty i zrzuty."""
 import asyncio
 import json
+import tempfile
 from pathlib import Path
 
 from harness import Harness  # noqa: E402
 from fakes import FakeAdapter  # noqa: E402
+from PySide6.QtCore import QMimeData, QUrl  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 
 from agentrelay.providers.adapter import Outcome  # noqa: E402
@@ -75,6 +77,30 @@ def setup():
     send("Cześć")
 
 
+def task_from_an_empty_chat_keeps_attachments_and_gets_the_result():
+    js("[...document.querySelectorAll('.sidebar button')].find(b => b.textContent.includes('Nowa rozmowa')).click()")
+    wait("!document.querySelector('main .message')", "pusty czat")
+    note = Path(tempfile.mkdtemp()) / "notatka.py"
+    note.write_text("print('hej')\n")
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(note))])
+    js("document.querySelector('main .composer textarea').focus()")
+    h.app.windows.items["full"].send("harvest", h.app.desktop.harvest(mime))
+    wait("document.querySelectorAll('main .composer .attachment:not(.loading)').length === 1", "załącznik")
+    js("(() => { const t = document.querySelector('main .composer textarea'); t.value = 'Sprawdź notatkę'; t.dispatchEvent(new Event('input')) })()")
+    js("document.querySelector('main .composer .new-task').click()")
+    wait("document.querySelectorAll('.dialog select').length >= 4", "formularz")
+    press("Zleć zadanie", "document.querySelector('.dialog')")
+    wait("document.querySelector('main .message .task-card')", "karta w nowej rozmowie")
+    assert js("document.querySelector('main .composer textarea').value") == ""
+    assert not js("document.querySelector('main .composer .attachment')")
+    h.until(lambda: h.app.codex.db.tasks(limit=1)[0]["status"] == "completed", "zadanie skończone")
+    task = h.app.codex.db.tasks(limit=1)[0]
+    assert task["conversation_id"] == h.app.current and len(task["spec"]["attachments"]) == 1
+    wait("document.querySelector('main .messages').textContent.includes('Wizualizacja gotowa')", "wynik w tej rozmowie", 30)
+    h.picture("zadanie-z-pustego-czatu")
+
+
 def task_from_the_composer_runs_in_the_background():
     js("(() => { const t = document.querySelector('main .composer textarea'); t.value = 'WYKRES sprzedaży'; t.dispatchEvent(new Event('input')) })()")
     js("document.querySelector('main .composer .new-task').click()")
@@ -82,7 +108,7 @@ def task_from_the_composer_runs_in_the_background():
     press("Zleć zadanie", "document.querySelector('.dialog')")
     wait("document.querySelector('.chip.running')", "licznik w toku")
     wait("document.querySelector('.active-tasks li')", "aktywne zlecenie")
-    js("(() => { const t = document.querySelector('main .composer textarea'); t.value = ''; t.dispatchEvent(new Event('input')) })()")
+    wait("document.querySelector('main .composer textarea').value === ''", "edytor wyczyszczony po zleceniu")
     send("W międzyczasie rozmawiamy dalej")  # Worker nie blokuje konsultanta
     assert h.app.codex.tasks.running, "zadanie już się skończyło"
     h.picture("zadanie-w-toku")
@@ -199,6 +225,10 @@ def project_has_its_own_roles():
     js("(() => { const s = document.querySelector('.settings-pane select[aria-label=\"Wykonawca\"]'); s.value = 'trzeci'; s.dispatchEvent(new Event('change')) })()")
     h.until(lambda: h.app.store.project_roles(project).get("worker", {}).get("provider") == "trzeci", "rola projektu")
     assert h.app.roles.entry("worker")["provider"] != "trzeci"
+    wait("document.querySelector('.settings-pane textarea[aria-label^=\"Wykonawca:\"]')", "instrukcje roli")
+    js("(() => { const t = document.querySelector('.settings-pane textarea[aria-label^=\"Wykonawca:\"]'); t.value = 'TYLKO W TYM PROJEKCIE'; t.dispatchEvent(new Event('change')) })()")
+    h.until(lambda: h.app.store.project_roles(project).get("worker", {}).get("instructions") == "TYLKO W TYM PROJEKCIE", "instrukcje projektu")
+    assert h.app.roles.entry("worker").get("instructions") != "TYLKO W TYM PROJEKCIE"
     assert not js("[...document.querySelectorAll('.settings-pane *')].some(e => e.childNodes.length === 1 && e.textContent === '0')")
     h.picture("role-projektu")
     h.input.key("esc")

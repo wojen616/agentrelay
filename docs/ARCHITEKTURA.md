@@ -32,13 +32,13 @@ interfejs (web/) ── rpc ── aplikacja (app.py, services/)
                               └── kolejne
 ```
 
-**Adapter** (`providers/adapter.py`) ogłasza `Capabilities` (rozmowa, zadania, tryby, sandbox, wysiłek, limity) i `Status`, podaje modele, a dla zadań wykonuje `run(Job) -> Outcome`. Anulowanie to anulowanie zadania asyncio; adapter kończy wtedy całą grupę procesów. Interfejs i menedżer pytają o możliwości, nie o nazwę dostawcy. Nowy dostawca: klasa adaptera, dla rozmowy dodatkowo dostawca strumienia z `providers/base.py` (model `dostawca:model`), rejestracja w `app.py`.
+**Adapter** (`providers/adapter.py`) ogłasza `Capabilities` (rozmowa, zadania, tryby, sandbox, wysiłek, limity) i `Status`, podaje modele, a dla zadań wykonuje `execute(Job) -> Outcome`. Anulowanie to anulowanie zadania asyncio; adapter kończy wtedy całą grupę procesów. Interfejs i menedżer pytają o możliwości, nie o nazwę dostawcy. Nowy dostawca: klasa adaptera, dla rozmowy dodatkowo dostawca strumienia z `providers/base.py` (model `dostawca:model`), rejestracja w `app.py`.
 
 **Role** nie niosą uprawnień. Tryb (`chat` < `read` < `test` < `write`) należy do rozmowy lub zadania i przy przekazaniu może się tylko zawęzić albo zostać.
 
 **Jedno źródło prawdy.** Stan zadania to wiersz tabeli `tasks`; tabela `events` jest dziennikiem (klucz odrzuca powtórki, progres przycinany). Interfejs dostaje zdarzenia i odczytuje stan na nowo, więc kolejność i restart strony niczego nie psują. Menedżer dodatkowo co 3 s sprawdza kolejkę (limity, zależności, wygasłe oczekiwania).
 
-**Dostarczanie wyników.** Zadanie jest `delivered` dopiero po zapisaniu wiadomości w rozmowie; zaległe dochodzą po uruchomieniu. Artefakty to kopie plików z katalogu zadania.
+**Dostarczanie wyników.** Wiadomość i klucz `deliveries(zadanie, próba, rodzaj)` powstają w jednej transakcji, więc przerwanie w dowolnej chwili nie gubi i nie powtarza raportu; zaległe dochodzą po uruchomieniu. Odczyt wyniku przez konsultanta nie liczy się jako dostarczenie. Artefakty to kopie plików z katalogu zadania.
 
 **Konsultant.** Claude (plan) dostaje narzędzia `agentrelay/*` przez MCP. Dostawcy bez narzędzi dostają migawkę stanu w bieżącej wiadomości i proponują działania znacznikiem `<relay action task/>`, który staje się przyciskiem.
 
