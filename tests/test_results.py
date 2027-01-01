@@ -1,6 +1,7 @@
 """Zdarzenia, artefakty, dostarczanie wyników i stan dla konsultanta — na testowym dostawcy."""
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 
 from agentrelay.core.events import EventLog
 from agentrelay.providers.adapter import Outcome
+from agentrelay.providers.claude_adapter import ClaudeAdapter
 from agentrelay.tasks import artifacts
 from test_codex import codex, env, repo, until  # noqa: F401
 from test_core import picture
@@ -158,3 +160,59 @@ def test_muted_notification_types_stay_silent(results):
     results.cfg.set("notify.muted", [])
     with pytest.raises(ValueError):
         results.cfg.set("notify.muted", ["wszystko"])
+
+
+def test_switching_projects_keeps_context_apart_and_result_goes_to_its_conversation(results):
+    app = results.service.app
+    first, second = (app.store.save_project({"name": n})["id"] for n in ("Alfa", "Beta"))
+    a, b = (app.store.create_conversation(project_id=p)["id"] for p in (first, second))
+    results.tasks.pause(True)
+    task = results.create("praca w Alfie", conversation_id=a, project_id=first)
+    assert task["id"] in results.service.task_state(a) and task["id"] not in results.service.task_state(b)
+    results.tasks.pause(False)  # użytkownik jest już w drugim projekcie
+    results.finished(task["id"])
+    until(lambda: any(m["ref"] == task["id"] for m in app.store.thread(a)), "brak raportu")
+    assert not app.store.thread(b)
+
+
+def test_watching_tasks_costs_no_model_calls(results):
+    from agentrelay.tasks import api
+
+    app = results.service.app
+    app.codex = results.service
+    cid = app.store.create_conversation()["id"]
+    task = results.create("audyt", conversation_id=cid)
+    results.finished(task["id"])
+    calls = (len(results.fake.jobs), len(results.calls("turn/start")))
+    bridge = results.service.claude_tools(cid, None)
+    for _ in range(5):
+        api.overview(app)
+        api.listing(app)
+        results.service.task_state(cid)
+        for name, args in (("task_list", {}), ("task_status", {"task_id": task["id"]}), ("task_result", {"task_id": task["id"]}),
+                           ("provider_status", {})):
+            results.engine.submit(bridge.call(name, args)).result(10)
+    assert (len(results.fake.jobs), len(results.calls("turn/start"))) == calls
+
+
+def test_codex_consultant_with_claude_worker(results, tmp_path, monkeypatch):
+    program = tmp_path / "claude"
+    shutil.copy(Path(__file__).with_name("fake_claude.py"), program)
+    program.chmod(0o755)
+    monkeypatch.setenv("AGENTRELAY_CLAUDE", str(program))
+    app = results.service.app
+    plan = {"installed": True, "ready": True, "type": "max", "version": "test"}
+    app.adapters.register(ClaudeAdapter(results.cfg.__getitem__, results.engine, lambda: plan, lambda: False, lambda: []))
+    app.roles.set("consultant", {"provider": "codex"})
+    app.roles.set("worker", {"provider": "claude"})
+    results.engine.external = lambda pid: results.service.adapter.provider()
+    cid = app.store.create_conversation(model="codex:gpt-fake")["id"]
+    results.engine.send(cid, "co słychać", [])
+    until(lambda: cid not in results.engine.active(), "odpowiedź konsultanta")
+    done = results.finished(results.create("policz pliki", conversation_id=cid)["id"])
+    assert (done["provider"], done["status"]) == ("claude", "completed"), done["error"]
+    until(lambda: any(m["ref"] == done["id"] for m in app.store.thread(cid)), "brak raportu")
+    results.engine.send(cid, "omów wynik", [])
+    until(lambda: cid not in results.engine.active(), "odpowiedź konsultanta")
+    turn = "\n".join(i.get("text", "") for i in results.calls("turn/start")[-1]["params"]["input"])
+    assert done["id"] in turn  # konsultant dostał wynik i rzeczywisty stan

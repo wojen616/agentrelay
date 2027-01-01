@@ -81,3 +81,17 @@ def test_codex_chats_in_the_main_engine_and_keeps_history(codex):  # noqa: F811
     codex.engine.send(conv, "trzecie", [])
     until(lambda: conv not in codex.engine.active(), "odpowiedź")
     assert codex.calls("turn/start")[-1]["params"]["sandboxPolicy"]["type"] == "workspaceWrite"
+
+
+def test_changing_the_model_mid_conversation_keeps_history(codex):  # noqa: F811
+    codex.start()
+    codex.engine.external = lambda pid: codex.service.adapter.provider()
+    conv = codex.store.create_conversation(model="claude-opus-5-6")["id"]
+    first = codex.store.add_message(conv, "user", "ustalmy: format to JSON", None)
+    codex.store.add_message(conv, "assistant", "Zgoda, JSON.", first["id"])
+    codex.store.update_conversation(conv, {"model": "codex:gpt-fake"})
+    codex.engine.send(conv, "jaki format?", [])
+    until(lambda: conv not in codex.engine.active(), "odpowiedź")
+    text = "\n".join(i.get("text", "") for i in codex.calls("turn/start")[-1]["params"]["input"])
+    assert "ustalmy: format to JSON" in text and "Zgoda, JSON." in text
+    assert [m["text"] for m in codex.store.thread(conv)][:3] == ["ustalmy: format to JSON", "Zgoda, JSON.", "jaki format?"]

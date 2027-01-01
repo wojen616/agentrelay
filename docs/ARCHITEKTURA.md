@@ -10,15 +10,37 @@ Python 3.13 + PySide6 + Qt WebEngine + oficjalny SDK `anthropic`. Interfejs to m
 
 | Katalog | Rola |
 |---|---|
-| `core/` | SQLite (`db`, `store`), załączniki (`media`), klucze (`secrets`), eksport, import i kopie (`transfer`) |
-| `providers/` | wspólny interfejs modeli (`base`), rejestr, implementacja Anthropic |
+| `core/` | SQLite (`db`, `store`), załączniki (`media`), klucze (`secrets`), eksport i kopie (`transfer`), role (`roles`), budżet kontekstu (`context`), stan zadań dla konsultanta (`consult`), zdarzenia (`events`), powiadomienia (`notices`) |
+| `providers/` | interfejs dostawcy (`adapter`, `adapters`), strumień rozmowy (`base`), rejestr, Claude (`claude_adapter`, `claude_code`) i API Anthropic |
+| `tasks/` | zadania w tle niezależne od dostawcy: kolejka (`manager`), tabela (`store`), artefakty, współpraca (`collab`), API interfejsu |
 | `services/` | `engine`: generowanie w osobnym wątku asyncio; `api`: metody dostępne dla interfejsu |
-| `desktop/` | okna, KWin, skróty, screenshoty, kontroler, D-Bus, schowek, autostart, Steam |
+| `desktop/` | okna, KWin, skróty, screenshoty, D-Bus, schowek, autostart, Steam |
 | `web/` | interfejs; `vendor/` zawiera marked, highlight.js, KaTeX i DOMPurify wraz z licencjami |
 | `codex/` | opcjonalny moduł OpenAI Codex (opis niżej) |
 | `app.py` | łączy moduły, obsługuje polecenia i zasobnik |
 
-**Nowy dostawca modeli**: klasa z `providers/base.py` (`stream`, `models`, `close`) dopisana do `registry.py`. Identyfikator modelu ma wtedy postać `dostawca:model`.
+## Podział odpowiedzialności
+
+```
+interfejs (web/) ── rpc ── aplikacja (app.py, services/)
+                              ├── Roles (core/roles)      kto co robi
+                              ├── Tasks (tasks/manager)   co, kiedy i w jakim stanie
+                              └── kontekst (core/context, core/consult, codex/memory)
+                           Adapters (providers/adapters)
+                              ├── ClaudeAdapter
+                              ├── CodexAdapter
+                              └── kolejne
+```
+
+**Adapter** (`providers/adapter.py`) ogłasza `Capabilities` (rozmowa, zadania, tryby, sandbox, wysiłek, limity) i `Status`, podaje modele, a dla zadań wykonuje `run(Job) -> Outcome`. Anulowanie to anulowanie zadania asyncio; adapter kończy wtedy całą grupę procesów. Interfejs i menedżer pytają o możliwości, nie o nazwę dostawcy. Nowy dostawca: klasa adaptera, dla rozmowy dodatkowo dostawca strumienia z `providers/base.py` (model `dostawca:model`), rejestracja w `app.py`.
+
+**Role** nie niosą uprawnień. Tryb (`chat` < `read` < `test` < `write`) należy do rozmowy lub zadania i przy przekazaniu może się tylko zawęzić albo zostać.
+
+**Jedno źródło prawdy.** Stan zadania to wiersz tabeli `tasks`; tabela `events` jest dziennikiem (klucz odrzuca powtórki, progres przycinany). Interfejs dostaje zdarzenia i odczytuje stan na nowo, więc kolejność i restart strony niczego nie psują. Menedżer dodatkowo co 3 s sprawdza kolejkę (limity, zależności, wygasłe oczekiwania).
+
+**Dostarczanie wyników.** Zadanie jest `delivered` dopiero po zapisaniu wiadomości w rozmowie; zaległe dochodzą po uruchomieniu. Artefakty to kopie plików z katalogu zadania.
+
+**Konsultant.** Claude (plan) dostaje narzędzia `agentrelay/*` przez MCP. Dostawcy bez narzędzi dostają migawkę stanu w bieżącej wiadomości i proponują działania znacznikiem `<relay action task/>`, który staje się przyciskiem.
 
 ## Najważniejsze decyzje
 
@@ -53,7 +75,9 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **„Kontynuuj”** to ukryta wiadomość użytkownika, bo obecne modele nie przyjmują zaczętej odpowiedzi asystenta. Z tego samego powodu nie ma „temperatury”; jej rolę pełni wysiłek (`effort`).
 
-## Moduł Codex (`claude_overlay/codex/`)
+## Moduł Codex (`agentrelay/codex/`)
+
+Kolejka zadań przeniosła się do `agentrelay/tasks/`; tu zostają App Server, okno rozmów, review i adapter (`adapter`).
 
 | Plik | Rola |
 |---|---|
@@ -61,9 +85,8 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 | `client` | jeden proces `codex app-server`, JSON-RPC po stdio, wznawianie po awarii |
 | `runner` | jedna tura: sandbox, zatwierdzenia, strumień, zatrzymanie, błędy |
 | `engine`, `provider` | rozmowy Chat i Prompt Workshop na wspólnym silniku (`services/engine.py`) |
-| `tasks` | kolejka zleceń: zależności, priorytety, limit równoległych, limity konta, zgody, ponawianie |
 | `isolation` | drzewa robocze Git, diff, scalenie |
-| `permissions`, `context`, `usage`, `store` | autonomia, treść zlecenia, limity konta, zadania i prompty (tabele `codex_*`) |
+| `permissions`, `context`, `usage`, `store` | autonomia, treść zlecenia, limity konta, prompty |
 | `bridge` | narzędzia dla Claude (MCP) |
 | `service`, `api` | cykl życia i metody dla interfejsu |
 
@@ -102,8 +125,8 @@ Schematy protokołu dla zainstalowanej wersji: `codex app-server generate-ts` i 
 
 ## Testy
 
-`tests/nested.sh` uruchamia prawdziwy KWin bez monitora, z osobnym D-Bus i katalogami. `fakeinput.py` wstrzykuje klawisze, mysz i dotyk przez kompozytor, więc skróty i fokus przechodzą zwykłą drogą. `mock_api.py` udaje Messages API razem z jego regułami walidacji. `fake_claude.py` i `fake_codex.py` udają oba programy; testy nigdy nie uruchamiają prawdziwych (`CLAUDE_OVERLAY_CLAUDE`, `CLAUDE_OVERLAY_CODEX`).
+`tests/nested.sh` uruchamia prawdziwy KWin bez monitora, z osobnym D-Bus i katalogami. `fakeinput.py` wstrzykuje klawisze i mysz przez kompozytor, więc skróty i fokus przechodzą zwykłą drogą. `mock_api.py` udaje Messages API razem z jego regułami walidacji. `fake_claude.py` i `fake_codex.py` udają oba programy; testy nigdy nie uruchamiają prawdziwych (`AGENTRELAY_CLAUDE`, `AGENTRELAY_CODEX`). `fakes.py` ma testowy adapter, `e2e_tasks.py` przechodzi zadania w tle w prawdziwym oknie.
 
 ## Język interfejsu
 
-`claude_overlay/i18n.py` wybiera przy starcie `pl` albo `en`, a wszystkie teksty widoczne dla użytkownika leżą w `claude_overlay/strings.json` jako pary [polski, angielski]. Strona dostaje je przez `co://app/strings.js`, skrypty instalacyjne przez `python3 i18n.py klucz`. Na pulpicie liczą się kolejno: zmienne `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, potem `~/.config/plasma-localerc`, potem język Steam z `~/.steam/registry.vdf`. W trybie gry język Steam idzie na początek. Instrukcje dla modelu zostają po polsku; w wersji angielskiej zmieniają się w nich tylko znaczniki „Thread … finished” i „Result:”.
+`agentrelay/i18n.py` wybiera przy starcie `pl` albo `en`, a wszystkie teksty widoczne dla użytkownika leżą w `agentrelay/strings.json` jako pary [polski, angielski]. Strona dostaje je przez `co://app/strings.js`, skrypty instalacyjne przez `python3 i18n.py klucz`. Na pulpicie liczą się kolejno: zmienne `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, potem `~/.config/plasma-localerc`, potem język Steam z `~/.steam/registry.vdf`. W trybie gry język Steam idzie na początek. Instrukcje dla modelu zostają po polsku; w wersji angielskiej zmieniają się w nich tylko znaczniki „Thread … finished” i „Result:”.

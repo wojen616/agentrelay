@@ -9,9 +9,9 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - [x] 4. Role, profile, uprawnienia, wspólny kontekst (interfejs w etapie 7; testy: test_roles)
 - [x] 5. Task Manager niezależny od dostawcy (testy: komplet 32 grup, 356 jednostkowych, test_tasks)
 - [x] 6. Zdarzenia, wyniki, artefakty, konsultant (testy: komplet 32 grup, 361 jednostkowych, test_results)
-- [ ] 7. UI, Task Center, ustawienia, powiadomienia, usunięcie obsługi pada
-- [ ] 8. Projekty i współpraca agentów
-- [ ] 9. Optymalizacja, testy, dokumentacja
+- [x] 7. UI, Task Center, ustawienia, powiadomienia, usunięcie obsługi pada (testy: komplet grup, e2e_tasks)
+- [x] 8. Projekty i współpraca agentów
+- [x] 9. Testy, pomiary, dokumentacja (osobna optymalizacja nie była potrzebna, patrz pomiary)
 
 ## Audyt (stan wyjściowy, commit 92ba093)
 - Python 3.13 + PySide6/QtWebEngine, frontend z modułów ES bez budowania, SQLite (13 migracji).
@@ -66,3 +66,38 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - Konsultant: Claude (plan) ma narzędzia `agentrelay/task_*` (stare `codex_*` jako aliasy). Codex i klucz API dostają migawkę stanu w bieżącej wiadomości i proponują działania znacznikiem `<relay .../>` (przycisk; wykonuje kliknięcie użytkownika).
 - Poprawiony wyścig: przegląd zmian tuż po zakończeniu zadania zgłaszał „brak zmian”.
 
+
+### Etap 7
+- Task Center (obok rozmowy od 1500 px szerokości, węziej jako panel nad nią), karty wyników, pasek ról, 13 działów ustawień, powiadomienia z wyciszaniem typów.
+- Usunięte: obsługa pada, klawiatura ekranowa, gęstość „dotyk”. Zachowanie w trybie gry (pełne okno) zostało.
+- Układy: compact = nakładka i mini, standard = pełne okno, expanded = pełne okno z zadokowanym Task Center.
+
+### Etap 8
+- Druga opinia i porównanie: przycisk w Task Center i w menu odpowiedzi. Przekazanie, przegląd i poprawki z weryfikacją: na karcie zadania.
+- Role projektu w „Modele i role” (wybór „Dotyczy”); konsultant projektu jest stosowany do nowych odpowiedzi rozmów bez wybranego modelu.
+
+### Etap 9 — pomiary „po” (`tools/measure.py`, dwa przebiegi)
+| Miara | Przed | Po |
+|---|---|---|
+| start do gotowego okna | 2,02 s | 1,68–1,72 s |
+| pamięć PSS na starcie | 414 MB | 416–418 MB |
+| CPU w bezczynności (z pętlą testową) | 1,3 % | 1,6–1,8 % |
+| otwarcie rozmowy z 600 wiadomościami | 0,68 s | 0,65 s |
+| pamięć z długą rozmową | 696 MB | 701–704 MB |
+
+Procesów nadal 5. Obciążenia przy wielu działających zadaniach i bardzo dużej liczbie zadań nie mierzono.
+
+## Znane ograniczenia
+- Po przebudowie nie uruchamiano prawdziwego Claude ani Codexa; adaptery sprawdzone tylko na atrapach.
+- Nie sprawdzono instalacji w prawdziwej sesji, X11/portali ani restartu komputera.
+- Nie ma otwierania natywnej sesji wykonawcy; jest dziennik, odpowiedź i dosyłanie instrukcji.
+- Konsultant nie przełącza widoku projektu („wróćmy do projektu X” daje podsumowanie, nie nawigację).
+- Claude nie ma sandboxa poleceń: każde polecenie w jego zadaniu wymaga zgody.
+- Klucz API Anthropic: tylko rozmowa.
+- Lista rozmów i wiadomości nie jest wirtualizowana; Task Center pokazuje najwyżej 100 pozycji, liczniki obejmują 500 ostatnich zadań.
+- Artefakty nie wchodzą do kopii zapasowych ani eksportu.
+
+## Dalsze prace
+- Próba z prawdziwymi dostawcami i instalacja w prawdziwej sesji.
+- Nawigacja do projektu z poziomu konsultanta, wirtualizacja długich list, sprzątanie starych artefaktów.
+- Licencja projektu.
