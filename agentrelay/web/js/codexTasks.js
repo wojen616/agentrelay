@@ -7,6 +7,7 @@ import { openUsage, tightest, windowName } from "./codexUsage.js";
 import { matches } from "./keys.js";
 import { directory, loadDirectory, workers } from "./providers.js";
 import { setting } from "./state.js";
+import { codex } from "./flavor.js";
 
 const OPEN_ALL = ["queued", "paused", "starting", "running", "approval", "input", "rate_limited"];
 export const OPERATIONS = ["read", "test", "write"];
@@ -43,17 +44,21 @@ export function taskRow(t, onclick, current = false) {
 }
 
 /** Zgoda w trakcie pracy lub przed startem. */
-export function approval(t) {
+/** `shown`: widok pokazuje też treść zlecenia, więc zgoda dotyczy dokładnie jej. */
+export function approval(t, { shown = false } = {}) {
   if (t.status !== "approval") return null;
   const answer = (method, extra = {}) => () => call(method, { id: t.id, ...(t.ask && { ask: t.ask.id }), ...extra });
+  const seen = shown && !t.ask && t.context_seen ? { context_seen: t.context_seen } : {};
+  // Test bez piaskownicy: pełna zgoda nie obejmie poleceń, więc jej nie proponujemy.
   return h("div.approval", { role: "alert" },
     h("b", t.ask ? tr(`ask.${t.ask.tool}`) : tr("codex.approve_start", { operation: tr(`operation.${t.operation}`) })),
     h("pre", { tabindex: 0 }, t.ask ? t.ask.detail : t.cwd || tr("codex.no_folder_needed")),
     h("div.actions",
       button(tr("codex.ask_deny"), answer("codex.task_reject"), "deny"),
-      !t.ask && t.cwd && button(tr("codex.allow_folder"), answer("codex.task_approve", { remember: true })),
-      button(tr("codex.ask_all"), answer("codex.task_approve", { everything: true }), "everything"),
-      button(tr("codex.ask_once"), answer("codex.task_approve"), "primary once")));
+      !t.ask && t.cwd && button(tr("codex.allow_folder"), answer("codex.task_approve", { remember: true, ...seen })),
+      !t.asks_each_command && button(tr("codex.ask_all"), answer("codex.task_approve", { everything: true, ...seen }), "everything"),
+      button(tr("codex.ask_once"), answer("codex.task_approve", seen), "primary once")),
+    t.asks_each_command && h("small.muted", tr("task.asks_each_command")));
 }
 
 /** Dyskretny znak pełnej zgody z cofnięciem. */
@@ -174,7 +179,7 @@ export function taskDetail(t, handoff, input = null) {
     t.cwd && h("p.muted", t.worktree ? tr("codex.worktree_at", { path: t.cwd, branch: t.branch }) : t.cwd),
     t.files.length > 0 && h("p.muted", tr("codex.scope", { files: t.files.join(", ") })),
     consent(t),
-    approval(t),
+    approval(t, { shown: true }),
     instructions(t),
     input,
     t.error && h("p.problem", { role: "alert" }, t.error.message),
@@ -225,6 +230,7 @@ export function taskForm(defaults = {}) {
   const executor = () => ({ role: role.value || "worker", provider: provider.value, model: model.value });
   const where = h("span.muted", defaults.folder || (defaults.project_id ? tr("codex.project_folder") : tr("codex.default_folder")));
   const preview = h("pre.sent", { hidden: true, tabindex: 0 });
+  let contextSeen = ""; // odcisk tego, co jest w podglądzie
   const spec = () => ({ goal: goal.value, context: context.value, criteria: criteria.value, operation: operation.value, kind: kind.value,
     files: files.value.split(",").map((f) => f.trim()).filter(Boolean), attachments: defaults.attachments ?? [] });
   const field = (label, el) => h("label.field", h("span", label), el);
@@ -235,15 +241,28 @@ export function taskForm(defaults = {}) {
     h("div.actions", h("span.grow", where), button(tr("access.choose"), async () => { const c = await call("codex.task_folder"); if (c) { folder = c.token; where.textContent = c.path; } })),
     preview,
     h("div.actions",
-      button(tr("codex.preview"), async () => { preview.textContent = await call("codex.task_preview", { spec: spec(), title: title.value, folder: folder ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, ...executor() }); preview.hidden = false; }),
+      button(tr("codex.preview"), () => showPreview()),
       button(tr("codex.delegate"), async () => {
         const token = folder;
         folder = null;
-        const task = await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, from_chat: !!defaults.done, options: defaults.options ?? null, ...executor() });
+        let task;
+        try {
+          task = await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, from_chat: !!defaults.done, options: defaults.options ?? null, module: codex ? "codex" : "claude", context_seen: contextSeen, ...executor() });
+        } catch (error) { // np. od obejrzenia podglądu doszła nowa treść: pokazujemy ją przed wysłaniem
+          folder = token;
+          if (!preview.hidden) await showPreview();
+          throw error;
+        }
         d.close();
         toast(tr("codex.task_added"));
         await defaults.done?.(task);
       }, "primary")));
+  async function showPreview() {
+    const found = await call("codex.task_preview", { spec: spec(), title: title.value, folder: folder ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, ...executor() });
+    preview.textContent = found.text;
+    contextSeen = found.context_seen;
+    preview.hidden = false;
+  }
   goal.focus();
 }
 

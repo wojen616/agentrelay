@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..codex import isolation
 from ..core.store import new_id
 from ..i18n import tr
 from .store import UNFINISHED
@@ -141,7 +142,14 @@ class Collaboration:
 
     def diff_text(self, tid: str) -> str:
         """Diff zachowany jako artefakt, więc dostępny także po integracji i po usunięciu drzewa roboczego."""
-        for row in self.tasks.artifacts.list(tid):
+        task = self.db.task(tid)
+        for row in self.tasks.current_artifacts(task):
             if row["kind"] == "diff":
                 return Path(row["file"]).read_text("utf-8", "replace")[:DIFF_LIMIT]
+        # Próba przerwana przed raportem nie ma zapisanego diffu, ale jej zmiany nadal leżą w drzewie.
+        if task["integration"] == "pending" and task["worktree"] and Path(task["worktree"]).is_dir():
+            try:
+                return isolation.changes(task["worktree"], task["base"])["patch"].decode("utf-8", "replace")[:DIFF_LIMIT]
+            except (isolation.GitError, OSError):
+                pass
         return ""

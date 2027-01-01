@@ -75,6 +75,7 @@ class State:
     thread_id: str = ""
     turn_id: str = ""
     texts: dict[str, str] = field(default_factory=dict)
+    last: str = ""  # ostatnia wiadomość modelu; wykonawca zadań czyści ją przed każdą turą
     thoughts: dict[str, str] = field(default_factory=dict)
     ops: dict[str, dict] = field(default_factory=dict)
     tokens: dict | None = None
@@ -272,6 +273,7 @@ class Runner:
         if method == "item/agentMessage/delta":
             state.stage = "text"
             state.texts[data["itemId"]] = state.texts.get(data["itemId"], "") + data["delta"]
+            state.last = state.texts[data["itemId"]]
         elif method == "item/reasoning/summaryTextDelta":
             state.stage = "thinking"
             key = f"{data['itemId']}:{data.get('summaryIndex', 0)}"
@@ -292,6 +294,7 @@ class Runner:
                 state.stage = f"op:{op['label'][:160]}" if method == "item/started" else "wait"
             elif item.get("type") == "agentMessage" and method == "item/completed":
                 state.texts[item["id"]] = item.get("text") or state.texts.get(item["id"], "")
+                state.last = state.texts[item["id"]]
         elif method == "thread/compacted":
             state.compacted = True
         elif method == "turn/plan/updated":

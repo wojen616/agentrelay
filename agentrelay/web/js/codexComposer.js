@@ -73,7 +73,8 @@ export class CodexComposer extends Composer {
 
   async context() {
     if (this.carried.has(this.key)) return this.carried.get(this.key);
-    if (this.dropped.has(this.key) || !this.pane.id) return "";
+    // „Tylko treść zadania”: rozmowy nie dołączamy sami; przeniesienie z Chat to osobny, jawny wybór.
+    if (this.dropped.has(this.key) || !this.pane.id || setting("tasks.context") === "minimal") return "";
     return call("codex.handover_context", { id: this.pane.id });
   }
 
@@ -176,7 +177,7 @@ export class CodexComposer extends Composer {
       this.runState.title = task.title;
     }
     this.workerBar.hidden = !this.worker;
-    this.carriedChip.hidden = this.carried.has(this.key) ? !this.carried.get(this.key) : this.dropped.has(this.key) || !this.pane.messages.length;
+    this.carriedChip.hidden = this.carried.has(this.key) ? !this.carried.get(this.key) : this.dropped.has(this.key) || !this.pane.messages.length || setting("tasks.context") === "minimal";
     this.input.placeholder = tr(`codex.placeholder_${this.worker && task ? "worker_next" : mode}`);
     const cwd = this.folder();
     this.folderButton.replaceChildren(icon("folder"), h("span", cwd ? cwd.split("/").pop() : tr("codex.folder")));

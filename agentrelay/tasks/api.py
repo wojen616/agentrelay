@@ -30,6 +30,7 @@ def row(app: App, task: dict) -> dict:
                                      "finished_at", "error", "provider", "role", "model", "outcome", "question", "heartbeat", "seen",
                                      "conversation_id", "group_id", "parent_id", "resume_at", "project", "operation", "kind", "cwd", "attempts")},
             **session, "summary": task["summary"] or "", "ask": asking[0] if asking else None,
+            "asks_each_command": app.codex.tasks.asks_each_command({"provider": task["provider"], "spec": {"operation": task["operation"]}}),
             "full_access": app.codex.tasks.has_full(task["id"])}
 
 

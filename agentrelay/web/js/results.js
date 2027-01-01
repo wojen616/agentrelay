@@ -38,7 +38,7 @@ export function gallery(task) {
   return h("ul.artifacts", { "aria-label": tr("result.artifacts") }, task.artifacts.map((a) => {
     const thumb = h("button.artifact-thumb", { type: "button", title: tr("result.preview"), "aria-label": `${tr("result.preview")}: ${a.name}`, onclick: act(() => enlarge(a)) }, icon("file"));
     if (a.kind === "image") preview(a).then((d) => { if (d.image) thumb.replaceChildren(h("img", { src: d.image, alt: a.name })); }).catch(() => {});
-    return h("li.artifact", { class: a.kind }, thumb, h("span.grow", h("b", a.name), h("small", [tr(`result.kind_${a.kind}`), bytes(a.size), a.attempt < task.attempts && tr("result.attempt", { attempt: a.attempt })].filter(Boolean).join(" · "))),
+    return h("li.artifact", { class: a.kind }, thumb, h("span.grow", h("b", a.name), h("small", [tr(`result.kind_${a.kind}`), bytes(a.size), a.attempt !== task.current_attempt && tr("result.attempt", { attempt: a.attempt })].filter(Boolean).join(" · "))),
       a.kind === "build" ? null : button(tr("result.open"), () => call("artifacts.open", { id: a.id })),
       button(tr("result.folder"), () => call("artifacts.open", { id: a.id, folder: true })),
       a.durable === false && h("small.problem", tr("result.not_durable")));
@@ -59,6 +59,22 @@ export function report(task) {
   const fill = () => { if (box.open && !body.childElementCount) render(body, parts.join("\n\n")); };
   box.addEventListener("toggle", () => { box.open ? opened.add(task.id) : opened.delete(task.id); fill(); });
   fill();
+  return box;
+}
+
+/** Raporty wcześniejszych prób: ponowienie ich nie kasuje. */
+export function attemptHistory(task) {
+  if (!task.history?.length) return null;
+  const key = `history:${task.id}`;
+  const box = h("details.thinking.attempt-history", { open: opened.has(key) }, h("summary", icon("right"), tr("result.history")),
+    task.history.map((past) => {
+      const body = h("div.markdown");
+      const r = past.result ?? {};
+      render(body, [r.summary, r.report !== r.summary ? r.report : "", past.error?.message,
+        ...["findings", "tests", "errors"].filter((k) => r[k]?.length).map((k) => `**${tr(`codex.result_${k}`)}**\n${r[k].map((i) => `- ${i}`).join("\n")}`)].filter(Boolean).join("\n\n"));
+      return h("section", h("b", `${tr("result.attempt_n", { attempt: past.attempt })} · ${providerName(past.provider)} · ${tr(`status.${past.status}`)}`), body);
+    }));
+  box.addEventListener("toggle", () => { box.open ? opened.add(key) : opened.delete(key); });
   return box;
 }
 

@@ -50,6 +50,8 @@ def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str,
                 parts.append(f"## {label}\n{clip(value)}")
     if policy == "project" and reports:
         parts.append("## Wcześniejsze zadania w tym katalogu\n" + "\n".join(f"- {name}: {clip(summary, 600)}" for name, summary in reports))
+    if policy == "project" and (brief := str(spec.get("brief") or "").strip()):
+        parts.append(f"## Skrót rozmowy (dołączony automatycznie)\n{brief}")
     if inputs:
         parts.append("## Wyniki zadań, na których się opierasz\n" + "\n\n".join(f"### {name}\n{clip(text)}" for name, text in inputs))
     if previous := spec.get("previous"):

@@ -156,12 +156,15 @@ class Reviews:
             log.warning("Nie posprzątano migawek")
 
     # ---- migawki wokół pracy Claude --------------------------------------------
-    def _tracking(self) -> bool:
-        return bool(self.service.config["codex.enabled"] and self.service.info["installed"])
+    def _tracking(self, cid: str) -> bool:
+        """Migawki robimy, gdy jest komu je sprawdzić; recenzentem nie musi być Codex."""
+        if self.service.config["codex.enabled"] and self.service.info["installed"]:
+            return True
+        return self.describe(self.store.conversation(cid)["project_id"])["ready"]
 
     def before(self, cid: str, mid: str, folder: str) -> None:
         """Przed turą Claude z dostępem do plików. Nigdy nie przerywa odpowiedzi."""
-        if not self._tracking() or self.store._one("SELECT 1 AS x FROM work_segments WHERE message_id=? AND finished=0", mid):
+        if not self._tracking(cid) or self.store._one("SELECT 1 AS x FROM work_segments WHERE message_id=? AND finished=0", mid):
             return
         root, tree, note, dirty = "", "", "", []
         try:

@@ -27,8 +27,8 @@ def _line(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def report(task: dict) -> str:
-    """Treść karty po zakończeniu zadania; dopóki trwa, karta jest pusta."""
+def report(task: dict, history: list[dict] = ()) -> str:
+    """Treść karty po zakończeniu zadania; dopóki trwa, karta jest pusta. `history`: wcześniejsze próby."""
     if task["status"] in UNFINISHED:
         return ""
     result = task["result"] or {}
@@ -44,6 +44,12 @@ def report(task: dict) -> str:
                        ("instructions", [i["text"] for i in task["instructions"] if i["status"] != "dropped"])):
         if items:
             parts.append(f"{tr(f'codex.work_{key}')}\n" + "\n".join(f"- {_line(str(i), 300)}" for i in items[:40]))
+    if history:
+        lines = []
+        for past in history[:5]:
+            said = (past["result"] or {}).get("summary") or (past["error"] or {}).get("message") or ""
+            lines.append(f"- {tr('result.attempt_n', attempt=past['attempt'])}: {tr(f'status.{past['status']}')}" + (f" — {_line(said, 300)}" if said else ""))
+        parts.append(f"{tr('result.history')}\n" + "\n".join(lines))
     return "\n\n".join(p for p in dict.fromkeys(parts) if p)
 
 
@@ -108,7 +114,7 @@ class Work:
             asked = next((m for m in reversed(chain) if m["role"] == "user"), None)
             if ask and not (answer_to and asked and asked["id"] == answer_to and asked["text"].strip() == spec["goal"]):
                 leaf = store.add_message(cid, "user", spec["goal"], leaf, spec.get("attachments") or [], kind="work")["id"]
-            store.add_message(cid, "assistant", report(task), leaf, kind="task", ref=task["id"])
+            store.add_message(cid, "assistant", report(task, self.service.tasks.history(task)), leaf, kind="task", ref=task["id"])
             self._delivered(task)
 
     def _placed(self, tid: str) -> None:
@@ -119,7 +125,7 @@ class Work:
     def sync(self, tid: str) -> None:
         """Przepisuje raport na karty zadania (koniec, ponowienie, integracja zmian)."""
         task = self.service.db.task(tid)
-        text, cards = report(task), self.cards(tid)
+        text, cards = report(task, self.service.tasks.history(task)), self.cards(tid)
         changed = []
         with self.store.tx():
             for card in cards:

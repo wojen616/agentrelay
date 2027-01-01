@@ -92,6 +92,11 @@ class Outcome:
     tokens: dict | None = None
     error: dict | None = None
     finished_turns: int = 0
+    final: str | None = None  # ostatnia wiadomość ostatniej tury; None: dostawca ich nie rozdziela
+
+    def last_text(self) -> str:
+        """Tam szukamy raportu: wcześniejsza tura mogła zgłosić sukces, którego ostatnia nie potwierdza."""
+        return self.text if self.final is None else self.final
 
 
 class Adapter(ABC):

@@ -11,6 +11,7 @@ from contextlib import aclosing
 from dataclasses import asdict, replace
 from typing import Any, Callable
 
+from ..codex import permissions
 from ..config import DEFAULT_MODEL, Config
 from ..core import context
 from ..core.media import Media
@@ -98,6 +99,8 @@ class Engine:
         self.asked: set[str] = set()  # odpowiedzi w wątkach, w których model sam powiedział, że czeka na użytkownika
         self.reports: dict[str, list[tuple[str, str, str]]] = {}  # (wątek, treść, rodzaj) czekające, aż główny czat skończy
         self._posting = threading.RLock()  # wynik wątku nie może wejść w środek rozpoczynanej tury
+        self.levels: dict[str, str] = {}  # rozmowa → uprawnienia trwającej odpowiedzi, ustalone na jej starcie
+        self.on_report_failed: Callable[[], None] | None = None  # raport został w kolejce: ktoś musi spróbować ponownie
         self.closing = False  # przerwanie przy zamykaniu to nie decyzja użytkownika
         self._watch: Any = None  # pilnowanie godzin wznowienia
         self.stages: dict[str, str] = {}  # co teraz robi każda odpowiedź (panel agentów)
@@ -108,7 +111,7 @@ class Engine:
         self.on_report: Callable[[str, str], None] | None = None  # wynik dopisano do rozmowy (w tej samej transakcji)
         self.on_idle: Callable[[str], None] | None = None  # rozmowa skończyła odpowiadać
         # (czat, rozmowa zlecająca, tytuł, treść) → True, gdy zlecenie przejął menedżer zadań
-        self.task_dispatch: Callable[[str, dict, str, str], bool] | None = None
+        self.task_dispatch: Callable[[str, dict, str, str, str | None], bool] | None = None
         self.worker_note: Callable[[str | None], str] | None = None  # projekt → dopisek o tym, kto przejmuje zlecenia
         self.app_state: Callable[[str], str] | None = None  # rozmowa → stan zadań dla dostawców bez narzędzi aplikacji
         self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
@@ -596,6 +599,7 @@ class Engine:
     def _release(self, cid: str, mid: str) -> None:
         """Biegnie zawsze, także gdy zadanie anulowano, zanim zdążyło wystartować."""
         self.tasks.pop(cid, None)
+        self.levels.pop(cid, None)
         self.live.pop(mid, None)
         self.stages.pop(cid, None)
         self.started.pop(cid, None)
@@ -678,10 +682,10 @@ class Engine:
             return
         conv = self.store.conversation(cid)
         chat = conv["thread_of"] or cid
-        for title, body in tasks[:dispatch.LIMIT]:
+        for title, body, *level in tasks[:dispatch.LIMIT]:
             try:
                 title = title or tr("engine.task_title")
-                if self.task_dispatch and self.task_dispatch(chat, conv, title, body):
+                if self.task_dispatch and self.task_dispatch(chat, conv, title, body, level[0] if level else None):
                     continue
                 anchor = self.store.conversation(chat)["leaf_id"] if conv["thread_of"] else mid
                 thread = self.store.create_conversation(conv["project_id"], conv["model"], params=conv["params"], thread_of=chat,
@@ -709,17 +713,40 @@ class Engine:
                 self.reports.setdefault(parent, []).append((cid, text, "report"))
         self._post_reports(parent)
 
+    def retry_reports(self) -> None:
+        for cid in list(self.reports):
+            self._post_reports(cid)
+
     def _post_reports(self, cid: str) -> None:
         with self._posting:
             if cid in self._reserved or not self.reports.get(cid):
                 return
-            for thread, text, kind, *key in self.reports.pop(cid):  # `key`: ten sam raport nie powstanie drugi raz
-                with self.store.tx() as con:
-                    new = not key or con.execute("INSERT OR IGNORE INTO deliveries(key,at) VALUES(?,?)", (key[0], time.time())).rowcount
-                    if new:
-                        self.store.add_message(cid, "assistant", text, self.store.conversation(cid)["leaf_id"], kind=kind, ref=thread)
-                    if self.on_report:
-                        self.on_report(thread, kind)
+            try:
+                self.store.conversation(cid)
+            except KeyError:  # rozmowę usunięto
+                self.reports.pop(cid)
+                return
+            posted = False
+            for report in list(self.reports[cid]):
+                thread, body, kind, *key = report  # `key`: ten sam raport nie powstanie drugi raz
+                try:
+                    with self.store.tx() as con:
+                        new = not key or con.execute("INSERT OR IGNORE INTO deliveries(key,at) VALUES(?,?)", (key[0], time.time())).rowcount
+                        if new:
+                            self.store.add_message(cid, "assistant", body, self.store.conversation(cid)["leaf_id"], kind=kind, ref=thread)
+                        if self.on_report:
+                            self.on_report(thread, kind)
+                except Exception:  # raport zostaje w kolejce; usuwamy go dopiero po zatwierdzonym zapisie
+                    log.exception("Nie dopisano raportu do rozmowy")
+                    if self.on_report_failed:
+                        self.on_report_failed()
+                    continue
+                self.reports[cid].remove(report)
+                posted = True
+            if not self.reports[cid]:
+                del self.reports[cid]
+        if not posted:
+            return
         self.emit("thread", {"conversation": cid})
         self.emit("lists", {})
 
@@ -758,9 +785,9 @@ class Engine:
                        effort=self.effort_for(conv, model), show_thinking=self.config["claude.show_thinking"],
                        fallback=self.config["claude.fallback"], access=params.get("access") if params.get("access") in MODES else "")
 
-    async def _snapshot(self, request: Request, cid: str, mid: str) -> None:
+    async def _snapshot(self, request: Request, pid: str, cid: str, mid: str) -> None:
         """Stan plików sprzed pracy; bez dostępu do plików nie ma czego porównywać."""
-        provider = self.provider("plan")
+        provider = self.provider(pid)
         if not provider.tools(request):
             return
         try:  # przerwana migawka zostałaby niedomknięta, więc najpierw ją kończymy
@@ -781,6 +808,8 @@ class Engine:
         sent = {"text": length(prior["text"]), "thinking": length(prior["thinking"])}  # pozycje w jednostkach UTF-16, jak długość napisu w JavaScript
         tasks = [tuple(t) for t in held["tasks"]] if held else []  # zlecenia sprzed przerwy
         pid, delegator = "", None
+        level = next((t[2] for t in held["tasks"] if len(t) > 2), "") if held else ""
+        tasks = [t[:2] for t in tasks]
         last_ui = last_save = time.monotonic()
         self.started[cid], self.stages[cid] = time.time(), "wait"
         self.emit("generation", {"conversation": cid, "message": mid, "state": "started"})
@@ -822,6 +851,9 @@ class Engine:
                 scope = self.scopes[cid] = (pid, request.access or f"auto:{self.config['tools.mode']}")
                 if self.trusted.get(cid, scope) != scope:  # inny wykonawca albo tryb: dawna zgoda przepada
                     del self.trusted[cid]
+                reached = permissions.reach(pid, request.access, self.config["tools.mode"])
+                level = permissions.lower(level, reached) if level else reached  # ponowienie i wznowienie niczego nie poszerzają
+                self.levels[cid] = level
                 request.approve = lambda tool, args, access=request.access: self._approve(cid, mid, tool, args, access)
                 if pid == "plan" and self.app_tools:
                     request.mcp = self.app_tools(cid, lambda tool, detail, always=None: self._ask(cid, mid, tool, detail, always))
@@ -843,8 +875,8 @@ class Engine:
                 sieve = self.text_filter(mid)
                 shown = (lambda part: sieve.feed(first(part))) if sieve else first
                 self.prepare_request(request, cid, mid)
-                if pid == "plan" and self.work:
-                    await self._snapshot(request, cid, mid)
+                if pid in ("plan", "codex") and self.work:
+                    await self._snapshot(request, pid, cid, mid)
                 async with aclosing(self.provider(pid).stream(request)) as events:
                     async for event in events:
                         if self.stale(mid):  # także zdarzenia końcowe: nic ze starej generacji nie może się już zapisać
@@ -910,7 +942,7 @@ class Engine:
                     if delegator and delegator.waiting:
                         self.asked.add(mid)
                     if found := tasks + (delegator.tasks if delegator else []):
-                        self.delegations[mid] = found
+                        self.delegations[mid] = [(*t[:2], level) for t in found]
                         if not "".join(text).strip():
                             add("text", tr("engine.delegating"))
                     break
@@ -943,7 +975,7 @@ class Engine:
         finally:
             tick.cancel()
             flush()
-            if pid == "plan" and self.work and not self.closing:  # przed zapisaniem stanu: przycisk review pojawia się przy gotowej migawce
+            if pid in ("plan", "codex") and self.work and not self.closing:  # przed zapisaniem stanu: przycisk review pojawia się przy gotowej migawce
                 try:
                     await to_the_end(self.work.after, mid)
                 except Exception:
@@ -955,7 +987,7 @@ class Engine:
             try:
                 with self.store.tx():  # stan odpowiedzi i czekanie zapisują się razem
                     self.store.update_message(mid, text="".join(text), thinking="".join(thinking), **result)
-                    self._hold(cid, mid, pid, result, held, tasks + (delegator.tasks if delegator else []))
+                    self._hold(cid, mid, pid, result, held, [(*t, level) for t in tasks + (delegator.tasks if delegator else [])])
             except Exception:
                 log.exception("Nie zapisano końcowego stanu odpowiedzi")
 

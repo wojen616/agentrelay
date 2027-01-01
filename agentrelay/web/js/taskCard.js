@@ -5,7 +5,7 @@ import { act, h } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { approval, consent, instructions, keepFocus, statusLine, taskInput } from "./codexTasks.js";
 import { OPEN_STATUSES } from "./modes.js";
-import { actions, gallery, question, report } from "./results.js";
+import { actions, attemptHistory, gallery, question, report } from "./results.js";
 import { directory, loadDirectory, providerColor, providerName } from "./providers.js";
 
 const cards = new Set();
@@ -24,6 +24,7 @@ async function fill(el) {
     consent(t), approval(t), question(t), instructions(t),
     gallery(t),
     el.report ? report(t) : null,
+    attemptHistory(t),
     open && !["input", "paused"].includes(t.status) ? taskInput(t, "view") : null,
     h("div.actions",
       button(tr("codex.task_details"), () => emit("task-details", t.id)),

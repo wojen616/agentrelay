@@ -25,7 +25,7 @@ from ..codex.runner import failure
 from ..i18n import tr
 from ..providers.adapter import Job, Outcome
 from .artifacts import Artifacts, find
-from .store import ACTIVE, DONE, RETRYABLE, UNFINISHED, retryable
+from .store import ACTIVE, DONE, RETRYABLE, STOPPED_BY, UNFINISHED, retryable
 
 if TYPE_CHECKING:
     from ..codex.service import CodexService
@@ -42,7 +42,8 @@ DISCONNECTED = ("closed", "start", "not_installed", "network", "no_plan", "unava
 
 
 def stopped_by_user(spec: dict) -> bool:
-    return bool(spec.get("refused")) or spec.get("cancelled_by") == "user"
+    """Odmowa, anulowanie albo przekazanie pracy dalej przez użytkownika: agent nie wznowi jej bez nowej zgody."""
+    return bool(spec.get("refused")) or spec.get("cancelled_by") in STOPPED_BY
 
 
 def process_identity(pid: int) -> str:
@@ -150,6 +151,8 @@ class Tasks:
         for d in depends:
             self.db.task(d)
         timeout = spec.get("timeout") or self.config["tasks.timeout"]
+        if spec.get("brief"):  # automatyczny skrót rozmowy: trafia do wykonawcy tylko przy polityce `project`
+            out["brief"] = str(spec["brief"])[:40_000]
         if spec.get("previous"):
             out["previous"] = str(spec["previous"])[:20_000]
         for key in ("takeover", "diff_of"):  # przekazanie pracy i przegląd cudzych zmian (tasks/collab.py)
@@ -166,12 +169,12 @@ class Tasks:
     def create(self, title: str, spec: dict, source: str = "user", priority: int = 0, conversation_id: str | None = None,
                roots: list[str] | None = None, project_id: str | None = None, *, role: str = "worker", provider: str = "",
                model: str = "", effort: str = "", parent_id: str = "", group_id: str = "", answer_to: str | None = None,
-               card: bool | None = None, ask: bool = True, limit: str | None = None) -> dict:
+               card: bool | None = None, ask: bool = True, limit: str | None = None, context_seen: str = "") -> dict:
         """source: user (kliknął sam, więc to jest zgoda) albo agent (`claude`, `agent`: obowiązuje poziom autonomii).
         `limit`: tryb rozmowy, z której zleca agent; praca ponad niego czeka na zgodę bez względu na poziom autonomii.
         Dostawcę i model bierzemy z roli, chyba że zlecający podał je sam. Rozmowa z Codexem zawsze dostaje kartę
         zadania; zwykła tylko na życzenie (`card`), a bez karty wynik wraca do niej jako wiadomość."""
-        spec = {**self.normalize(spec), "project": project_id}
+        spec = {**self.normalize(spec), "project": project_id, "isolation": self.config["tasks.isolation"]}
         for dep in spec["depends"]:
             self._check_dependency(self.db.task(dep), project_id, conversation_id, source)
         model = model or spec["model"]
@@ -195,6 +198,9 @@ class Tasks:
         if parent_id and len(self.chain(parent_id)) >= MAX_CHAIN:
             raise ValueError(tr("task.chain_too_long", count=MAX_CHAIN))
         title = " ".join((title or spec["goal"]).split())[:80]
+        # Użytkownik zatwierdził konkretny podgląd: jeśli od tego czasu coś doszło, najpierw pokazujemy to na nowo.
+        if context_seen and context_seen != self.shown({"id": "", "title": title, "spec": spec, "conversation_id": conversation_id, "group_id": group_id})[1]:
+            raise ValueError(tr("task.context_review"))
         refused = source != "user" and self._refused(parent_id, spec)
         if refused:
             spec["refused"] = True
@@ -229,13 +235,15 @@ class Tasks:
         """Bramka dla pracy, którą uruchamia agent (zlecenie i ponowienie)."""
         roots = [*(roots or []), self.config["codex.workdir"]]
         verdict = permissions.decide(spec["operation"], spec["cwd"], self.config["tasks.autonomy"], roots, self.granted)
-        return verdict == "ask" or spec["operation"] == "write" and self.config["tasks.isolation"] == "shared"
+        return verdict == "ask" or spec["operation"] == "write" and spec.get("isolation") == "shared"
 
     def _refused(self, parent_id: str, spec: dict) -> bool:
         """Czy użytkownik zatrzymał już tę pracę (odmową albo anulowaniem): to samo zlecenie albo zadanie, z którego
         ono wyrasta."""
-        if any(stopped_by_user(self.db.task(t)["spec"]) for t in self.chain(parent_id)):
-            return True
+        for depth, tid in enumerate(self.chain(parent_id)):
+            other = self.db.task(tid)["spec"]
+            if stopped_by_user(other) and (depth == 0 or other.get("cancelled_by") != "moved"):
+                return True
         return self.db.stopped_by_user(spec)
 
     def chain(self, tid: str) -> list[str]:
@@ -310,20 +318,26 @@ class Tasks:
         """To, co dostanie wykonawca; użytkownik może to obejrzeć przed zgodą i po fakcie."""
         return self.shown(self.db.task(tid))[0]
 
-    def draft(self, title: str, spec: dict, project_id: str | None, conversation_id: str | None, role: str, provider: str, model: str) -> str:
+    def draft(self, title: str, spec: dict, project_id: str | None, conversation_id: str | None, role: str, provider: str, model: str) -> dict:
         """Podgląd zlecenia, które jeszcze nie powstało."""
-        spec = {**self.normalize(spec), "project": project_id}
+        spec = {**self.normalize(spec), "project": project_id, "isolation": self.config["tasks.isolation"]}
         *_, instructions = self.executor(role, project_id, provider, model or spec["model"], spec["effort"], spec["operation"])
         spec["instructions_text"] = instructions
-        return self.shown({"id": "", "title": " ".join((title or spec["goal"]).split())[:80], "spec": spec,
-                           "conversation_id": conversation_id, "group_id": ""})[0]
+        text, seen = self.shown({"id": "", "title": " ".join((title or spec["goal"]).split())[:80], "spec": spec,
+                                 "conversation_id": conversation_id, "group_id": ""})
+        return {"text": text, "context_seen": seen}
 
-    def isolated(self, operation: str) -> bool:
-        return operation == "test" or operation == "write" and self.config["tasks.isolation"] == "worktree"
+    @staticmethod
+    def shared(spec: dict) -> bool:
+        """Sposób izolacji jest częścią zlecenia: zmiana ustawienia nie dotyczy zadań już przyjętych."""
+        return spec.get("isolation") == "shared"
+
+    def isolated(self, spec: dict) -> bool:
+        return spec["operation"] == "test" or spec["operation"] == "write" and not self.shared(spec)
 
     def shown(self, task: dict) -> tuple[str, str]:
         """(treść do wglądu razem z instrukcjami roli, odcisk tego, co mogło się w niej zmienić bez udziału użytkownika)."""
-        text, moving = self._compose(task, self.isolated(task["spec"]["operation"]))
+        text, moving = self._compose(task, self.isolated(task["spec"]))
         instructions = task["spec"].get("instructions_text", "")
         if instructions:
             text += f"\n\n## Instrukcje roli (przekazywane osobno)\n{instructions}"
@@ -340,12 +354,7 @@ class Tasks:
         # Wcześniejsze wyniki tylko z tego samego projektu (bez projektu: z tej samej rozmowy). Zadanie z rozmowy ma jej
         # wyniki w kontekście, a uczestnik porównania nie widzi odpowiedzi pozostałych.
         depends = spec.get("depends") or []
-        reports = [(t["title"], t["result"]["summary"]) for t in self.db.tasks(("completed",), 50)
-                   if t["id"] != task["id"] and t["id"] not in depends and spec["cwd"] and t["spec"].get("cwd") == spec["cwd"] and t["result"]
-                   and t["spec"].get("project") == spec.get("project")
-                   and (spec.get("project") or task["conversation_id"] and t["conversation_id"] == task["conversation_id"])
-                   and not (task["group_id"] and t["group_id"] == task["group_id"])
-                   and not (spec.get("chat") and t["spec"].get("chat") == spec["chat"])][:3]
+        reports = self.db.earlier_results(task, depends)
         inputs = []
         for dep in depends:
             other = self.db.task(dep)
@@ -365,14 +374,21 @@ class Tasks:
     def _files(self, spec: dict) -> list[dict]:
         return [self.service.app.store.attachment(a) for a in spec.get("attachments") or []]
 
-    def approve(self, tid: str, remember: bool = False, everything: bool = False, ask: str | None = None) -> None:
-        """`everything`: pełna zgoda na to zadanie. `ask`: numer pytania, na które odpowiada kliknięcie."""
+    def approve(self, tid: str, remember: bool = False, everything: bool = False, ask: str | None = None, context_seen: str = "") -> None:
+        """`everything`: pełna zgoda na to zadanie. `ask`: numer pytania, na które odpowiada kliknięcie.
+        `context_seen`: odcisk podglądu, który użytkownik ma przed oczami."""
         if self._stale(tid, ask):
             return
         entry = self.asks.get(tid)
         task = self.db.task(tid)
         if not entry and task["status"] != "approval":
             raise ValueError(tr("codex.not_waiting"))
+        if not entry:  # przed startem: bez widocznego podglądu liczy się treść z chwili, gdy zadanie poprosiło o zgodę
+            current = self._remember_shown(task)
+            if current != (context_seen or task["spec"].get("seen_context") or current):
+                self._changed(tid)
+                raise ValueError(tr("task.context_review"))
+            task = self.db.task(tid)
         if everything:
             self.allow_all(tid)
         if entry:
@@ -380,12 +396,17 @@ class Tasks:
         if remember and task["spec"]["cwd"]:
             self.granted.add((task["spec"]["cwd"], task["spec"]["operation"]))
         spec = {k: v for k, v in task["spec"].items() if k not in ("refused", "cancelled_by", "rerun")}
-        spec["seen_context"] = self.shown({**task, "spec": spec})[1]  # to użytkownik miał przed oczami
         if "rerun" in task["spec"]:  # dopiero teraz poprzedni wynik ustępuje nowej próbie
             return self._rerun({**task, "spec": spec}, "user", False, False)
         self.db.update_task(tid, status="queued", spec=spec)
         self._changed(tid)
         self.kick()
+
+    def _remember_shown(self, task: dict) -> str:
+        """Zapisuje treść w obecnym kształcie jako tę do obejrzenia i zwraca jej odcisk."""
+        text, seen = self.shown(task)
+        self.db.update_task(task["id"], sent=text, spec={**task["spec"], "seen_context": seen})
+        return seen
 
     def reject(self, tid: str, ask: str | None = None) -> None:
         if self._stale(tid, ask):
@@ -416,7 +437,7 @@ class Tasks:
     def allow_all(self, tid: str) -> None:
         task = self.db.task(tid)
         self.full[tid] = (task["provider"], task["spec"]["operation"])
-        if entry := self.asks.get(tid):
+        if (entry := self.asks.get(tid)) and not self.asks_always(task, entry[0]["tool"]):
             self._answer(tid, entry[0]["id"], True)
         self._changed(tid)
 
@@ -430,6 +451,13 @@ class Tasks:
             return False
         task = self.db.task(tid)
         return self.full[tid] == (task["provider"], task["spec"]["operation"])
+
+    def asks_each_command(self, task: dict) -> bool:
+        """Tryb Test u wykonawcy bez piaskownicy: polecenie może pisać poza kopią, więc zgoda jest na każde osobno."""
+        return task["spec"]["operation"] == "test" and not self.adapter_for(task["provider"]).capabilities().sandbox
+
+    def asks_always(self, task: dict, kind: str) -> bool:
+        return kind == "claude_Bash" and self.asks_each_command(task)
 
     # ---- instrukcje w trakcie pracy -------------------------------------------------
     def interject(self, tid: str, text: str) -> dict:
@@ -509,10 +537,12 @@ class Tasks:
         if not retryable(task):
             raise ValueError(tr("codex.not_waiting"))
         spec = task["spec"]
-        stopped = task["status"] == "cancelled" and spec.get("cancelled_by", "user") in ("user", "moved")
+        self.db.record_attempt(task, new_only=True)  # np. przerwane restartem: nikt go jeszcze nie zapisał
+        stopped = task["status"] == "cancelled" and spec.get("cancelled_by", "user") in STOPPED_BY
         if source != "user" and (stopped or spec.get("refused") or permissions.exceeds(spec["operation"], limit)
                                  or self._needs_consent(spec, roots)):
             self.db.update_task(tid, status="approval", spec={**spec, "rerun": task["status"]})
+            self._remember_shown(self.db.task(tid))
             self.service.event("task.approval_required", tid, key=f"approval:{tid}:{task['attempts']}")
             self.service.notify(tr("codex.note_approval", title=task["title"]), tid, "approval")
             self._changed(tid)
@@ -559,6 +589,15 @@ class Tasks:
             return bool(isolation.changes(task["worktree"], task["base"])["files"])
         except (isolation.GitError, OSError, subprocess.SubprocessError):
             return True
+
+    def history(self, task: dict) -> list[dict]:
+        """Wcześniejsze próby: wszystko, czego nie pokazuje sam rekord zadania."""
+        return [r for r in self.db.attempts(task["id"])
+                if not (r["attempt"] == task["attempts"] and r["result"] == task["result"] and r["status"] == task["status"])]
+
+    # Po ponowieniu, które jeszcze nie ruszyło, numer próby jest stary: takie pliki nie są „aktualne”.
+    def current_artifacts(self, task: dict) -> list[dict]:
+        return self.artifacts.list(task["id"], task["attempts"]) if task["started_at"] else []
 
     def session_of(self, task: dict) -> str:
         """Numer sesji dostawcy z ostatniego wykonania, jeśli wykonał je obecny dostawca."""
@@ -607,6 +646,7 @@ class Tasks:
         if self.undelivered:
             self.undelivered = False
             self._tell(self.service.deliver_missed)
+            self._tell(self.service.app.engine.retry_reports)
         now = time.time()
         for task in self.db.tasks(("rate_limited",)):
             blocked = self._limit_block(task, now)
@@ -682,6 +722,7 @@ class Tasks:
         spec = {**task["spec"], "model": model, "effort": effort, "instructions_text": instructions, "fell_back": task["provider"],
                 "inherited": bool(task["worktree"])}
         self.full.pop(task["id"], None)
+        self.db.record_attempt(task, new_only=True)
         self.db.update_task(task["id"], provider=provider, model=model, effort=effort, spec=spec, status="queued", stage="", error=None,
                             resume_at=None, finished_at=None)
         self.service.event("task.message", task["id"], {"text": tr("task.fell_back", provider=other.name)})
@@ -773,7 +814,7 @@ class Tasks:
                         break
                     job.prompt = "\n\n".join((prompt, f"Dotychczasowy wynik:\n{result['summary']}"))
             finally:
-                self.db.update_message(reply["id"], text=self._render(self._parse(out.text)) if out.text else "", thinking=out.thinking,
+                self.db.update_message(reply["id"], text=self._render(self._parse(out.last_text() or out.text)) if out.text else "", thinking=out.thinking,
                                        ops=out.ops, usage=out.usage, status="stopped" if out.status == "streaming" else out.status, error=out.error)
                 if out.tokens:
                     self.db.update_chat(chat["id"], tokens=out.tokens)
@@ -785,6 +826,7 @@ class Tasks:
                     return
                 await asyncio.to_thread(self._keep_or_drop, tid)
                 self.db.update_task(tid, status="rate_limited", stage="exhausted", error=error, resume_at=adapter.limit_resets() or time.time() + 900)
+                self.db.record_attempt(self.db.task(tid))
                 self.service.event("provider.limit_reached", tid, {"provider": task["provider"]})
                 self._changed(tid)
                 return
@@ -793,6 +835,7 @@ class Tasks:
             if out.status == "done" and result.get("question"):
                 self.db.update_task(tid, question=result["question"], result=result, usage=out.tokens, stage="", finished_at=None)
                 self.db.update_task(tid, status="input")
+                self.db.record_attempt(self.db.task(tid))
                 self.service.event("task.input_required", tid, {"question": result["question"]})
                 self._tell(lambda: self.service.notify(tr("task.note_input", title=task["title"]), tid, "input"))
                 self._tell(lambda: self.service.task_finished(self.db.task(tid)))
@@ -851,14 +894,13 @@ class Tasks:
             return str(self._scratch(tid)), []
         repo = isolation.repo_of(folder) if self.config["tasks.git"] else None
         # „Bez izolacji” dotyczy tylko zapisu: Test ma diagnozować, więc zawsze dostaje kopię.
-        if spec["operation"] == "read" or spec["operation"] == "write" and self.config["tasks.isolation"] == "shared":
+        if spec["operation"] == "read" or spec["operation"] == "write" and self.shared(spec):
             self.db.update_task(tid, repo=repo or "")
             return folder, []
         if not repo:
             raise ValueError(tr("codex.needs_git"))
         tree, seeded = self._tree(task, repo)
-        inside = Path(tree) / Path(folder).resolve().relative_to(Path(repo).resolve())
-        inside.mkdir(parents=True, exist_ok=True)
+        inside = isolation.folder_in(tree, repo, folder)
         return str(inside), sorted(isolation.dirty(repo) - seeded)[:30]
 
     @staticmethod
@@ -896,7 +938,7 @@ class Tasks:
             tree, branch, base = isolation.create(repo, name, self.service.worktrees_dir())
             applied = {f for t in history if t["integration"] == "applied" and t["result"] for f in t["result"].get("files_changed") or []}
             # Przy wyłączonej izolacji Test widział niezatwierdzone pliki; kopia ma je mieć nadal.
-            shared = spec["operation"] == "test" and self.config["tasks.isolation"] == "shared"
+            shared = spec["operation"] == "test" and self.shared(spec)
             seeded = isolation.dirty(repo) if shared else applied & isolation.dirty(repo)
             if seeded:
                 base = isolation.seed(repo, tree, seeded)
@@ -908,7 +950,7 @@ class Tasks:
     def _collect(self, tid: str, state: Outcome, hidden: list[str]) -> dict:
         """Wynik zadania; niczego jeszcze nie sprząta, bo po nim może przyjść kolejna instrukcja."""
         task = self.db.task(tid)
-        data = self._parse(state.text)
+        data = self._parse(state.last_text())
         ops = state.ops
         result = {**data, "commands": [{"command": o["label"][:400], "exit_code": o.get("exit"), "status": o.get("status")}
                                        for o in ops if o["type"] == "command"][:60],
@@ -945,24 +987,36 @@ class Tasks:
             self.db.update_task(tid, integration="")
 
     @staticmethod
-    def _parse(text: str) -> dict:
-        """Raport z odpowiedzi. `structured` tylko wtedy, gdy zgadza się ze schematem i wprost ocenia wynik."""
+    def _report_in(text: str) -> tuple[dict | None, bool]:
+        """(ostatni obiekt raportu w tekście, czy zamyka odpowiedź). Liczy się kolejność wystąpienia, nie układ JSON."""
+        decoder, found, end, at = json.JSONDecoder(), None, 0, 0
+        while (start := text.find("{", at)) >= 0:
+            try:
+                data, stop = decoder.raw_decode(text, start)
+            except ValueError:
+                at = start + 1
+                continue
+            if isinstance(data, dict) and isinstance(data.get("summary"), str):
+                found, end = data, stop
+            at = stop
+        return found, bool(found) and text[end:].strip() in ("", "```")
+
+    @classmethod
+    def _parse(cls, text: str) -> dict:
+        """Raport z odpowiedzi. `structured` tylko wtedy, gdy zgadza się ze schematem, wprost ocenia wynik i kończy
+        odpowiedź: po dopisku albo dalszej turze bez raportu sukces jest niepotwierdzony."""
         lists = [k for k, v in context.SCHEMA["properties"].items() if v["type"] == "array"]
         texts = [k for k, v in context.SCHEMA["properties"].items() if v["type"] == "string"]
-        try:  # ostatnia wiadomość tury ma postać ze schematu; wcześniejsze to komentarze w trakcie
-            start = text.rindex('{"summary"') if '{"summary"' in text else text.index("{")
-            data = json.JSONDecoder().raw_decode(text[start:])[0]
-            if isinstance(data, dict) and isinstance(data.get("summary"), str):
-                found = {k: [str(i) for i in data[k]] if isinstance(data.get(k), list) else [] for k in lists}
-                found.update({k: data[k] if isinstance(data.get(k), str) else "" for k in texts})
-                if found["outcome"] not in OUTCOMES:
-                    found["outcome"] = ""
-                valid = (found["outcome"] and found["summary"].strip() and all(k in data for k in context.SCHEMA["required"])
-                         and all(isinstance(data[k], str) for k in texts)
-                         and all(isinstance(data[k], list) and all(isinstance(i, str) for i in data[k]) for k in lists))
-                return {**found, "structured": bool(valid)}
-        except ValueError:
-            pass
+        data, closing = cls._report_in(text)
+        if data:
+            found = {k: [str(i) for i in data[k]] if isinstance(data.get(k), list) else [] for k in lists}
+            found.update({k: data[k] if isinstance(data.get(k), str) else "" for k in texts})
+            if found["outcome"] not in OUTCOMES:
+                found["outcome"] = ""
+            valid = (closing and found["outcome"] and found["summary"].strip() and all(k in data for k in context.SCHEMA["required"])
+                     and all(isinstance(data[k], str) for k in texts)
+                     and all(isinstance(data[k], list) and all(isinstance(i, str) for i in data[k]) for k in lists))
+            return {**found, "structured": bool(valid)}
         summary = text.strip().split("\n\n")[-1][:700] if text.strip() else ""
         return {"summary": summary, "report": text.strip(), "findings": [], "tests": [], "errors": [], "next_steps": [], "outcome": "",
                 "question": "", "artifacts": [], "structured": False}
@@ -977,10 +1031,11 @@ class Tasks:
         return "\n\n".join(p for p in dict.fromkeys(parts) if p)
 
     async def _approve(self, tid: str, kind: str, detail: str) -> bool:
-        if self.has_full(tid):
+        covered = lambda: self.has_full(tid) and not self.asks_always(self.db.task(tid), kind)
+        if covered():
             return True
         async with self._asking.setdefault(tid, asyncio.Lock()):
-            if self.has_full(tid):  # zgoda udzielona przy poprzednim pytaniu
+            if covered():  # zgoda udzielona przy poprzednim pytaniu
                 return True
             if tid not in self.wakes:  # zadanie już się skończyło
                 return False
@@ -1027,6 +1082,7 @@ class Tasks:
         if waiting := self._waiting(tid):
             self._mark(tid, {i["id"] for i in waiting}, "dropped")
         self.db.update_task(tid, status=status, stage="", error=error, finished_at=time.time(), **changes)
+        self.db.record_attempt(self.db.task(tid))
         self._changed(tid)
         task = self.db.task(tid)
         self.db.update_task(tid, pid="")

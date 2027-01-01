@@ -158,7 +158,7 @@ class Bridge:
         return task
 
     def _level(self) -> str:
-        return self.service.level(self.conversation)
+        return self.service.level(self.conversation, "plan")  # narzędzia aplikacji dostaje tylko Claude przez plan
 
     def _defaults(self) -> tuple[str, list[str], str | None]:
         """(domyślny katalog, katalogi wskazane przez użytkownika, projekt)."""
@@ -230,8 +230,10 @@ class Bridge:
         out = brief(task)
         if task["result"]:
             out["result"] = task["result"]
-        if files := self.service.tasks.artifacts.list(task_id):
-            out["artifacts"] = [{"name": a["name"], "kind": a["kind"], "path": a["file"], "attempt": a["attempt"]} for a in files]
+        current = {a["id"] for a in self.service.tasks.current_artifacts(task)}
+        for key, files in (("artifacts", True), ("artifacts_from_earlier_attempts", False)):
+            if found := [a for a in self.service.tasks.artifacts.list(task_id) if (a["id"] in current) == files]:
+                out[key] = [{"name": a["name"], "kind": a["kind"], "path": a["file"], "attempt": a["attempt"]} for a in found]
         return out
 
     async def task_cancel(self, task_id: str) -> dict:

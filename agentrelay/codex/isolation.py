@@ -82,16 +82,60 @@ def copy_changes(source: str, base: str, target: str) -> None:
         git(target, "apply", "--whitespace=nowarn", data=patch)
 
 
+def _through_link(repo: str, path: str) -> bool:
+    """Czy po stronie użytkownika któryś katalog na drodze do pliku jest dowiązaniem."""
+    return any((Path(repo) / parent).is_symlink() for parent in Path(path).parents if parent.parts)
+
+
+def _target(repo: str, tree: str, path: str, make: bool) -> Path | None:
+    """Miejsce pliku w drzewie roboczym, do którego nie prowadzi żadne dowiązanie. Dowiązanie albo plik, który
+    u użytkownika stał się zwykłym katalogiem, znika z drzewa; inne dowiązanie to odmowa. None: nie ma czego ruszać."""
+    parts = Path(path).parts
+    if Path(path).is_absolute() or ".." in parts:
+        raise GitError(tr("codex.outside_tree", path=path))
+    at = Path(tree)
+    for depth, part in enumerate(parts[:-1], 1):
+        at = at / part
+        source = Path(repo, *parts[:depth])
+        if at.is_symlink() or at.exists() and not at.is_dir():
+            if source.is_dir() and not source.is_symlink():
+                at.unlink()
+            elif make:
+                raise GitError(tr("codex.outside_tree", path=path))
+            else:
+                return None
+        if not at.exists():
+            if not make:
+                return None
+            at.mkdir()
+    return at / parts[-1]
+
+
+def folder_in(tree: str, repo: str, folder: str) -> Path:
+    """Odpowiednik katalogu użytkownika w drzewie roboczym; dowiązanie nie może wyprowadzić pracy poza drzewo."""
+    inside = Path(tree) / Path(folder).resolve().relative_to(Path(repo).resolve())
+    if not inside.resolve().is_relative_to(Path(tree).resolve()):
+        raise GitError(tr("codex.outside_tree", path=folder))
+    inside.mkdir(parents=True, exist_ok=True)
+    return inside
+
+
 def seed(repo: str, tree: str, paths: set[str]) -> str:
     """Pliki nałożone wcześniej na projekt, a jeszcze niezacommitowane, stają się punktem startu drzewa zadania.
     Commit zostaje na gałęzi zadania. Zwraca nowy commit bazowy."""
-    for path in paths:
-        source, target = Path(repo) / path, Path(tree) / path
-        if source.is_file() and not source.is_symlink():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-        elif not source.exists():
-            target.unlink(missing_ok=True)
+    present = lambda path: (Path(repo) / path).is_symlink() or (Path(repo) / path).exists()
+    # Najpierw usunięcia (od najgłębszych): plik zastępujący katalog trafia wtedy w wolne miejsce.
+    for path in sorted(paths, key=lambda p: (present(p), -p.count("/") if not present(p) else p.count("/"))):
+        source = Path(repo) / path
+        if not present(path):
+            if target := _target(repo, tree, path, make=False):
+                target.unlink(missing_ok=True)
+        elif source.is_file() and not source.is_symlink() and not _through_link(repo, path):
+            target = _target(repo, tree, path, make=True)
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            target.unlink(missing_ok=True)  # dawne dowiązanie: kopia nie może pójść tam, gdzie ono prowadzi
+            shutil.copy2(source, target, follow_symlinks=False)
     git(tree, "add", "-A")
     git(tree, "-c", "user.name=AgentRelay", "-c", "user.email=worker@localhost", "-c", "commit.gpgsign=false",
         "commit", "-q", "--allow-empty", "--no-verify", "-m", "Worker: stan z poprzednich zadań")

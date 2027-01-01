@@ -175,7 +175,7 @@ def test_cancel_and_retry_keep_inherited_changes_and_the_chat(talk):
     (talk.bin / "puszcz").write_text("")
     talk.service.tasks.retry(second["id"])
     talk.finished(second["id"])
-    assert talk.row(second)["status"] == "completed" and "anulowane" not in talk.card(second)["text"]
+    assert talk.row(second)["status"] == "completed" and "— anulowane" not in talk.card(second)["text"].split("\n")[0] and "Próba 1: anulowane" in talk.card(second)["text"]
     assert [f["path"] for f in talk.service.tasks.review(second["id"])["files"]] == ["jeden.txt"]
     assert talk.row(first)["integration"] == "continued" and len([m for m in talk.thread() if m["ref"] == second["id"]]) == 1
     until(lambda: not talk.service.tasks.running, "zadanie zostało")

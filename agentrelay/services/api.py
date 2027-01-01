@@ -128,22 +128,38 @@ def roles_set(app: App, role: str, values: dict, project_id: str | None = None) 
     if not set(values) <= {"provider", "model", "effort", "instructions"}:
         raise ValueError(tr("api.bad_args"))
     if project_id:
-        app.roles.check(role)
-        own = app.store.project_roles(project_id)
-        entry = {**own.get(role, {}), **values}
-        if "provider" in values and "model" not in values:
-            entry["model"] = ""
-        own[role] = {k: v for k, v in entry.items() if v}
-        app.store.save_project_roles(project_id, own)
+        _set_project_role(app, project_id, role, values)
     else:
         app.roles.set(role, values)
     return _roles_changed(app)
 
 
+def _set_project_role(app: App, project_id: str, role: str, values: dict) -> None:
+    app.roles.check(role)
+    own = app.store.project_roles(project_id)
+    entry = {**own.get(role, {}), **values}
+    if "provider" in values and "model" not in values:
+        entry["model"] = ""
+    own[role] = {k: v for k, v in entry.items() if v}
+    app.store.save_project_roles(project_id, own)
+
+
 @rpc("roles.swap")
-def roles_swap(app: App, first: str = "consultant", second: str = "worker") -> dict:
-    app.roles.swap(first, second)
+def roles_swap(app: App, first: str = "consultant", second: str = "worker", project_id: str | None = None) -> dict:
+    """W projekcie zamiana dotyczy tylko jego przypisań."""
+    if project_id:
+        for role, values in app.roles.swapped(first, second, project_id).items():
+            _set_project_role(app, project_id, role, values)
+    else:
+        app.roles.swap(first, second)
     return _roles_changed(app)
+
+
+@rpc("roles.consultant")
+def roles_consultant(app: App, project_id: str | None = None) -> dict:
+    """Model i wysiłek, którymi konsultant tego projektu naprawdę odpowie."""
+    model = app.engine.default_model(project_id)
+    return {"model": model, "effort": app.engine.effort_for({"params": {}, "project_id": project_id}, model)}
 
 
 @rpc("roles.assign_all")

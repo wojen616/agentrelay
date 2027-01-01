@@ -233,6 +233,21 @@ def _data(old: dict[str, Path], target: Path, report: dict) -> None:
     report["data"] = "copied"
 
 
+def _check_settings(old: dict[str, Path], target: Path) -> None:
+    """Istniejących nowych ustawień nie nadpisujemy, więc muszą wskazywać tę samą bazę, którą przenosimy. Inaczej
+    aplikacja otworzyłaby inną, a znacznik sukcesu nie pozwoliłby spróbować ponownie."""
+    settings = paths.config_dir() / "settings.json"
+    if not (old["data"] / DATABASE).is_file() or not settings.is_file():
+        return
+    try:
+        value = json.loads(settings.read_text("utf-8")).get("data.dir", "")
+    except (ValueError, AttributeError) as exc:
+        raise MigrationError(f"unreadable settings: {settings}") from exc
+    used = Path(value) if value else paths.default_data_dir()
+    if used.resolve() != target.resolve():
+        raise MigrationError(tr("migration.settings_conflict", settings=str(settings), used=str(used), new=str(target), old=str(old["data"])))
+
+
 def _settings(old: dict[str, Path], data: Path | None, report: dict) -> None:
     """`data`: nowe miejsce kopii, gdy dawne ustawienia wskazywały własny katalog danych."""
     source, target = old["config"] / "settings.json", paths.config_dir() / "settings.json"
@@ -276,6 +291,7 @@ def run() -> dict:
             # Obok znacznika, nie w katalogu danych: ten powstaje dopiero jako gotowa, sprawdzona całość.
             report["backup"] = _backup(old, paths.config_dir() / "backups")
         _mark(report)
+        _check_settings(old, target)
         _data(old, target, report)
         _settings(old, target if custom else None, report)
         if custom:

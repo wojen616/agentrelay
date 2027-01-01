@@ -260,6 +260,13 @@ END;
 -- Wyniki i pliki każdej próby zadania osobno: ponowienie nie kasuje poprzednich.
 ALTER TABLE artifacts ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
 UPDATE artifacts SET attempt=coalesce((SELECT attempts FROM tasks WHERE tasks.id=artifacts.task_id), 0);
+""", """
+-- Każda próba zadania zostaje ze swoim raportem i sesją; rekord w `tasks` pokazuje tylko bieżącą.
+CREATE TABLE task_attempts(task_id TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '',
+                           result TEXT, error TEXT, chat_id TEXT, provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+                           started_at REAL, finished_at REAL, PRIMARY KEY(task_id, attempt)) WITHOUT ROWID;
+-- Wątki należą do projektu swojej rozmowy; dawne przeniesienia zostawiały je w poprzednim.
+UPDATE conversations SET project_id=(SELECT p.project_id FROM conversations p WHERE p.id=conversations.thread_of) WHERE thread_of IS NOT NULL;
 """
 ]
 

@@ -119,6 +119,7 @@ class CodexService:
         self.reviews.recover()
         self.work.recover()
         self.engine.attach_store()
+        self.app.engine.on_report_failed = lambda: setattr(self.tasks, "undelivered", True)
         self.app.engine.on_report = lambda ref, kind: self.report_posted(ref) if kind == "codex" else None
         self.deliver_missed()
 
@@ -250,13 +251,20 @@ class CodexService:
         family = self.family(conversation)
         return task["conversation_id"] in family or any(c["conversation_id"] in family for c in self.work.cards(task["id"]))
 
-    def level(self, cid: str) -> str:
-        """Tryb rozmowy, czyli najwięcej, ile wolno zlecić z niej bez osobnej zgody. Okno Codexa rozmawia bez narzędzi."""
+    def level(self, cid: str, provider: str = "") -> str:
+        """Najwięcej, ile wolno zlecić z tej rozmowy bez osobnej zgody: rzeczywiste uprawnienia tego, kto w niej
+        odpowiada, a w trakcie odpowiedzi nie więcej niż na jej starcie. Okno Codexa rozmawia bez narzędzi."""
         conv = self.app.store.conversation(cid)
         if conv["module"] == "codex":
             return "chat"
-        access = conv["params"].get("access")
-        return access if access in permissions.REACH else "write" if self.config["tools.mode"] != "off" else "chat"
+        engine = self.app.engine
+        if not provider:
+            try:
+                provider = engine.provider_id(conv["model"] or engine.default_model(conv["project_id"]))
+            except ValueError:
+                return "chat"
+        now = permissions.reach(provider, conv["params"].get("access"), self.config["tools.mode"])
+        return permissions.lower(now, engine.levels.get(cid, now))
 
     def _worker_assigned(self, project_id: str | None) -> bool:
         entry = self.role_entry("worker", project_id)
@@ -278,16 +286,21 @@ class CodexService:
     def worker_note(self, project_id: str | None) -> str:
         if not self._routes(project_id):
             return ""
-        return ("Zlecenia ze znacznikiem <watek> przejmuje Worker jako zadanie w tle, nie wątek: dostaje tylko skrót "
-                "rozmowy, więc opisz zadanie w pełni. Stan i wynik pojawią się na karcie zadania w tej rozmowie.")
+        seen = "tylko skrót rozmowy" if self.config["tasks.context"] == "project" else "tylko treść zlecenia, bez tej rozmowy"
+        return (f"Zlecenia ze znacznikiem <watek> przejmuje Worker jako zadanie w tle, nie wątek: dostaje {seen}, "
+                "więc opisz zadanie w pełni. Stan i wynik pojawią się na karcie zadania w tej rozmowie.")
 
-    def dispatch_delegated(self, chat: str, conv: dict, title: str, body: str) -> bool:
+    def dispatch_delegated(self, chat: str, conv: dict, title: str, body: str, limit: str | None = None) -> bool:
         """Zlecenie konsultanta z czatu idzie do kolejki zadań: obowiązują go limit równoległych, izolacja zmian,
         zgody i dziennik. Praca ponad tryb rozmowy czeka na zgodę. False: zostaje zwykłym wątkiem."""
         project_id = conv["project_id"]
-        level = self.level(conv["id"])
-        if self.app.store.conversation(chat)["module"] == "codex" or not self._routes(project_id):
+        level = limit or self.level(conv["id"])
+        target = self.app.store.conversation(chat)
+        if target["module"] == "codex" or not self._routes(project_id):
             return False  # okno Codexa ma własny tryb Worker, a jego wątki to z założenia rozmowy
+        if target["project_id"] != project_id:  # wynik i skrót rozmowy nie mogą przejść między projektami
+            self._refuse_dispatch(chat, title, tr("task.other_project"))
+            return True
         project = self.app.store.project(project_id)["folder"] if project_id else ""
         tools = self.config["tools.mode"] != "off"
         folder = project or (self.config["tools.folder"] if tools else "")
@@ -297,17 +310,21 @@ class CodexService:
             return False  # bez repozytorium Git kolejka nie ma gdzie zrobić kopii, a rozmowa może pracować wprost
         # Rozmowa bez plików: zadanie dostaje to, czego wymaga praca, ale rusza dopiero po zgodzie.
         operation = level if level != "chat" else "write" if writable else "read"
-        spec = {"goal": body, "context": self.work.brief(chat), "cwd": folder, "operation": operation,
+        brief = self.work.brief(chat) if self.config["tasks.context"] == "project" else ""
+        spec = {"goal": body, "brief": brief, "cwd": folder, "operation": operation,
                 "kind": "implement" if operation == "write" else "analyze"}
         try:
             self.tasks.create(title, spec, "claude", 0, chat, [project, self.config["tools.folder"] if tools else ""], project_id,
                               card=True, ask=False, limit=level)
         except (ValueError, KeyError, isolation.GitError) as exc:
-            engine = self.app.engine
-            with engine._posting:
-                engine.reports.setdefault(chat, []).append((None, tr("task.dispatch_failed", title=title, error=str(exc)), "codex"))
-            engine._post_reports(chat)
+            self._refuse_dispatch(chat, title, str(exc))
         return True
+
+    def _refuse_dispatch(self, chat: str, title: str, error: str) -> None:
+        engine = self.app.engine
+        with engine._posting:
+            engine.reports.setdefault(chat, []).append((None, tr("task.dispatch_failed", title=title, error=error), "codex"))
+        engine._post_reports(chat)
 
     def emit_tasks(self, tid: str | None = None) -> None:
         if not self.closing:
@@ -358,7 +375,10 @@ class CodexService:
                 "threads": threads, "chats": chats}
 
     def task_state(self, conversation: str) -> str:
-        """Dla konsultanta bez narzędzi: zadania projektu tej rozmowy (bez projektu: zlecone z niej)."""
+        """Dla konsultanta bez narzędzi: zadania projektu tej rozmowy (bez projektu: zlecone z niej).
+        Wyłączone delegowanie to także żadnych informacji o zadaniach."""
+        if not self.config["codex.delegation"]:
+            return ""
         try:
             conv = self.app.store.conversation(conversation)
         except KeyError:
@@ -412,7 +432,7 @@ class CodexService:
         parts = [tr(f"task.report_{kind}", title=task["title"], id=task["id"], who=who), body]
         if kind == "done" and task["outcome"] in ("partial", "failed", "unknown"):
             parts.insert(1, tr(f"task.outcome_{task['outcome']}"))
-        if files := [a["name"] for a in self.tasks.artifacts.list(task["id"])]:
+        if files := [a["name"] for a in self.tasks.current_artifacts(task)]:
             parts.append(tr("task.report_files", files=", ".join(files)))
         if task["integration"] == "pending":
             parts.append(tr("codex.report_pending"))

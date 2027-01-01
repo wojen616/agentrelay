@@ -17,6 +17,7 @@ ACTIVE = ("starting", "running")
 ERRORS = ("failed", "blocked", "disconnected", "interrupted")
 RETRYABLE = ("failed", "cancelled", "blocked", "rate_limited", "interrupted", "disconnected")
 UNSURE = ("partial", "unknown")  # zakończone, ale bez potwierdzonego sukcesu
+STOPPED_BY = ("user", "moved")  # `cancelled_by`: to użytkownik zatrzymał pracę albo przekazał ją dalej
 
 
 def retryable(task: dict) -> bool:
@@ -32,6 +33,7 @@ def _in(column: str, values: tuple) -> str:
 
 # Warunki filtrów Task Center. „Uwaga”: czeka na decyzję albo skończyło się źle, a użytkownik jeszcze nie widział.
 PROJECT = "json_extract(spec,'$.project')"
+CANCELLED_BY = "json_extract(spec,'$.cancelled_by')"
 ATTENTION = f"(status IN ('approval','input') OR seen=0 AND ({_in('status', ERRORS)} OR status='completed' AND {_in('outcome', UNSURE)}))"
 FILTERS = {"all": "1", "active": _in("status", ACTIVE), "waiting": _in("status", ("queued", "paused", "rate_limited")),
            "attention": ATTENTION, "completed": "status='completed'", "failed": _in("status", ERRORS)}
@@ -127,9 +129,49 @@ class TaskStore:
     def stopped_by_user(self, spec: dict) -> bool:
         """Czy identyczne zlecenie zostało już przez użytkownika odrzucone lub anulowane."""
         return bool(self.store._one(
-            "SELECT 1 AS x FROM tasks WHERE (json_extract(spec,'$.refused') OR json_extract(spec,'$.cancelled_by')='user') "
+            f"SELECT 1 AS x FROM tasks WHERE (json_extract(spec,'$.refused') OR {_in(CANCELLED_BY, STOPPED_BY)}) "
             "AND json_extract(spec,'$.goal') IS ? AND json_extract(spec,'$.cwd') IS ? AND json_extract(spec,'$.operation') IS ? "
             f"AND {PROJECT} IS ? LIMIT 1", spec.get("goal"), spec.get("cwd"), spec.get("operation"), spec.get("project")))
+
+    def earlier_results(self, task: dict, skip: list[str], limit: int = 3) -> list[tuple[str, str]]:
+        """(tytuł, streszczenie) ostatnich udanych zadań z tego samego katalogu i projektu, a bez projektu z tej samej
+        rozmowy. Filtr przed limitem: nowsze zadania z innych miejsc niczego nie wypychają."""
+        spec = task["spec"]
+        if not spec["cwd"] or not spec.get("project") and not task["conversation_id"]:
+            return []
+        parts = ["status='completed'", "json_extract(result,'$.summary') IS NOT NULL", "json_extract(spec,'$.cwd')=?",
+                 f"{PROJECT} IS ?", f"id NOT IN ({','.join('?' * (len(skip) + 1))})"]
+        args = [spec["cwd"], spec.get("project"), task["id"], *skip]
+        for value, condition in ((not spec.get("project") and task["conversation_id"], "conversation_id=?"),
+                                 (task["group_id"], "group_id!=?"), (spec.get("chat"), "json_extract(spec,'$.chat') IS NOT ?")):
+            if value:
+                parts.append(condition)
+                args.append(value)
+        rows = self.store._all(f"SELECT title, json_extract(result,'$.summary') AS summary FROM tasks WHERE {' AND '.join(parts)} "
+                               "ORDER BY created_at DESC, rowid DESC LIMIT ?", *args, limit)
+        return [(r["title"], r["summary"]) for r in rows]
+
+    # ---- historia prób ------------------------------------------------------------
+    def record_attempt(self, task: dict, new_only: bool = False) -> None:
+        """Zapisuje próbę, która naprawdę ruszyła. Wpisu z raportem nie zastępuje późniejszy bez raportu."""
+        if not task["started_at"]:
+            return
+        dump = lambda value: None if value is None else json.dumps(value, ensure_ascii=False)
+        clash = "DO NOTHING" if new_only else ("DO UPDATE SET status=excluded.status, outcome=excluded.outcome, result=excluded.result, "
+                                               "error=excluded.error, chat_id=excluded.chat_id, provider=excluded.provider, model=excluded.model, "
+                                               "finished_at=excluded.finished_at WHERE excluded.result IS NOT NULL OR task_attempts.result IS NULL")
+        with self.store.tx() as con:
+            con.execute("INSERT INTO task_attempts(task_id,attempt,status,outcome,result,error,chat_id,provider,model,started_at,finished_at) "
+                        f"VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id,attempt) {clash}",
+                        (task["id"], task["attempts"], task["status"], task["outcome"], dump(task["result"]), dump(task["error"]),
+                         task["chat_id"], task["provider"], task["model"], task["started_at"], task["finished_at"]))
+
+    def attempts(self, tid: str) -> list[dict]:
+        rows = self.store._all("SELECT * FROM task_attempts WHERE task_id=? ORDER BY attempt DESC", tid)
+        for row in rows:
+            for key in ("result", "error"):
+                row[key] = json.loads(row[key]) if row[key] else None
+        return rows
 
     def update_task(self, tid: str, **changes: Any) -> dict:
         self._update("tasks", TASK_FIELDS, tid, changes)

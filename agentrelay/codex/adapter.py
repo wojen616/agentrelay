@@ -125,6 +125,7 @@ class CodexAdapter(Adapter):
             carried.clear()
             carried.update(i["id"] for i in instructions)
             over = asyncio.Event()
+            state.last = ""
             steering = asyncio.create_task(self._steer(job, state, over))
             try:
                 await asyncio.wait_for(work(items), job.timeout)
@@ -134,6 +135,7 @@ class CodexAdapter(Adapter):
             except asyncio.TimeoutError:
                 state.status, state.error = "error", {"kind": "timeout", "message": tr("codex.task_timeout", seconds=int(job.timeout)), "retryable": True}
             finally:
+                out.final = state.last
                 if not steering.done():
                     steering.cancel()
                     await asyncio.gather(steering, return_exceptions=True)
@@ -192,6 +194,13 @@ class CodexChat(Provider):
     async def models(self) -> list[ModelInfo]:
         return self.default_models()
 
+    def tools(self, request: Request) -> bool:
+        """Czy ta odpowiedź może zmieniać pliki użytkownika (Test pracuje na kopii, Odczyt niczego nie zmienia)."""
+        return request.access == "write"
+
+    def folder(self, tools: bool, project: str = "") -> Path:
+        return Path(project or self.service.config["tools.folder"] or self.service.config["codex.workdir"] or self.service.scratch_dir())
+
     def default_models(self) -> list[ModelInfo]:
         return [ModelInfo(f"codex:{m['id']}", m["name"], images=m["images"], efforts=m["efforts"]) for m in self.service.models]
 
@@ -229,11 +238,14 @@ class CodexChat(Provider):
             raise ProviderError("folder", tr("codex.test_needs_git"))
         try:
             tree, branch, _ = isolation.create(repo, f"chat-{uuid.uuid4().hex[:12]}", self.service.worktrees_dir())
-            isolation.seed(repo, tree, isolation.dirty(repo))
-        except isolation.GitError as exc:
+            try:
+                isolation.seed(repo, tree, isolation.dirty(repo))
+                inside = isolation.folder_in(tree, repo, folder)
+            except (isolation.GitError, OSError):
+                isolation.remove(repo, tree, branch)
+                raise
+        except (isolation.GitError, OSError) as exc:
             raise ProviderError("folder", str(exc)) from exc
-        inside = Path(tree) / Path(folder).resolve().relative_to(Path(repo).resolve())
-        inside.mkdir(parents=True, exist_ok=True)
         return str(inside), repo, (repo, tree, branch)
 
     async def stream(self, request: Request) -> AsyncIterator[Event]:

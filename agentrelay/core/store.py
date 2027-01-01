@@ -90,6 +90,7 @@ class Store:
                     raise ValueError(tr("common.bad_message"))
                 if self.conversation(thread_of)["thread_of"]:
                     raise ValueError(tr("store.no_nested_threads"))
+                project_id = self.conversation(thread_of)["project_id"]  # wątek nie ma własnego projektu
                 if self.message(anchor_id)["conversation_id"] != thread_of:
                     raise ValueError(tr("common.bad_message"))
             con.execute("""INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id,task,module,mode,cwd)
@@ -134,6 +135,9 @@ class Store:
         if fields:
             with self.tx() as con:
                 con.execute(f"UPDATE conversations SET {','.join(k + '=?' for k, _ in fields)} WHERE id=?", [v for _, v in fields] + [cid])
+                if "project_id" in changes:  # rozmowa i jej wątki mają wspólny kontekst, więc przenoszą się razem
+                    root = self.conversation(cid)["thread_of"] or cid
+                    con.execute("UPDATE conversations SET project_id=? WHERE id=? OR thread_of=?", (changes["project_id"], root, root))
         return self.conversation(cid)
 
     def set_fields(self, cid: str, **changes: Any) -> None:

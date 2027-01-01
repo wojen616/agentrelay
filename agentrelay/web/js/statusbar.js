@@ -9,6 +9,8 @@ import { save, setting, state } from "./state.js";
 
 const MAIN_ROLES = ["consultant", "worker", "reviewer"];
 let overview = null;
+// Role projektu otwartej rozmowy; poza projektami obowiązują ogólne.
+let own = { project: null, rows: null };
 
 export function statusBar() {
   const roles = h("div.roles"), chips = h("div.chips"), active = h("ul.active-tasks", { "aria-label": tr("center.active") });
@@ -16,8 +18,10 @@ export function statusBar() {
 
   const roleSelect = (row) => {
     const select = h("select", { "aria-label": row.label, title: row.problem || row.label, onchange: act(async () => {
-      await call("roles.set", { role: row.id, values: { provider: select.value } });
-      if (row.id === "consultant") await switchConsultant(select.value);
+      const project = state.projectId();
+      await call("roles.set", { role: row.id, values: { provider: select.value }, project_id: project });
+      await loadRoles();
+      if (row.id === "consultant") await switchConsultant(project);
     }) }, h("option", { value: "" }, row.resolved && !row.provider ? tr("roles.auto_is", { name: providerName(row.resolved.provider) }) : tr("roles.auto")),
       directory.providers.map((p) => h("option", { value: p.id, disabled: !p.status.ready }, p.status.ready ? p.name : tr("roles.offline", { name: p.name }))));
     select.value = row.provider;
@@ -25,15 +29,16 @@ export function statusBar() {
   };
 
   const draw = () => {
-    const rows = directory.roles?.roles ?? [];
+    const rows = (own.project && own.project === state.projectId() ? own.rows : directory.roles?.roles) ?? [];
     const main = MAIN_ROLES.map((id) => rows.find((r) => r.id === id)).filter(Boolean);
     roles.hidden = !main.length;
     roles.replaceChildren(...(main.length ? [roleSelect(main[0]),
       iconButton("retry", tr("roles.swap"), act(async () => {
-        await call("roles.swap", { first: "consultant", second: "worker" });
+        const project = state.projectId();
+        await call("roles.swap", { first: "consultant", second: "worker", project_id: project });
         await loadDirectory();
-        const consultant = directory.roles.roles.find((r) => r.id === "consultant");
-        await switchConsultant(consultant.provider);
+        await loadRoles();
+        await switchConsultant(project);
       }), "swap"), ...main.slice(1).map(roleSelect)] : []));
     const o = overview ?? { active: [], running: 0, attention: 0, unseen: 0, queued: 0 };
     const chip = (count, label, filter, cls) => count ? h("button.chip", { type: "button", class: cls, onclick: () => openTaskCenter({ filter }) }, h("b", String(count)), ` ${label}`) : null;
@@ -52,17 +57,30 @@ export function statusBar() {
     emit("resized");
   };
 
-  /** Zmiana konsultanta dotyczy też bieżącej rozmowy: historia zostaje, odpowiada nowy model. */
-  async function switchConsultant(provider) {
-    const model = directory.providers.find((p) => p.id === provider)?.models.find((m) => m.default)?.id
-      ?? directory.providers.find((p) => p.id === provider)?.models[0]?.id;
-    if (!model) return;
-    await state.change({ model });
-    toast(tr("roles.consultant_now", { name: providerName(provider) }));
+  async function loadRoles() {
+    const project = state.projectId();
+    own = { project, rows: project ? (await call("roles.get", { project_id: project })).roles : null };
+    draw();
   }
 
+  /** Zmiana konsultanta dotyczy też bieżącej rozmowy: historia zostaje, odpowiada model i wysiłek przypisane roli. */
+  async function switchConsultant(project) {
+    if (project !== state.projectId()) return; // w międzyczasie otwarto inny projekt
+    const { model, effort } = await call("roles.consultant", { project_id: project });
+    if (!model) return;
+    const params = { ...state.params() };
+    if (effort) params.effort = effort; else delete params.effort;
+    await state.change({ model, params });
+    const provider = directory.providers.find((p) => p.models.some((m) => m.id === model));
+    toast(tr("roles.consultant_now", { name: provider?.name ?? model }));
+  }
+
+  // Inna rozmowa może należeć do innego projektu.
+  const follow = () => { if (state.projectId() !== own.project) act(loadRoles)(); };
+
   const load = debounce(() => act(async () => { overview = await call("tasks.overview"); draw(); })(), 150);
-  onDirectory(draw);
+  onDirectory(() => { draw(); if (state.projectId()) act(loadRoles)(); });
+  for (const name of ["chat", "options", "moved"]) on(name, follow);
   on("codex_tasks", load);
   on("settings-ready", draw);
   // Zegar biegnie tylko w tekście; bez aktywnych zadań nic się nie budzi do pracy.

@@ -390,7 +390,7 @@ def test_15_preview_includes_earlier_results_and_role_instructions(app):
     api_app = app.service.app
     api_app.desktop = None
     spec = {"goal": "drugie", "operation": "read", "kind": "analyze"}
-    draft = codex_api.task_preview(api_app, spec, project_id=project)
+    draft = codex_api.task_preview(api_app, spec, project_id=project)["text"]
     for expected in ("WCZEŚNIEJSZE-USTALENIE", "REGUŁY", "INSTRUKCJA-ROLI", "## Cel\ndrugie"):
         assert expected in draft, expected
     app.tasks.pause(True)

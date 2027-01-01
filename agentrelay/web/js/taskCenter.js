@@ -3,7 +3,7 @@ import { locale, tr } from "./i18n.js";
 import { act, debounce, h, icon, iconButton } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { approval, consent, instructions, keepFocus, opList, opinionForm, statusLine, taskForm, taskInput } from "./codexTasks.js";
-import { actions, gallery, question, report } from "./results.js";
+import { attemptHistory, actions, gallery, question, report } from "./results.js";
 import { directory, loadDirectory, providerColor, providerName } from "./providers.js";
 import { OPEN_STATUSES } from "./modes.js";
 import { state } from "./state.js";
@@ -39,10 +39,10 @@ async function detailView(id) {
     h("p.muted", `${providerName(t.provider)}${t.model ? ` · ${t.model}` : ""} · ${tr(`role.${t.role}`)} · ${tr(`operation.${t.operation}`)} · ID ${t.id}`),
     h("p", statusLine(t), t.outcome && t.status === "completed" ? ` · ${tr(`result.outcome_${t.outcome}`)}` : ""),
     t.cwd && h("p.muted", t.cwd),
-    consent(t), approval(t), question(t), instructions(t),
+    consent(t), approval(t, { shown: true }), question(t), instructions(t),
     t.error && h("p.problem", { role: "alert" }, t.error.message),
     t.result?.summary && h("p.summary", t.result.summary),
-    gallery(t), report(t),
+    gallery(t), report(t), attemptHistory(t),
     OPEN_STATUSES.includes(t.status) && !["input", "paused"].includes(t.status) ? taskInput(t, "center") : null,
     h("div.actions", ...actions(t),
       t.output?.text && h("button.button.small", { type: "button", onclick: act(() => call("clipboard.write", { text: t.output.text })) }, tr("common.copy"))),

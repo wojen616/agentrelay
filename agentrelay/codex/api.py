@@ -207,7 +207,7 @@ def _summary(app: App, task: dict) -> dict:
             **{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at", "provider", "role", "effort",
                                      "outcome", "question", "heartbeat", "seen", "group_id", "parent_id")},
-            "full_access": app.codex.tasks.has_full(task["id"]), "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
+            "full_access": app.codex.tasks.has_full(task["id"]), "asks_each_command": app.codex.tasks.asks_each_command(task), "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
 
 
 @rpc("codex.tasks")
@@ -235,9 +235,12 @@ def task(app: App, id: str) -> dict:
     reply = next((m for m in reversed(messages) if m["role"] == "assistant"), None)
     tokens = s.db.chat(row["chat_id"])["tokens"] if row["chat_id"] else None
     # Dopóki zadanie nie ruszyło, pokazujemy treść, jaka poszłaby teraz, a nie tę z chwili zlecenia.
-    sent = s.tasks.preview(id) if row["status"] in ("queued", "paused", "rate_limited") or row["status"] == "approval" and id not in s.tasks.asks else row["sent"]
+    live = row["status"] in ("queued", "paused", "rate_limited") or row["status"] == "approval" and id not in s.tasks.asks
+    sent, context_seen = s.tasks.shown(row) if live else (row["sent"], "")
+    history = s.tasks.history(row)
     return {**_summary(app, row), "context_changed": bool(row["spec"].get("context_changed")), "attempts": row["attempts"],
-            "instructions": row["instructions"], "sent": sent, "artifacts": s.tasks.artifacts.list(id), "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
+            "instructions": row["instructions"], "sent": sent, "context_seen": context_seen, "history": history,
+            "current_attempt": row["attempts"] if row["started_at"] else 0, "artifacts": s.tasks.artifacts.list(id), "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
             "branch": row["branch"], "output": reply and {k: reply[k] for k in ("text", "thinking", "ops", "status")},
             "ask": s.tasks.asks[id][0] if id in s.tasks.asks else None}
 
@@ -291,30 +294,35 @@ def handover_context(app: App, id: str, message: str = "") -> str:
 @rpc("codex.task_create")
 def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder: str = "", project_id: str | None = None,
                 conversation_id: str | None = None, source_chat: str | None = None, answer_to: str | None = None, role: str = "worker",
-                provider: str = "", model: str = "", effort: str = "", from_chat: bool = False, options: dict | None = None) -> dict:
+                provider: str = "", model: str = "", effort: str = "", from_chat: bool = False, options: dict | None = None,
+                module: str = "claude", context_seen: str = "") -> dict:
     """Katalog: `folder` (token z natywnego dialogu), katalog rozmowy `source_chat`, folder projektu, domyślny katalog modułu.
 
     Tę samą kolejność pokazuje przycisk folderu w edytorze. `source_chat` (rozmowa z Codexem) dostaje kartę zadania;
     `conversation_id` to czat Claude, do którego wróci raport. `answer_to`: wiadomość z Chat, którą zadanie wykonuje.
     `from_chat`: zlecenie z edytora czatu — powstaje w rozmowie (w razie potrzeby nowej) jako wiadomość i karta.
-    `options`: ustawienia przygotowanej, jeszcze nieistniejącej rozmowy (model, tryb, wysiłek).
+    `options`: ustawienia przygotowanej, jeszcze nieistniejącej rozmowy (model, tryb, wysiłek). `module`: okno, z którego
+    przyszło zlecenie; w jego historii powstaje nowa rozmowa. `context_seen`: odcisk obejrzanego podglądu.
     """
+    if module not in ("claude", "codex"):
+        raise ValueError(tr("api.bad_args"))
     chosen = app.desktop.take_paths(folder)[0] if folder else ""
     spec, conversation_id = _order(app, spec, source_chat, conversation_id, project_id, chosen)
     chat = app.codex.work.conversation(source_chat)
     new = None
     if from_chat and not chat and not conversation_id:  # najpierw odbiorca wyniku, potem zlecenie
         # Rozmowa powstaje z tym, co wybrano w edytorze, tak samo jak przy pierwszej wiadomości.
-        new = conversation_id = new_conversation(scope(app), {**(options or {}), "project_id": project_id})["id"]
+        new = conversation_id = new_conversation(Scope(app, module), {**(options or {}), "project_id": project_id})["id"]
     try:
         row = app.codex.tasks.create(title, spec, "user", priority, conversation_id, project_id=project_id, role=role,
-                                     provider=provider, model=model, effort=effort, answer_to=answer_to, card=True if from_chat else None)
+                                     provider=provider, model=model, effort=effort, answer_to=answer_to, card=True if from_chat else None,
+                                     context_seen=context_seen)
     except Exception:
         if new:
             app.store.delete_conversation(new)
         raise
     if new:
-        app.emit("lists", {})
+        app.emit("lists", {}, "codex" if module == "codex" else "")
     return _summary(app, row)
 
 
@@ -327,7 +335,7 @@ def task_adopt(app: App, id: str) -> str:
 @rpc("codex.task_preview")
 def task_preview(app: App, spec: dict, title: str = "", project_id: str | None = None, conversation_id: str | None = None,
                  role: str = "worker", provider: str = "", model: str = "", effort: str = "", source_chat: str | None = None,
-                 folder: str = "") -> str:
+                 folder: str = "") -> dict:
     """Co zostanie przekazane wykonawcy, zanim zadanie powstanie: składane tą samą drogą co właściwe zlecenie.
     `folder`: token folderu wybranego w formularzu (zostaje ważny dla zlecenia)."""
     spec, conversation_id = _order(app, spec, source_chat, conversation_id, project_id, app.desktop.peek_path(folder) if folder else "")
@@ -352,8 +360,9 @@ def _order(app: App, spec: dict, source_chat: str | None, conversation_id: str |
 
 
 @rpc("codex.task_approve")
-def task_approve(app: App, id: str, remember: bool = False, everything: bool = False, ask: str | None = None) -> None:
-    app.codex.tasks.approve(id, remember, everything, ask)
+def task_approve(app: App, id: str, remember: bool = False, everything: bool = False, ask: str | None = None,
+                 context_seen: str = "") -> None:
+    app.codex.tasks.approve(id, remember, everything, ask, context_seen)
 
 
 @rpc("codex.task_reject")

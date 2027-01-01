@@ -12,6 +12,22 @@ LEVELS = ("manual", "semi", "autonomous")
 REACH = ("chat", *OPERATIONS)  # od najmniejszych uprawnień; tryb rozmowy to jeden z nich
 
 
+def reach(provider: str, access: str | None, tools_mode: str) -> str:
+    """Co naprawdę może rozmowa u tego dostawcy (`codex`, `plan`, API). Bez wybranego trybu Codex i API rozmawiają
+    bez plików, a Claude przez plan działa według ustawienia swoich narzędzi."""
+    if provider == "codex":
+        return access if access in OPERATIONS else "chat"
+    if provider != "plan":
+        return "chat"
+    if access in REACH:
+        return access
+    return "write" if tools_mode != "off" else "chat"
+
+
+def lower(a: str, b: str) -> str:
+    return min(a, b, key=REACH.index)
+
+
 def exceeds(operation: str, level: str | None) -> bool:
     """Czy praca wymaga więcej, niż ma rozmowa, która ją zleca. `level` None: zlecający nie jest rozmową."""
     return level is not None and REACH.index(operation) > REACH.index(level)

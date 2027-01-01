@@ -101,6 +101,7 @@ class ClaudeAdapter(Adapter):
         thinking: list[str] = []
         ops: dict[str, dict] = {}
         sent: set[str] = set()
+        answered = 0  # odtąd model odpowiada z ostatnią dosłaną instrukcją
 
         async def approve(tool: str, args: dict) -> bool | str:
             verdict = decide(job.mode, job.cwd, tool, args)
@@ -137,6 +138,7 @@ class ClaudeAdapter(Adapter):
         steering = asyncio.create_task(steer())
 
         async def run() -> None:
+            nonlocal answered
             async with aclosing(provider.stream(request)) as events:
                 async for event in events:
                     if event.type == "text":
@@ -152,6 +154,7 @@ class ClaudeAdapter(Adapter):
                     elif event.type == "injected":
                         job.mark({event.text}, "sent")
                     elif event.type == "considered":
+                        answered = len(text)
                         job.mark({event.text}, "seen")
                     elif event.type == "start":
                         job.mark({i["id"] for i in extra}, "sent")
@@ -168,6 +171,7 @@ class ClaudeAdapter(Adapter):
             steering.cancel()
             await asyncio.gather(steering, return_exceptions=True)
             out.text, out.thinking, out.ops = "".join(text), "".join(thinking), list(ops.values())
+            out.final = "".join(text[answered:]) if answered else None
         return out
 
     def limit_left(self) -> float | None:

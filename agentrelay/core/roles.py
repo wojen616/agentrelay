@@ -116,18 +116,22 @@ class Roles:
         roles[role] = {k: v for k, v in entry.items() if v}
         self.config.update({"roles": roles, "roles.profile": ""})
 
-    def swap(self, first: str = "consultant", second: str = "worker") -> None:
-        """Zamienia wykonawców (dostawcę, model i wysiłek); instrukcje zostają przy rolach."""
+    def swapped(self, first: str, second: str, project_id: str | None = None) -> dict[str, dict]:
+        """{rola: nowy wykonawca} po zamianie tych, którzy teraz naprawdę pełnią role (w projekcie: jego przypisania)."""
         def actual(role: str) -> dict:
-            entry = self.entry(role)
+            entry = self.entry(role, project_id)
             if not entry["provider"]:
-                chosen = self.resolve(role)
+                chosen = self.resolve(role, project_id)
                 entry |= {"provider": chosen.adapter.id}
             return {k: entry[k] for k in ("provider", "model", "effort")}
 
         a, b = actual(first), actual(second)
-        self.set(first, b)
-        self.set(second, a)
+        return {first: b, second: a}
+
+    def swap(self, first: str = "consultant", second: str = "worker") -> None:
+        """Zamienia wykonawców (dostawcę, model i wysiłek); instrukcje zostają przy rolach."""
+        for role, values in self.swapped(first, second).items():
+            self.set(role, values)
 
     def assign_all(self, provider: str) -> None:
         roles = dict(self.config["roles"])
