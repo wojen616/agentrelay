@@ -321,6 +321,7 @@ def test_10_claude_consultant_ignores_a_foreign_default_model(app):
     for entry in ({"provider": "claude"}, {"provider": ""}):
         service.roles.set("consultant", entry)
         assert service.adapters["claude"].owns(app.engine.default_model()), entry
+    assert service.adapters["claude"]._task_model("") != "big"
 
 
 # ---- 12. błąd dostarczenia nie zmienia wyniku -------------------------------------------

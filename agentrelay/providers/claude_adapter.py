@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
 
+from ..config import DEFAULT_MODEL
 from ..i18n import tr
 from . import claude_code
 from .adapter import Adapter, Capabilities, Job, Outcome, Status
@@ -85,6 +86,8 @@ class ClaudeAdapter(Adapter):
         if model and ":" not in model and not model.startswith("claude"):
             return model
         configured = self.setting("claude.model")
+        if not self.owns(configured):  # dawniej zapisany model innego dostawcy
+            configured = DEFAULT_MODEL
         return (model or configured).partition(":")[2] or (model or configured)
 
     async def execute(self, job: Job) -> Outcome:
