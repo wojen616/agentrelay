@@ -227,6 +227,9 @@ def turn(thread, tid, params):
         final += '\n\n<tryb_worker operacja="write"/>'
     if "PROMPT" in text:
         final += "\n\n```prompt\nZbuduj moduł X.\n```"
+    # Atrapa zlecenia: znacznik pisze sam „konsultant”, nie ma go w wiadomości użytkownika.
+    if found := re.search(r"ZLEC: ([^\n]+)", text.split("Bieżąca wiadomość:")[-1]):
+        final += f'\n\n<watek tytul="Liczenie">{found[1]}</watek>'
     if "NOTATKA" in text:
         final += '\n\n<pamiec>[{"id":"bez-ikon","typ":"decyzja","stan":"odrzucono","opis":"Bez ikon na liście"}]</pamiec>'
     if "ZAGNIEZDZONY" in text:

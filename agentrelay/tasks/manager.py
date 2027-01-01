@@ -188,6 +188,8 @@ class Tasks:
                 "parent_id": parent_id, "group_id": group_id}
         skipped = {"refused", *(("context",) if spec.get("chat") else ())}  # w rozmowie kontekst to jej własny skrót
         for task in open_tasks:
+            if source == "user" and task["source"] != "user":  # kliknięcie użytkownika nie może utknąć w zadaniu czekającym na zgodę
+                continue
             if all(task[k] == v for k, v in same.items()) and all(task["spec"].get(k) == v for k, v in spec.items() if k not in skipped):
                 return task
         if parent_id and len(self.chain(parent_id)) >= MAX_CHAIN:

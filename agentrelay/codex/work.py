@@ -5,6 +5,7 @@ Stan zadania (etap, zgody, instrukcje) żyje wyłącznie w `tasks`; tutaj nie je
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from typing import TYPE_CHECKING
@@ -77,6 +78,9 @@ class Work:
         """Dopisuje zlecenie do rozmowy. `answer_to`: wiadomość z Chat, którą zadanie wykonuje (nie powtarzamy jej).
         `ask=False`: sama karta, bo treść zlecenia jest już w odpowiedzi. W trakcie odpowiedzi czeka na jej koniec,
         żeby nie wejść w środek drzewa."""
+        # Zamiar zapisany przy zadaniu: karta czekająca na koniec odpowiedzi nie ginie po zamknięciu aplikacji.
+        task = self.service.db.task(tid)
+        self.service.db.update_task(tid, spec={**task["spec"], "pending_card": {"conversation": cid, "answer_to": answer_to, "ask": ask}})
         with self._lock:
             self._waiting.setdefault(cid, []).append((tid, answer_to, ask))
         self.flush(cid)
@@ -89,9 +93,9 @@ class Work:
             if not items or not self.store._one("SELECT 1 AS x FROM conversations WHERE id=?", cid):
                 return
             for tid, answer_to, ask in items:
-                if any(c["conversation_id"] == cid for c in self.cards(tid)):
-                    continue  # to samo zlecenie drugi raz nie dopisuje drugiej karty
-                self._add(cid, self.service.db.task(tid), answer_to, ask)
+                if not any(c["conversation_id"] == cid for c in self.cards(tid)):  # to samo zlecenie to jedna karta
+                    self._add(cid, self.service.db.task(tid), answer_to, ask)
+                self._placed(tid)
         role = "codex" if self.conversation(cid) else ""
         self.service.emit("thread", {"conversation": cid}, role)
         self.service.emit("lists", {}, role)
@@ -106,6 +110,11 @@ class Work:
                 leaf = store.add_message(cid, "user", spec["goal"], leaf, spec.get("attachments") or [], kind="work")["id"]
             store.add_message(cid, "assistant", report(task), leaf, kind="task", ref=task["id"])
             self._delivered(task)
+
+    def _placed(self, tid: str) -> None:
+        spec = self.service.db.task(tid)["spec"]
+        if "pending_card" in spec:
+            self.service.db.update_task(tid, spec={k: v for k, v in spec.items() if k != "pending_card"})
 
     def sync(self, tid: str) -> None:
         """Przepisuje raport na karty zadania (koniec, ponowienie, integracja zmian)."""
@@ -133,7 +142,12 @@ class Work:
                                   WHERE m.kind='task' AND m.text=''""")
         for row in rows:
             self.sync(row["ref"])
-        # Karta dopisywana po odpowiedzi czekała tylko w pamięci: odtwarzamy brakujące powiązania.
+        # Karta dopisywana po odpowiedzi nie zdążyła powstać: odtwarzamy ją w rozmowie, z której zlecono zadanie.
+        for row in self.store._all("SELECT id, json_extract(spec,'$.pending_card') AS card FROM tasks "
+                                   "WHERE json_extract(spec,'$.pending_card') IS NOT NULL ORDER BY created_at"):
+            card = json.loads(row["card"])
+            self.link(card["conversation"], row["id"], card["answer_to"], card["ask"])
+        # To samo dla zadań z rozmów z Codexem, które nie mają nawet zapisanego zamiaru.
         for row in self.store._all("""SELECT t.id, t.conversation_id FROM tasks t JOIN conversations c ON c.id=t.conversation_id
                 WHERE c.module='codex' AND t.delivered=0 AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.kind='task' AND m.ref=t.id)"""):
             self.link(row["conversation_id"], row["id"])
