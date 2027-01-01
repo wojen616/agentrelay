@@ -2,7 +2,7 @@
 import { locale, tr } from "./i18n.js";
 import { act, debounce, h, icon, iconButton } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
-import { approval, consent, instructions, keepFocus, opList, statusLine, taskForm, taskInput } from "./codexTasks.js";
+import { approval, consent, instructions, keepFocus, opList, opinionForm, statusLine, taskForm, taskInput } from "./codexTasks.js";
 import { actions, gallery, question, report } from "./results.js";
 import { directory, loadDirectory, providerColor, providerName } from "./providers.js";
 import { OPEN_STATUSES } from "./modes.js";
@@ -81,6 +81,7 @@ function build() {
   return h("aside.task-center", { "aria-label": tr("center.title") },
     h("header.bar", h("h2.grow", tr("center.title")),
       h("button.button.small", { type: "button", onclick: () => taskForm({ project_id: state.conversation?.project_id ?? state.pending?.project_id ?? null, conversation_id: state.id }) }, tr("codex.new_task")),
+      h("button.button.small", { type: "button", onclick: () => opinionForm({ project_id: state.conversation?.project_id ?? state.pending?.project_id ?? null, conversation_id: state.id }) }, tr("opinion.open")),
       iconButton("close", tr("common.close"), () => closeTaskCenter())),
     tabs, h("div.center-filters", search, projects, providers),
     h("div.center-scroll", detail, list,

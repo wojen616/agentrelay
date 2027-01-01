@@ -132,18 +132,18 @@ class Engine:
         return self.providers[pid]
 
     # ---- to, czym różnią się silniki modułów ----------------------------------
-    def default_model(self) -> str:
+    def default_model(self, project_id: str | None = None) -> str:
         """Model konsultanta; bez przypisania roli obowiązuje model Claude z ustawień, jak dotąd."""
-        if self.roles and self.roles.entry("consultant")["provider"]:
+        if self.roles and self.roles.entry("consultant", project_id)["provider"]:
             try:
-                found = self.roles.resolve("consultant")
+                found = self.roles.resolve("consultant", project_id)
             except ValueError:
                 return self.config["claude.model"]
             if found.model:
                 return found.model
             if models := found.adapter.models():
                 return next((m for m in models if m.get("default")), models[0])["id"]
-        return self.roles and self.roles.entry("consultant")["model"] or self.config["claude.model"]
+        return self.roles and self.roles.entry("consultant", project_id)["model"] or self.config["claude.model"]
 
     def role_instructions(self, conv: dict) -> str:
         if not self.roles or conv["thread_of"]:
@@ -218,7 +218,7 @@ class Engine:
                 parent = prepare()
                 self.store.drop_wait(cid)  # nowe polecenie użytkownika zastępuje czekającą pracę
                 conv = self.store.conversation(cid)
-                model = conv["model"] or self.default_model()
+                model = conv["model"] or self.default_model(conv["project_id"])
                 reply = self.store.add_message(cid, "assistant", parent_id=parent, status="streaming", model=model)
         except BaseException:
             with self._lock:
@@ -315,7 +315,7 @@ class Engine:
                     raise ValueError(tr("engine.nothing_waiting"))
                 reply = self.store.message(held["message_id"])
                 # Model z przerwanej odpowiedzi: zmiana domyślnego nie może bez wiedzy użytkownika uruchomić płatnego API.
-                model = reply["model"] or self.default_model()
+                model = reply["model"] or self.default_model(self.store.conversation(cid)["project_id"])
                 held["attempts"] += 1  # przed startem: liczy się także próba przerwana awarią
                 with self.store.tx():
                     self.store.update_wait(cid, attempts=held["attempts"])

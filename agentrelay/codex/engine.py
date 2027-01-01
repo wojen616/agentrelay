@@ -92,7 +92,7 @@ class CodexEngine(Engine):
     def role_instructions(self, conv: dict) -> str:
         return ""
 
-    def default_model(self) -> str:
+    def default_model(self, project_id: str | None = None) -> str:
         return self.config["codex.model"]
 
     def provider_id(self, model: str) -> str:

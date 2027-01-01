@@ -46,6 +46,7 @@ jobs=(
   "one statusy '-t 150' tests/e2e_status.py"
   "one wtracenia '-t 170' tests/e2e_followup.py"
   "one worker '-t 120' tests/e2e_worker.py"
+  "one zadania '-s 1920x1080 -t 120' tests/e2e_tasks.py"
   "one codex-monitory '-n 2 -t 90' tests/e2e_codex_monitors.py"
   "one ekran '-t 50' tests/e2e_look.py"
   "one jezyk-pl '-t 50' tests/e2e_lang.py pl"

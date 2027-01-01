@@ -95,3 +95,14 @@ def test_long_history_becomes_a_digest_with_a_stable_boundary():
     assert sum(context.cost(t) for t in kept) < 5000
     more = turns + [Turn("assistant", "y"), Turn("user", "z")]
     assert context.fit(more, 4000)[1] == cut  # granica nie przesuwa się przy każdej wiadomości
+
+
+def test_project_consultant_model_is_used_by_the_engine(roles):
+    from types import SimpleNamespace
+
+    from agentrelay.services.engine import Engine
+
+    roles.own["p1"] = {"consultant": {"provider": "codex", "model": "codex:big"}}
+    engine = SimpleNamespace(roles=roles, config=roles.config)
+    assert Engine.default_model(engine, "p1") == "codex:big"
+    assert Engine.default_model(engine) == roles.config["claude.model"]

@@ -146,36 +146,44 @@ function codexProvider() {
 }
 
 /** Przypisania ról: dostawca, model, wysiłek i instrukcje. Puste pole znaczy „automatycznie”. */
+let rolesScope = ""; // "" — ustawienia ogólne; id projektu — jego własne
 function rolesPage() {
-  return later(loadDirectory(), ({ providers, roles }) => {
-    const set = (role, values) => act(async () => { await call("roles.set", { role, values }); draw(); })();
+  const loaded = Promise.all([loadDirectory(), call("app.lists")]).then(async ([directory, lists]) => {
+    if (!lists.projects.some((p) => p.id === rolesScope)) rolesScope = "";
+    return { providers: directory.providers, roles: rolesScope ? await call("roles.get", { project_id: rolesScope }) : directory.roles, projects: lists.projects };
+  });
+  return later(loaded, ({ providers, roles, projects }) => {
+    const set = (role, values) => act(async () => { await call("roles.set", { role, values, project_id: rolesScope || null }); draw(); })();
+    const empty = rolesScope ? tr("roles.inherit") : tr("roles.auto");
+    const scope = select(rolesScope, [["", tr("roles.scope_global")], ...projects.map((p) => [p.id, p.name])], (v) => { rolesScope = v; draw(); });
+    scope.setAttribute("aria-label", tr("roles.scope"));
     const rows = roles.roles.map((r) => {
       const provider = providers.find((p) => p.id === r.provider);
       const model = provider?.models.find((m) => m.id === r.model);
-      const providerSelect = select(r.provider, [["", tr("roles.auto")], ...providers.map((p) => [p.id, p.status.ready ? p.name : tr("roles.offline", { name: p.name })])], (v) => set(r.id, { provider: v }));
+      const providerSelect = select(r.provider, [["", empty], ...providers.map((p) => [p.id, p.status.ready ? p.name : tr("roles.offline", { name: p.name })])], (v) => set(r.id, { provider: v }));
       providerSelect.setAttribute("aria-label", r.label);
       const modelSelect = provider && select(r.model, [["", tr("roles.model_default")], ...provider.models.map((m) => [m.id, m.name])], (v) => set(r.id, { model: v }));
       modelSelect?.setAttribute("aria-label", `${r.label}: ${tr("roles.model")}`);
       const efforts = (model ?? provider?.models.find((m) => m.default))?.efforts ?? [];
-      const effort = efforts.length && select(r.effort, [["", tr("roles.effort_default")], ...efforts.map((e) => [e, e])], (v) => set(r.id, { effort: v }));
+      const effort = efforts.length ? select(r.effort, [["", tr("roles.effort_default")], ...efforts.map((e) => [e, e])], (v) => set(r.id, { effort: v })) : null;
       effort && effort.setAttribute("aria-label", `${r.label}: ${tr("roles.effort")}`);
       const instructions = h("textarea", { rows: 3, value: r.instructions, "aria-label": `${r.label}: ${tr("roles.instructions")}`, placeholder: tr("roles.instructions") });
       instructions.addEventListener("change", () => act(() => call("roles.set", { role: r.id, values: { instructions: instructions.value } }))());
       return h("div.role-row", row(r.label, h("span.inline", providerSelect, modelSelect, effort,
-        r.custom && button(tr("common.delete"), async () => { await call("roles.remove", { id: r.id }); draw(); }, "danger")),
+        r.custom && !rolesScope && button(tr("common.delete"), async () => { await call("roles.remove", { id: r.id }); draw(); }, "danger")),
         r.problem || (r.resolved ? tr("roles.now", { name: providers.find((p) => p.id === r.resolved.provider)?.name ?? r.resolved.provider }) : "")),
         h("details.thinking", h("summary", icon("right"), tr("roles.instructions")), instructions));
     });
     return [
-      h("p.muted", tr("roles.help")), ...rows,
-      row(tr("roles.swap"), button("⇄", async () => { await call("roles.swap", { first: "consultant", second: "worker" }); draw(); })),
+      h("p.muted", tr("roles.help")), projects.length ? row(tr("roles.scope"), scope) : null, ...rows,
+      ...(rolesScope ? [] : [row(tr("roles.swap"), button("⇄", async () => { await call("roles.swap", { first: "consultant", second: "worker" }); draw(); })),
       row(tr("roles.assign_all"), h("span.inline", providers.map((p) => button(p.name, async () => { await call("roles.assign_all", { provider: p.id }); draw(); })))),
       row(tr("roles.add"), button(tr("common.add"), async () => {
         const name = await ask(tr("roles.add"), { value: "", ok: tr("common.add") });
         const id = (name ?? "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("\u0142", "l").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
         if (id) { await call("roles.add", { id, name: name.trim() }); draw(); }
-      })),
-    ];
+      }))]),
+    ].filter(Boolean);
   });
 }
 

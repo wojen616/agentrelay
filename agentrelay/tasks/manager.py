@@ -631,8 +631,8 @@ class Tasks:
         task = self.db.task(tid)
         spec = task["spec"]
         folder = spec["cwd"]
-        if not folder:
-            return str(paths.private_dir(paths.cache_dir() / "codex-empty")), []
+        if not folder:  # osobny pusty katalog na zadanie: to, co w nim powstanie, jest jego wynikiem
+            return str(self._scratch(tid)), []
         repo = isolation.repo_of(folder) if self.config["tasks.git"] else None
         if spec["operation"] == "read" or self.config["tasks.isolation"] == "shared":
             self.db.update_task(tid, repo=repo or "")
@@ -643,6 +643,10 @@ class Tasks:
         inside = Path(tree) / Path(folder).resolve().relative_to(Path(repo).resolve())
         inside.mkdir(parents=True, exist_ok=True)
         return str(inside), sorted(isolation.dirty(repo) - seeded)[:30]
+
+    @staticmethod
+    def _scratch(tid: str) -> Path:
+        return paths.private_dir(paths.private_dir(paths.cache_dir() / "codex-empty") / tid)
 
     def _tree(self, task: dict, repo: str) -> tuple[str, set[str]]:
         """(drzewo robocze zadania, niezacommitowane pliki użytkownika, które w nim są). Kolejny krok rozmowy zaczyna
@@ -691,7 +695,7 @@ class Tasks:
         result = {**data, "commands": [{"command": o["label"][:400], "exit_code": o.get("exit"), "status": o.get("status")}
                                        for o in ops if o["type"] == "command"][:60],
                   "files_changed": [], "diff_stat": "", "not_visible_to_codex": hidden}
-        roots, changed, diff = [task["spec"]["cwd"]], [], ""
+        roots, changed, diff = [task["spec"]["cwd"] or str(self._scratch(tid))], [], ""
         if not task["worktree"]:
             result["files_changed"] = changed = [o["label"] for o in ops if o["type"] == "file"]
         else:

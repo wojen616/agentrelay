@@ -245,6 +245,29 @@ export function taskForm(defaults = {}) {
   goal.focus();
 }
 
+/** Druga opinia (jeden wykonawca) albo porównanie (kilku) tego samego problemu; zadania tylko czytają. */
+export function opinionForm({ question = "", context = "", conversation_id = null, project_id = null } = {}) {
+  const d = dialog(tr("opinion.title"), { wide: true });
+  const goal = h("textarea", { rows: 3, value: question, "aria-label": tr("opinion.question") });
+  const material = h("textarea", { rows: 6, value: context, "aria-label": tr("opinion.context") });
+  const who = h("div.inline-form.opinion-who");
+  const summarize = h("input", { type: "checkbox", checked: true });
+  loadDirectory().then(() => who.replaceChildren(...workers().map((p) => h("label.check", h("input", { type: "checkbox", value: p.id }), " ", p.name)))).catch(() => {});
+  const field = (label, el) => h("label.field", h("span", label), el);
+  d.body.append(h("p.muted", tr("opinion.help")), field(tr("opinion.question"), goal), field(tr("opinion.context"), material),
+    h("div.field", h("span", tr("opinion.who")), who), h("label.check", summarize, " ", tr("opinion.summarize")),
+    h("div.actions", button(tr("opinion.send"), async () => {
+      const providers = [...who.querySelectorAll("input:checked")].map((box) => box.value);
+      if (!providers.length) return toast(tr("opinion.none"));
+      const place = { conversation_id, project_id };
+      if (providers.length === 1) await call("tasks.opinion", { question: goal.value, context: material.value, provider: providers[0], ...place });
+      else await call("tasks.compare", { goal: [goal.value, material.value].filter((x) => x.trim()).join("\n\n"), providers, summarize: summarize.checked, ...place });
+      d.close();
+      toast(tr("codex.task_added"));
+    }, "primary")));
+  goal.focus();
+}
+
 let dashboard = null;
 
 /** Panel agentów: co robi Claude, co robi Codex, co czeka. */

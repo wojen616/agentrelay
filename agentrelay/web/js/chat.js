@@ -13,6 +13,7 @@ import { reviewKey, reviewNodes } from "./review.js";
 import { taskCard } from "./taskCard.js";
 import { proposals, relayButtons, strip } from "./relay.js";
 import { forget as forgetLinks } from "./links.js";
+import { opinionForm } from "./codexTasks.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -236,6 +237,7 @@ export class Chat {
       items.push(iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
         this.pane.main && { icon: "thread", label: tr("chat.reply_in_thread"), run: () => emit("new-thread", m.id) },
         this.pane.main && { icon: "branch", label: tr("chat.duplicate_upto"), run: async () => open((await this.pane.call("chat.duplicate", { id: cid, upto: m.id })).id) },
+        m.role === "assistant" && m.text && { icon: "codex", label: tr("opinion.title"), run: () => opinionForm({ question: tr("opinion.default_question"), context: selected(m.id) || m.text, conversation_id: cid, project_id: this.pane.projectId() }) },
         ...messageActions(cid, m, this.pane.projectId(), this.pane),
         m.usage && { icon: "info", label: `${m.model}`, note: `${number((m.usage.input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0) + (m.usage.cache_creation_input_tokens ?? 0))} → ${number(m.usage.output_tokens ?? 0)} ${tr("chat.tokens")}`, disabled: true },
         { icon: "info", label: time(m.created_at), disabled: true },

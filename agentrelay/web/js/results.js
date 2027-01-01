@@ -87,7 +87,7 @@ export function actions(task) {
     open && button(tr("common.cancel"), () => call("codex.task_cancel", { id: task.id }), "danger"),
     retry && button(tr("chat.retry"), () => call("codex.task_retry", { id: task.id })),
     task.integration === "pending" && !["running", "queued", "starting"].includes(task.status) && button(tr("codex.review_changes"), () => openDiff(task.id), "primary"),
-    done && task.result && button(tr("codex.discuss"), () => { call("tasks.seen", { id: task.id }); emit("discuss-task", task); }, "discuss"),
+    done && task.result && button(tr("result.discuss"), () => { call("tasks.seen", { id: task.id }); emit("discuss-task", task); }, "discuss"),
     done && task.status !== "cancelled" && button(tr("result.fix"), () => askFix(task), "fix"),
     done && task.result && button(tr("result.second"), (e) => chooseProvider(e.currentTarget, task.provider,
       act(async (provider) => { await call("tasks.review", { id: task.id, provider }); toast(tr("codex.task_added")); })), "review"),
