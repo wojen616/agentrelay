@@ -31,7 +31,7 @@ for command in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "use
 subprocess.run(["git", "-C", folder, "add", "."], check=True)
 subprocess.run(["git", "-C", folder, "commit", "-qm", "start"], check=True)
 
-h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tools.mode": "ask"})
+h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tools.mode": "ask", "tasks.delegated": "threads"})
 HELPERS = ("js", "wait", "click")
 made: dict = {}
 

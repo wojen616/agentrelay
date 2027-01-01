@@ -134,6 +134,21 @@ def disabled_module_keeps_history_without_buttons():
     wait("document.querySelectorAll('.review').length === 3 && !document.querySelector('.review-start')", "bez przycisków")
 
 
+def project_reviewer_beats_the_global_one():
+    """Codex wyłączony: o przycisku decyduje Recenzent projektu, nie ogólny."""
+    project = h.app.store.conversation(made["cid"])["project_id"]
+
+    def assign(general, own):
+        h.app.roles.set("reviewer", {"provider": general})
+        h.app.store.save_project_roles(project, {"reviewer": {"provider": own} if own else {}})
+        h.app.emit("settings", h.app.config.all())
+    assign("codex", "claude")
+    wait("document.querySelector('.review-start')?.title.startsWith('Claude')", "przycisk od Recenzenta projektu")
+    assign("claude", "codex")
+    wait("!document.querySelector('.review-start')", "projekt wskazuje niedostępnego recenzenta")
+    assign("codex", "")
+
+
 def without_codex_the_automatic_reviewer_is_claude():
     h.app.roles.set("reviewer", {"provider": ""})
     h.app.emit("settings", h.app.config.all())

@@ -81,7 +81,7 @@ A conversation can move between Claude and Codex: AgentRelay keeps its own histo
 
 ## Modes and permissions
 
-**Chat** (no tools), **Read** (read files), **Test** (run commands, no edits), **Write** (change files). They are enforced by the tools and sandbox given to the provider, not by prompt text, and switching the model or handing a task over never widens them. Claude has no command sandbox, so each command in a Claude task asks for your approval; Codex runs inside its sandbox (no network, no writes outside the task folder except `/tmp`). With Codex, Test mode never works on the original: tasks and chats get a copy (a Git worktree), so a chat in this mode needs a repository. Automatic fallback never moves a non-read task from a sandboxed provider to one without a sandbox. In Test mode, Claude asks before every command.
+**Chat** (no tools), **Read** (read files), **Test** (run commands, no edits), **Write** (change files). They are enforced by the tools and sandbox given to the provider, not by prompt text, and switching the model or handing a task over never widens them, and “allow in this chat” ends when the provider or mode changes. In Read and Test modes Codex cannot even ask to leave its sandbox. Claude has no command sandbox, so each command in a Claude task asks for your approval; Codex runs inside its sandbox (no network, no writes outside the task folder except `/tmp`). With Codex, Test mode never works on the original: tasks and chats get a copy (a Git worktree), so a chat in this mode needs a repository. Automatic fallback never moves a non-read task from a sandboxed provider to one without a sandbox. In Test mode, Claude asks before every command.
 
 ## Background tasks
 
@@ -91,7 +91,9 @@ A task can be queued, held, starting, running, waiting for your answer or approv
 
 You can cancel (including child processes), retry, send further instructions, hand over to another provider, ask for a review and send the findings back for fixing, ask for a second opinion, or compare models with a summary at the end. Handover chains are limited to 4. Automatic fallback to another provider on a limit is off until you choose one.
 
-Once you assign a Worker, work the consultant hands off with a `<watek>` marker goes to the task queue (without one it stays a thread). **Resume** continues the provider's saved session, **Retry** starts a new one on the preserved changes, and **Start over** discards them after confirmation. The consultant cannot rerun a task you rejected or cancelled without your consent.
+In a project, work the consultant hands off (a `<watek>` marker) goes to the task queue as a background Worker task. Work that needs more than the chat's mode allows (including a chat without file access) waits for your approval. It stays an ordinary thread if you choose so in **Settings → Tasks → Consultant delegations in projects**, turn delegation off, no provider can run background tasks, or writing or testing targets a folder without Git.
+
+**Resume** continues the provider's saved session, **Retry** starts a new one on the preserved changes, and **Start over** discards them after confirmation. Files from earlier attempts are kept. The consultant cannot rerun or recreate work you rejected or cancelled without your consent, and until you give it the previous result stays as it was. It sees and manages only its project's tasks, or its chat's tasks outside projects; a list of the others (without results) needs your consent.
 
 Tasks belong to the app, not to the window: closing or hiding it does not stop them. Quitting or a crash does stop them; after restart they show as interrupted with their last confirmed state and can be resumed or retried.
 

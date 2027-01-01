@@ -63,6 +63,10 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **Zadania w projektach** (`services/dispatch.py`). Tak jak przy zrzucie, model zleca zadanie znacznikiem w tekście, więc działa to przez plan i API. Silnik wyjmuje znaczniki ze strumienia, a po udanej odpowiedzi otwiera wątki z `task=1`. Pierwsza udana odpowiedź takiego wątku trafia skrótem do głównego czatu jako wiadomość `kind='report'` (`ref` = wątek); gdy czat jest zajęty, wynik czeka w pamięci na koniec tury. Zlecenie z wnętrza wątku też otwiera wątek głównego czatu (`task=2`), a w czacie zostaje wiadomość `kind='relay'`; taki wątek nie zleca dalej, dopóki użytkownik czegoś w nim nie napisze.
 
+**Wątek czy zadanie** (`CodexService.dispatch_delegated`). W czacie projektu znacznik trafia do kolejki zadań z pułapem trybu rozmowy (`CodexService.level`, `permissions.exceeds`): praca ponad pułap czeka na zgodę. Wątkiem zostaje przy `tasks.delegated = threads`, wyłączonym delegowaniu, w oknie Codexa, bez wykonawcy zadań w tle i gdy zapis lub test dotyczy folderu bez Git. Ten sam pułap obowiązuje narzędzia `task_*`.
+
+**Zakres zadań** (`CodexService.in_scope`): projekt, a bez projektu rozmowa z jej wątkami; obowiązuje zależności i wszystkie narzędzia konsultanta. **Ponowienie** czekające na zgodę (`spec.rerun`) nie zmienia wyniku ani plików; artefakty są osobne dla każdej próby. Drzewo robocze nigdy nie powstaje na zajętej ścieżce.
+
 **Zamykanie wątków.** Po odpowiedzi silnik (`Engine._settle`) albo zamyka wątek (`done`), albo zapisuje w `attention`, dlaczego czeka na użytkownika (pytanie, błąd, limit, przerwanie, urwana odpowiedź). Pytanie model zgłasza znacznikiem `<czeka/>`; zapasowo liczy się znak zapytania na końcu odpowiedzi. Nowa praca w wątku czyści oba pola.
 
 **Trwałość.** WAL i `synchronous=FULL`. Odpowiedź jest zapisywana co sekundę w trakcie strumienia; po awarii dostaje status „przerwana” i można ją kontynuować. Szkic wiadomości też jest w bazie.

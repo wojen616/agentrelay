@@ -107,7 +107,7 @@ function card(pane, r, latest) {
     watcher.observe(el);
   }
   // Przy nowszej odpowiedzi jest osobny przycisk, więc stara karta go nie powtarza.
-  const again = () => latest && pane.review.target === r.message_id && available() && !pane.busy()
+  const again = () => latest && pane.review.target === r.message_id && available(reviewer(pane.projectId())) && !pane.busy()
     && startButton(pane, r.message_id, tr("review.again"), "review-again");
 
   if (r.status === "running") {

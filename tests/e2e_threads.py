@@ -11,7 +11,7 @@ os.environ["AGENTRELAY_CLAUDE"] = str(fake)
 from harness import Harness  # noqa: E402
 from agentrelay.services import api  # noqa: E402
 
-h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
+h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tasks.delegated": "threads"})
 HELPERS = ("calls", "family")
 ROLE = "full"
 

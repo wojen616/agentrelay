@@ -73,7 +73,7 @@ Rozmowa może przechodzić między Claude i Codexem, bo historia należy do apli
 
 ## Tryby i uprawnienia
 
-**Chat** (bez narzędzi), **Odczyt**, **Test** (polecenia bez zmian w plikach), **Zapis**. Egzekwują je narzędzia i sandbox dostawcy, nie treść promptu; zmiana modelu ani przekazanie zadania ich nie poszerza. Claude nie ma sandboxa poleceń, więc w jego zadaniach i w trybie Test każde polecenie wymaga zgody; Codex działa w sandboxie (bez sieci, zapis tylko w folderze zadania i w `/tmp`). Tryb Test nigdy nie pracuje na oryginale u Codexa: zadanie i rozmowa dostają kopię (drzewo Git), więc rozmowa w tym trybie wymaga repozytorium. Automatyczne przejęcie nie przenosi zadania innego niż odczyt z sandboxa do dostawcy bez sandboxa.
+**Chat** (bez narzędzi), **Odczyt**, **Test** (polecenia bez zmian w plikach), **Zapis**. Egzekwują je narzędzia i sandbox dostawcy, nie treść promptu; zmiana modelu ani przekazanie zadania ich nie poszerza, a „zezwalaj w tej rozmowie” przestaje działać po zmianie dostawcy lub trybu. Codex w trybach Odczyt i Test nie może nawet poprosić o wyjście poza sandbox. Claude nie ma sandboxa poleceń, więc w jego zadaniach i w trybie Test każde polecenie wymaga zgody; Codex działa w sandboxie (bez sieci, zapis tylko w folderze zadania i w `/tmp`). Tryb Test nigdy nie pracuje na oryginale u Codexa: zadanie i rozmowa dostają kopię (drzewo Git), więc rozmowa w tym trybie wymaga repozytorium. Automatyczne przejęcie nie przenosi zadania innego niż odczyt z sandboxa do dostawcy bez sandboxa.
 
 ## Zadania w tle
 
@@ -83,7 +83,9 @@ Stany: w kolejce, wstrzymane, uruchamianie, w toku, czeka na odpowiedź lub zgod
 
 Można anulować (z procesami potomnymi), ponowić, dosłać instrukcje, przekazać innemu dostawcy, zlecić przegląd i poprawki, poprosić o drugą opinię albo porównać modele z zestawieniem. Łańcuch przekazań ma najwyżej 4 ogniwa. Automatyczne przejęcie po limicie jest wyłączone, dopóki nie wskażesz dostawcy.
 
-Gdy przypiszesz Wykonawcę, zadania zlecane przez konsultanta znacznikiem `<watek>` trafiają do kolejki jako zadania w tle (bez przypisania to nadal wątki). **Wznów** kontynuuje zapisaną sesję dostawcy, **Ponów** zaczyna nową na zachowanych zmianach, a **Od nowa** je odrzuca po potwierdzeniu. Konsultant nie ponowi bez twojej zgody zadania, które odrzuciłeś lub anulowałeś.
+W projekcie zlecenia konsultanta (znacznik `<watek>`) trafiają do kolejki jako zadania w tle Wykonawcy. Zlecenie, które wymaga więcej, niż pozwala tryb rozmowy (także rozmowa bez dostępu do plików), czeka na twoją zgodę. Zostają zwykłymi wątkami, gdy wybierzesz to w **Ustawienia → Zadania → Zlecenia konsultanta z projektu**, wyłączysz delegowanie, nikt nie może wykonać zadania w tle albo praca z zapisem lub testami dotyczy folderu bez Git.
+
+**Wznów** kontynuuje zapisaną sesję dostawcy, **Ponów** zaczyna nową na zachowanych zmianach, a **Od nowa** je odrzuca po potwierdzeniu. Pliki z wcześniejszych prób zostają. Konsultant nie ponowi ani nie zleci od nowa bez twojej zgody pracy, którą odrzuciłeś lub anulowałeś, a dopóki jej nie ma, poprzedni wynik się nie zmienia. Widzi i obsługuje tylko zadania swojego projektu, a bez projektu swojej rozmowy; listę spoza niej (bez wyników) dostaje po twojej zgodzie.
 
 Zadania należą do aplikacji, nie do okna: jego zamknięcie ich nie zatrzymuje. Zakończenie aplikacji lub awaria je przerywa; po restarcie widać je jako przerwane i można je wznowić lub ponowić.
 

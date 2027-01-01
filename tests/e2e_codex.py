@@ -16,7 +16,7 @@ for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CO
 from harness import Harness  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 
-h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
+h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tools.mode": "ask"})
 HELPERS = ("claude", "codex", "say", "tell")
 
 
@@ -299,6 +299,11 @@ def approve_review_and_apply_in_the_dashboard():
 def worker_takes_instructions_and_full_access():
     h.app.show_codex()
     codex("[...document.querySelectorAll('.modes .tab')].find(t => t.textContent === 'Worker').click()")
+    # O wyjście poza piaskownicę wolno prosić tylko przy zapisie.
+    h.app.config.set("codex.workdir", str(tmp / "projekt"))
+    h.app.settings_changed({"codex.workdir"})
+    codex("(() => { const s = document.querySelector('.worker-bar select[aria-label=\"Uprawnienia\"]') ?? "
+          "document.querySelectorAll('.worker-bar select')[1]; s.value = 'write'; s.dispatchEvent(new Event('change')); })()")
     say("codex", "ZGODA CZEKAJ:dalej-e2e")
     tell("document.querySelectorAll('.task-card .approval button').length === 3", "widok zadania z pytaniem o zgodę")
     tell("[...document.querySelectorAll('.task-card .approval button')].map(b => b.textContent).join('|') === "
