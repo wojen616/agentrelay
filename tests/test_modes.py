@@ -17,7 +17,7 @@ def talk(codex, tmp_path):  # noqa: F811
     app = codex.service.app
     app.codex = codex.service
     (codex.bin / "tylko_zlecenie").write_text("")  # zapis rozmowy w zapytaniu nie może ponownie sterować atrapą
-    codex.cfg.set("codex.workers", 2)  # kolejność w rozmowie ma wynikać z niej, nie z braku wolnego Workera
+    codex.cfg.set("tasks.workers", 2)  # kolejność w rozmowie ma wynikać z niej, nie z braku wolnego Workera
     folder = Path(repo(tmp_path, "gra"))
     cid = codex.chats().create_conversation()["id"]
     codex.chats().set_fields(cid, cwd=str(folder))
@@ -206,7 +206,7 @@ def test_retrying_an_older_step_keeps_the_later_work(talk):
     assert talk.row(third)["integration"] == "continued" and len(talk.trees()) == 1 and second["id"]
 
 
-@pytest.mark.parametrize("word,status", [("PADNIJ", "failed"), ("LIMIT", "rate_limited")])
+@pytest.mark.parametrize("word,status", [("PADNIJ", "disconnected"), ("LIMIT", "rate_limited")])
 def test_errors_do_not_block_the_conversation(talk, word, status):
     first = talk.work("ZAPISZ:jeden.txt")
     broken = talk.work(word, wait=False)
@@ -226,7 +226,7 @@ def test_restart_marks_the_card(talk):
     assert talk.card(task)["text"] == ""
     talk.service.db.recover()
     talk.service.work.recover()
-    assert "nieudane" in talk.card(task)["text"]
+    assert "Przerwane" in talk.card(task)["text"]
     (talk.bin / "puszcz").write_text("")
 
 

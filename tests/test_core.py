@@ -8,6 +8,7 @@ import zipfile
 import pytest
 from PySide6.QtGui import QColor, QImage
 
+from conftest import xdg  # noqa: F401  (inne moduły biorą ją stąd)
 from agentrelay import config as config_module
 from agentrelay.config import Config
 from agentrelay.core import db, transfer
@@ -17,12 +18,6 @@ from agentrelay.desktop.gamepad import EVENT, Pad
 from agentrelay.logs import redact
 from agentrelay.services.engine import Busy, Engine
 from mock_api import serve
-
-
-@pytest.fixture(autouse=True)
-def xdg(tmp_path, monkeypatch):
-    for name in ("CONFIG", "DATA", "CACHE", "STATE"):
-        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
 
 
 class FakeVault:

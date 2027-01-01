@@ -76,6 +76,7 @@ class Job:
     forced: Callable[[], None] = lambda: None  # FORCE wykonany
     progress: Callable[..., None] = lambda **_: None  # (stage, thinking, ops)
     session: Callable[[str], None] = lambda sid: None
+    spawned: Callable[[int], None] = lambda pid: None
 
 
 @dataclass

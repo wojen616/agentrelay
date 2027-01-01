@@ -48,6 +48,7 @@ class Request:
     approve: Callable[[str, dict], Awaitable[bool]] | None = None  # zgoda użytkownika na użycie narzędzia
     inbox: Any = None  # asyncio.Queue: wtrącenia (uuid, tekst) i FORCE (None, None); plan i Codex
     folder: str = ""  # folder projektu; pusty = folder roboczy z ustawień
+    spawned: Callable[[int], None] | None = None  # numer uruchomionego programu (sprzątanie po awarii)
     access: str = ""  # tryb pracy (chat | read | test | write); pusty: według ustawienia `tools.mode`
     mcp: Any = None  # narzędzia aplikacji dla modelu (serwer MCP `sdk`): `name` i `handle(wiadomość)`; obsługuje je tylko plan
 

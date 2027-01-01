@@ -163,7 +163,7 @@ def test_exhausted_limit_and_timeout(work):
     assert failed["error"]["kind"] == "rate_limit" and not work.calls("turn/start")
     work.limits(5)
     (work.bin / "review_hold").touch()
-    work.cfg.set("codex.task_timeout", 60)
+    work.cfg.set("tasks.timeout", 60)
     original, review.asyncio.wait_for = review.asyncio.wait_for, lambda job, seconds: original(job, 1 if seconds == 60 else seconds)
     try:
         assert work.run(cid)["error"]["kind"] == "timeout"

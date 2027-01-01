@@ -23,7 +23,7 @@ from . import context, isolation, usage
 from .client import CodexError
 from .runner import Policy, State, failure
 from .snapshots import Shadow, Unavailable, is_secret, root_of
-from .tasks import text_item
+from .adapter import text_item
 
 if TYPE_CHECKING:
     from .service import CodexService
@@ -383,7 +383,7 @@ class Reviews:
                 state.thread_id, _ = await self.service.runner.open_thread(None, policy)
                 await self.service.runner.run(state, [text_item(prompt)], policy, changed)
 
-            seconds = float(config["codex.task_timeout"])
+            seconds = float(config["tasks.timeout"])
             try:
                 await asyncio.wait_for(work(), seconds)
             except asyncio.TimeoutError:

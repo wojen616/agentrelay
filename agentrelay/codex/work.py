@@ -1,7 +1,7 @@
 """Zadania Workera w rozmowie. Rozmowa trwa dalej niż zadanie: każde zlecenie zostawia w niej kartę (wiadomość
 `kind='task'`, `ref` = numer zadania), a po zakończeniu karta dostaje raport, który czytają Chat i następne zadania.
 
-Stan zadania (etap, zgody, instrukcje) żyje wyłącznie w `codex_tasks`; tutaj nie jest kopiowany.
+Stan zadania (etap, zgody, instrukcje) żyje wyłącznie w `tasks`; tutaj nie jest kopiowany.
 """
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ class Work:
 
     def recover(self) -> None:
         """Po zamknięciu aplikacji zadania w toku są nieudane: ich karty też mają to mówić."""
-        rows = self.store._all("""SELECT DISTINCT m.ref FROM messages m JOIN codex_tasks t ON t.id=m.ref
+        rows = self.store._all("""SELECT DISTINCT m.ref FROM messages m JOIN tasks t ON t.id=m.ref
                                   WHERE m.kind='task' AND m.text=''""")
         for row in rows:
             self.sync(row["ref"])

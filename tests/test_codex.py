@@ -66,7 +66,7 @@ def codex(env, tmp_path, monkeypatch):  # noqa: F811
         service.engine.send(cid, text, list(files))
         return cid, idle(cid)[-1]
 
-    def finished(tid, statuses=("completed", "failed", "cancelled", "blocked")):
+    def finished(tid, statuses=("completed", "failed", "cancelled", "blocked", "disconnected", "interrupted")):
         return until(lambda: (t := service.db.task(tid))["status"] in statuses and t, f"zadanie: {service.db.task(tid)}")
 
     env.__dict__.update(service=service, start=start, calls=calls, limits=limits, reply=chat_reply, finished=finished, chats=chats, idle=idle,
@@ -279,7 +279,7 @@ def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
     from agentrelay.core import db
     from agentrelay.core.store import Store
     every = db.MIGRATIONS
-    monkeypatch.setattr(db, "MIGRATIONS", every[:-6])  # bez przenosin do wspólnej historii i nowszych
+    monkeypatch.setattr(db, "MIGRATIONS", every[:-7])  # bez przenosin do wspólnej historii i nowszych
     old = Store(tmp_path)
     with old.tx() as con:
         con.execute("""INSERT INTO codex_chats(id,kind,title,thread_id,created_at,updated_at,prompt,draft,tokens)
@@ -378,7 +378,7 @@ def test_permissions_by_autonomy(tmp_path):
 
 
 def test_manual_approval_and_rejection(codex):
-    codex.cfg.set("codex.autonomy", "manual")
+    codex.cfg.set("tasks.autonomy", "manual")
     service = codex.start()
     first = service.tasks.create("a", {"goal": "a"}, "claude")
     second = service.tasks.create("b", {"goal": "b"}, "claude")
@@ -399,6 +399,7 @@ def test_runtime_approval_needs_the_user(codex, tmp_path):
 
 def test_workers_priority_cancel_dependencies_and_chat(codex):
     service = codex.start()
+    codex.cfg.set("tasks.workers", 1)
     slow = service.tasks.create("wolne", {"goal": "WOLNO"})
     codex.finished(slow["id"], ("running",))
     low = service.tasks.create("niskie", {"goal": "niskie"}, priority=-1)
@@ -477,7 +478,7 @@ def test_running_task_reserves_files_for_claude(codex, tmp_path):
     until(lambda: service.db.task(task["id"])["worktree"], "brak drzewa")
     assert service.tasks.reserved(str(folder / "a.txt")) == "Rezerwacja" and service.tasks.reserved(str(folder / "inny")) == ""
     second = service.tasks.create("drugie", {"goal": "x", "cwd": str(folder), "operation": "write", "files": ["a.txt"]})
-    codex.cfg.set("codex.workers", 2)
+    codex.cfg.set("tasks.workers", 2)
     service.tasks.kick()
     until(lambda: service.db.task(second["id"])["stage"] == "files", "drugie zadanie nie czeka na pliki")
     service.tasks.cancel(task["id"])

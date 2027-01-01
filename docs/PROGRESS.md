@@ -7,7 +7,7 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - [x] 2. Rebranding, ścieżki, instalacja, migracja (testy: komplet 32 grup + test_migration, test_install)
 - [x] 3. Adaptery dostawców i wykrywanie możliwości (testy: 337 jednostkowych)
 - [x] 4. Role, profile, uprawnienia, wspólny kontekst (interfejs w etapie 7; testy: test_roles)
-- [ ] 5. Task Manager niezależny od dostawcy
+- [x] 5. Task Manager niezależny od dostawcy (testy: komplet 32 grup, 356 jednostkowych, test_tasks)
 - [ ] 6. Zdarzenia, wyniki, artefakty, konsultant
 - [ ] 7. UI, Task Center, ustawienia, powiadomienia, usunięcie obsługi pada
 - [ ] 8. Projekty i współpraca agentów
@@ -51,3 +51,10 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - `core/roles.py`: 8 ról wbudowanych i własne; `provider` pusty = automatycznie; profile; nadpisania projektu (`projects.roles`, migracja 14).
 - Konsultant: domyślny model nowych rozmów i instrukcje roli. Uprawnienia rozmowy (`params.access`) są niezależne od modelu.
 - `core/context.py`: historia ponad budżet (`context.budget`, 60 tys. tokenów) dostaje deterministyczny skrót najstarszych tur; granica przesuwa się skokami co 8.
+
+### Etap 5
+- `tasks/manager.py` i `tasks/store.py` (tabela `tasks`): jedna kolejka dla wszystkich dostawców; dostawcę wybiera rola albo zlecający.
+- Nowe stany: `paused` (tylko zadanie czekające w kolejce), `starting`, `input` (pytanie do użytkownika), `interrupted`, `disconnected`. Wynik ma ocenę `outcome` (success/partial/failed/unknown) niezależną od zakończenia procesu.
+- Po restarcie osierocony proces zadania jest kończony tylko przy zgodnym numerze i czasie startu.
+- Fallback (`tasks.fallback`) domyślnie wyłączony, najwyżej raz na zadanie; łańcuch przekazań ograniczony do 4.
+- Testy: `tests/conftest.py` izoluje XDG dla każdego testu. Wcześniej `test_tasks.py` zapisał dane testowe w prawdziwych `~/.config|.local/share|.cache/agentrelay`; usunięte po sprawdzeniu, że były tam tylko dane z testów.

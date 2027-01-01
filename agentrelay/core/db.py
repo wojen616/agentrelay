@@ -206,6 +206,22 @@ CREATE TABLE memory_cleared(scope TEXT PRIMARY KEY, at REAL NOT NULL);
 """, """
 -- Role (dostawca, model, wysiłek, instrukcje) ustawione tylko dla projektu; JSON jak w ustawieniu `roles`.
 ALTER TABLE projects ADD COLUMN roles TEXT NOT NULL DEFAULT '{}';
+""", """
+-- Zadania należą do aplikacji, nie do Codexa: każde ma dostawcę i rolę.
+ALTER TABLE codex_tasks RENAME TO tasks;
+ALTER TABLE tasks ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex';
+ALTER TABLE tasks ADD COLUMN role TEXT NOT NULL DEFAULT 'worker';
+ALTER TABLE tasks ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+-- outcome: success | partial | failed | unknown; samo zakończenie nie oznacza sukcesu. question: na co czeka.
+ALTER TABLE tasks ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN question TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN heartbeat REAL;
+ALTER TABLE tasks ADD COLUMN seen INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN pid TEXT NOT NULL DEFAULT '';
+-- group_id: porównanie modeli; parent_id: przekazanie, przegląd i poprawki.
+ALTER TABLE tasks ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN parent_id TEXT NOT NULL DEFAULT '';
+UPDATE tasks SET seen=1, outcome=CASE WHEN status='completed' THEN 'success' ELSE '' END;
 """]
 
 

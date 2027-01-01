@@ -136,6 +136,8 @@ class CodexAdapter(Adapter):
                 if not extra and not forced:
                     break
                 await turn([*([text_item(FORCE_NOTE)] if forced else []), *([instructed(extra)] if extra else [])], extra)
+        except CodexError as exc:
+            state.status, state.error = "error", failure(exc)
         finally:
             out.status = "stopped" if state.status == "streaming" else state.status
             out.text, out.thinking, out.ops = state.text, state.thinking, list(state.ops.values())

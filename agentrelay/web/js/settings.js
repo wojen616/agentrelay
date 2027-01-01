@@ -228,12 +228,12 @@ function codexPage() {
     numeric("codex.reserve_percent", tr("codex.reserve"), 0, 90, tr("codex.reserve_hint")),
     heading(tr("codex.delegation")),
     toggle("codex.delegation", tr("codex.delegation_on"), tr("codex.delegation_hint")),
-    pick("codex.autonomy", tr("codex.autonomy"), [["manual", tr("codex.manual")], ["semi", tr("codex.semi")], ["autonomous", tr("codex.autonomous")]], tr(`codex.autonomy_hint_${setting("codex.autonomy")}`)),
-    numeric("codex.workers", tr("codex.workers"), 1, 4),
-    numeric("codex.task_timeout", tr("codex.timeout"), 60, 14400),
-    pick("codex.context", tr("codex.context_policy"), [["minimal", tr("codex.context_minimal")], ["project", tr("codex.context_project")]], tr("codex.context_hint")),
-    pick("codex.isolation", tr("codex.isolation"), [["worktree", tr("codex.isolation_worktree")], ["shared", tr("codex.isolation_shared")]], tr("codex.isolation_hint")),
-    toggle("codex.git", tr("codex.git"), tr("codex.git_hint")),
+    pick("tasks.autonomy", tr("codex.autonomy"), [["manual", tr("codex.manual")], ["semi", tr("codex.semi")], ["autonomous", tr("codex.autonomous")]], tr(`codex.autonomy_hint_${setting("tasks.autonomy")}`)),
+    numeric("tasks.workers", tr("codex.workers"), 1, 4),
+    numeric("tasks.timeout", tr("codex.timeout"), 60, 14400),
+    pick("tasks.context", tr("codex.context_policy"), [["minimal", tr("codex.context_minimal")], ["project", tr("codex.context_project")]], tr("codex.context_hint")),
+    pick("tasks.isolation", tr("codex.isolation"), [["worktree", tr("codex.isolation_worktree")], ["shared", tr("codex.isolation_shared")]], tr("codex.isolation_hint")),
+    toggle("tasks.git", tr("codex.git"), tr("codex.git_hint")),
   ];
 }
 

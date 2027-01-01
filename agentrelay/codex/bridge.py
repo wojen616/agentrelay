@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..tasks.store import DONE
 from .. import __version__
 from ..i18n import tr
 from . import context, isolation, usage
@@ -114,7 +115,7 @@ class Bridge:
         if s.active_module and s.usage_data["updated"] < s.now() - 60:
             await s.refresh_usage()
         data = s.usage_data
-        return {"available": s.active_module, "autonomy": s.config["codex.autonomy"], "max_parallel": s.config["codex.workers"],
+        return {"available": s.active_module, "autonomy": s.config["tasks.autonomy"], "max_parallel": s.config["tasks.workers"],
                 "paused": s.tasks.paused, "limits_known": data["available"], "limit_exhausted": usage.exhausted(data),
                 "windows": [{"minutes": w["minutes"], "used_percent": w["used"], "resets_at": w["resets"]} for w in data["windows"]],
                 "reserve_percent_for_user": s.config["codex.reserve_percent"], "unfinished": [brief(t) for t in s.unfinished()]}
@@ -142,7 +143,7 @@ class Bridge:
         task = self.service.tasks.create(title, {
             "goal": goal, "kind": kind, "operation": operation, "description": description, "context": context, "cwd": folder, "files": files,
             "constraints": constraints, "criteria": criteria, "output": output_format, "timeout": timeout_seconds, "depends": depends_on},
-            "claude", priority, self.conversation, roots, project_id)
+            "claude", priority, self.conversation, roots, project_id, provider="codex")
         self.delegated += 1
         note = tr("codex.tool_waiting_user") if task["status"] == "approval" else tr("codex.tool_queued")
         return {**brief(task), "note": note}
@@ -157,7 +158,7 @@ class Bridge:
         out = brief(task)
         if task["result"]:
             out["result"] = task["result"]
-        if task["status"] in ("completed", "failed", "blocked", "cancelled"):
+        if task["status"] in DONE:
             self.service.fetched(task)
         return out
 
@@ -179,7 +180,7 @@ class Bridge:
             raise ValueError(tr("codex.not_clean", conflicts=", ".join(state["conflicts"]) or "-", outside=", ".join(state["outside"]) or "-"))
         task = self.service.db.task(task_id)
         roots = self._defaults()[1]
-        trusted = self.service.config["codex.autonomy"] == "autonomous" and any(Path(task["repo"]).is_relative_to(r) or Path(r).is_relative_to(task["repo"]) for r in roots)
+        trusted = self.service.config["tasks.autonomy"] == "autonomous" and any(Path(task["repo"]).is_relative_to(r) or Path(r).is_relative_to(task["repo"]) for r in roots)
         tasks = self.service.tasks
         if not trusted and task_id not in tasks.full:
             detail = "\n".join([task["repo"], state["stat"], *(f"{f['status']} {f['path']}" for f in state["files"])])

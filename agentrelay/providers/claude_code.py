@@ -247,6 +247,8 @@ class ClaudeCodeProvider(Provider):
         process = await asyncio.create_subprocess_exec(
             *self.command(program, request), cwd=folder, env=environment(CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(request.max_tokens)),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=LINE_LIMIT, start_new_session=True)
+        if request.spawned:
+            request.spawned(process.pid)
 
         async def feed() -> None:
             try:

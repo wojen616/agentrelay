@@ -332,7 +332,7 @@ class CodexEngine(Engine):
         if conv["project_id"]:
             project = store.project(conv["project_id"])
             folder = project["folder"]
-            if self.config["codex.context"] == "project":
+            if self.config["tasks.context"] == "project":
                 developer += [context.clip(project["instructions"]),
                               project["context"] and f"Kontekst projektu „{project['name']}”:\n{context.clip(project['context'])}"]
                 files = project["files"]

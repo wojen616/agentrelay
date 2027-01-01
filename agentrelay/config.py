@@ -93,6 +93,10 @@ PAD_DEFAULT = {
     "start": "send", "select": "sidebar", "l3": "new", "r3": "screenshot",
 }
 
+# Dawne nazwy ustawień: zadania przestały być sprawą samego Codexa. Wartości użytkownika zostają.
+RENAMED = {"codex.workers": "tasks.workers", "codex.autonomy": "tasks.autonomy", "codex.isolation": "tasks.isolation",
+           "codex.context": "tasks.context", "codex.git": "tasks.git", "codex.task_timeout": "tasks.timeout"}
+
 SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.theme": ("dark", _choice("dark", "midnight", "light", "system")),
     "appearance.font_size": (15, _num(11, 26)),
@@ -151,6 +155,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "roles.profile": ("", _str(60)),
     "profiles": ({}, roles.valid_profiles),
     "context.budget": (60_000, _num(4000, 600_000)),  # przybliżone tokeny historii wysyłanej z wiadomością
+    "tasks.fallback": ("", _str(30)),  # dostawca przejmujący zadanie po wyczerpaniu limitu; pusty: wyłączone
     "codex.enabled": (True, _bool),
     "codex.autodetect": (True, _bool),
     "codex.path": ("", _path),  # ścieżki ustawia tylko natywny dialog, nigdy strona
@@ -163,7 +168,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "codex.docked": (False, _bool),
     "codex.compact": (False, _bool),
     "codex.sidebar": (True, _bool),
-    "codex.panel": (False, _bool),  # prawy panel kontekstu (nazwa `codex.context` to polityka wysyłanego kontekstu)
+    "codex.panel": (False, _bool),  # prawy panel kontekstu (nazwa `tasks.context` to polityka wysyłanego kontekstu)
     "codex.threads_open": (False, _bool),
     "codex.threads_scope": ("project", _choice("project", "all")),
     "codex.history": ({"filter": "all", "project": None, "closed": [], "collapsed": False}, _history),
@@ -176,13 +181,13 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "codex.notify": (True, _bool),
     "codex.warn_percent": (80, _num(10, 99)),
     "codex.reserve_percent": (20, _num(0, 90)),
-    "codex.workers": (1, _num(1, 4)),
-    "codex.autonomy": ("semi", _choice("manual", "semi", "autonomous")),
+    "tasks.workers": (2, _num(1, 8)),
+    "tasks.autonomy": ("semi", _choice("manual", "semi", "autonomous")),
     "codex.delegation": (True, _bool),  # czy Claude w ogóle dostaje narzędzia Codexa
-    "codex.context": ("project", _choice("minimal", "project")),
-    "codex.isolation": ("worktree", _choice("worktree", "shared")),
-    "codex.git": (True, _bool),
-    "codex.task_timeout": (1200, _num(60, 14400)),
+    "tasks.context": ("project", _choice("minimal", "project")),
+    "tasks.isolation": ("worktree", _choice("worktree", "shared")),
+    "tasks.git": (True, _bool),
+    "tasks.timeout": (1200, _num(60, 14400)),
 }
 
 
@@ -207,6 +212,9 @@ class Config:
             except OSError:
                 pass
             return
+        for old, new in RENAMED.items():
+            if old in raw:
+                raw.setdefault(new, raw.pop(old))
         for key, value in raw.items():
             if key in SPEC and SPEC[key][1](value):
                 self._values[key] = value

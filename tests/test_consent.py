@@ -68,7 +68,7 @@ def test_single_consent_asks_again_and_reject_refuses(codex, tmp_path):  # noqa:
 
 def test_consent_belongs_to_one_task_and_can_be_revoked(codex, tmp_path):  # noqa: F811
     service = codex.start()
-    codex.cfg.set("codex.workers", 3)
+    codex.cfg.set("tasks.workers", 3)
     one = start_task(codex, "BEZSTERU CZEKAJ:dalej", tmp_path, description="1")
     service.tasks.allow_all(one)
     other = start_task(codex, "ZGODA", tmp_path, description="2")
@@ -105,7 +105,7 @@ def test_parallel_requests_of_one_task_do_not_hang(codex, tmp_path):  # noqa: F8
 
 def test_consent_given_before_start_and_dropped_on_retry(codex, tmp_path):  # noqa: F811
     service = codex.start()
-    codex.cfg.set("codex.autonomy", "manual")
+    codex.cfg.set("tasks.autonomy", "manual")
     task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "read"}, "claude")
     assert task["status"] == "approval"
     service.tasks.approve(task["id"], everything=True)
@@ -231,7 +231,7 @@ def test_instructions_wait_for_start_and_are_marked_when_stopped(codex, tmp_path
 
 def test_parallel_tasks_keep_their_own_instructions_and_consent(codex, tmp_path):  # noqa: F811
     service = codex.start()
-    codex.cfg.set("codex.workers", 3)
+    codex.cfg.set("tasks.workers", 3)
     ids = [start_task(codex, f"CZEKAJ:wszystkie ZGODA {n}", tmp_path, description=str(n)) for n in range(3)]
     for tid in ids:
         asking(codex, tid)

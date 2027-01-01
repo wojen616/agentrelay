@@ -260,7 +260,8 @@ def thread_states(s: Scope, rows: list[dict]) -> list[dict]:
 
 STATES = ("working", "asking", "error", "paused", "unread")
 ATTENTION_STATES = {"question": "asking", "interrupted": "asking", "unfinished": "asking", "error": "error", "unread": "unread"}
-TASK_STATES = {"running": "working", "approval": "asking", "queued": "paused", "rate_limited": "paused"}
+TASK_STATES = {"starting": "working", "running": "working", "approval": "asking", "input": "asking", "queued": "paused", "paused": "paused",
+               "rate_limited": "paused"}
 
 
 @shared("activity.get")

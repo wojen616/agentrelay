@@ -120,7 +120,7 @@ class ClaudeAdapter(Adapter):
         sent.update(i["id"] for i in extra)
         request = Request(model=self._task_model(job.model), turns=[Turn("user", prompt, job.attachments)],
                           system="\n\n".join(s for s in (job.instructions_text, RESULT_FORMAT) if s), effort=job.effort or "medium",
-                          folder=job.cwd, access=job.mode, approve=approve, inbox=inbox)
+                          folder=job.cwd, access=job.mode, approve=approve, inbox=inbox, spawned=job.spawned)
         steering = asyncio.create_task(steer())
 
         async def run() -> None:

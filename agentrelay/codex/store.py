@@ -7,16 +7,14 @@ from typing import Any
 
 from ..core.store import Store, auto_title, new_id
 from ..i18n import tr
+from ..tasks.store import TASK_FIELDS, UNFINISHED, TaskStore
 
 JSON_FIELDS = {"ops": list, "error": None, "usage": None, "attachments": list, "draft": dict, "tokens": None, "spec": dict, "result": None, "instructions": list}
 CHAT_FIELDS = {"title", "thread_id", "project_id", "cwd", "model", "effort", "pinned", "draft", "prompt", "tokens", "kind"}
 MESSAGE_FIELDS = {"turn_id", "text", "thinking", "ops", "status", "error", "model", "effort", "usage"}
-TASK_FIELDS = {"status", "stage", "sent", "result", "error", "chat_id", "repo", "worktree", "branch", "base", "integration",
-               "model", "usage", "attempts", "delivered", "resume_at", "started_at", "finished_at", "priority", "spec", "instructions"}
-UNFINISHED = ("queued", "running", "approval", "rate_limited")
 
 
-class CodexStore:
+class CodexStore(TaskStore):
     def __init__(self, store: Store):
         self.store = store
 
@@ -40,13 +38,15 @@ class CodexStore:
             con.execute(f"UPDATE {table} SET {','.join(k + '=?' for k in changes)}{extra} WHERE id=?", [*self._dump(changes), rid])
 
     def recover(self) -> None:
-        """Po zamknięciu lub awarii: odpowiedzi w toku są przerwane, a zadania w toku nieudane (można je ponowić)."""
+        """Po zamknięciu lub awarii: odpowiedzi i zadania w toku są przerwane (zadanie można ponowić).
+        Zadanie czekające na zgodę przed startem czeka dalej; to, które pytało w trakcie, też zostało przerwane."""
         with self.store.tx() as con:
             con.execute("UPDATE codex_messages SET status='interrupted' WHERE status='streaming'")
-            for row in con.execute("SELECT id, instructions FROM codex_tasks WHERE status='running' AND instructions IS NOT NULL").fetchall():
+            lost = "status IN ('starting','running') OR status='approval' AND started_at IS NOT NULL"
+            for row in con.execute(f"SELECT id, instructions FROM tasks WHERE ({lost}) AND instructions IS NOT NULL").fetchall():
                 items = [{**i, "status": "dropped" if i["status"] == "waiting" else i["status"]} for i in json.loads(row["instructions"])]
-                con.execute("UPDATE codex_tasks SET instructions=? WHERE id=?", (json.dumps(items, ensure_ascii=False), row["id"]))
-            con.execute("UPDATE codex_tasks SET status='failed', stage='', error=?, finished_at=? WHERE status='running'",
+                con.execute("UPDATE tasks SET instructions=? WHERE id=?", (json.dumps(items, ensure_ascii=False), row["id"]))
+            con.execute(f"UPDATE tasks SET status='interrupted', error=?, finished_at=? WHERE {lost}",
                         (json.dumps({"kind": "restart", "message": tr("codex.task_restart")}, ensure_ascii=False), time.time()))
 
     # ---- sesje robocze zadań -----------------------------------------------------
@@ -114,25 +114,3 @@ class CodexStore:
     def delete_prompt(self, pid: str) -> None:
         with self.store.tx() as con:
             con.execute("DELETE FROM codex_prompts WHERE id=?", (pid,))
-
-    # ---- zadania ---------------------------------------------------------------
-    def create_task(self, title: str, spec: dict, status: str, source: str, priority: int = 0, conversation_id: str | None = None) -> dict:
-        tid = new_id()[:12]
-        with self.store.tx() as con:
-            con.execute("INSERT INTO codex_tasks(id,title,spec,status,source,priority,conversation_id,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                        (tid, title[:120], json.dumps(spec, ensure_ascii=False), status, source, priority, conversation_id, time.time()))
-        return self.task(tid)
-
-    def task(self, tid: str) -> dict:
-        row = self._load(self.store._one("SELECT * FROM codex_tasks WHERE id=?", tid))
-        if not row:
-            raise KeyError(tr("codex.no_task"))
-        return row
-
-    def tasks(self, statuses: tuple[str, ...] = (), limit: int = 200) -> list[dict]:
-        where = f"WHERE status IN ({','.join('?' * len(statuses))})" if statuses else ""
-        return [self._load(r) for r in self.store._all(f"SELECT * FROM codex_tasks {where} ORDER BY created_at DESC, rowid DESC LIMIT ?", *statuses, limit)]
-
-    def update_task(self, tid: str, **changes: Any) -> dict:
-        self._update("codex_tasks", TASK_FIELDS, tid, changes)
-        return self.task(tid)

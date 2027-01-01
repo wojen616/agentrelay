@@ -17,8 +17,9 @@ from .client import AppServer, CodexError
 from .engine import CodexEngine
 from .review import Reviews
 from .runner import Runner, failure
-from .store import UNFINISHED, CodexStore
-from .tasks import Tasks
+from ..tasks.manager import Tasks
+from ..tasks.store import ERRORS, UNFINISHED
+from .store import CodexStore
 from .work import Work
 
 if TYPE_CHECKING:
@@ -70,16 +71,52 @@ class CodexService:
             "err_auth" if self.info["auth"] != "ready" else "err_no_server"
         raise ValueError(tr(f"codex.{key}"))
 
+    # ---- dostawcy i role dla menedżera zadań ---------------------------------------
+    def adapter_for(self, pid: str):
+        adapters = getattr(self.app, "adapters", None)
+        if adapters is not None:
+            return adapters[pid]
+        if pid != "codex":
+            raise KeyError(pid)
+        return self.adapter
+
+    def assignment(self, role: str, project_id: str | None, provider: str) -> tuple:
+        """(adapter, instrukcje) dla roli; bez menedżera ról (testy modułu) pracuje Codex."""
+        roles = getattr(self.app, "roles", None)
+        if roles is None:
+            return self.adapter, ""
+        instructions = roles.entry(role, project_id)["instructions"]
+        if provider:
+            return self.adapter_for(provider), instructions
+        return roles.resolve(role, project_id, capability="tasks").adapter, instructions
+
+    def role_entry(self, role: str, project_id: str | None) -> dict:
+        roles = getattr(self.app, "roles", None)
+        return roles.entry(role, project_id) if roles is not None else {}
+
+    def explain_unavailable(self, adapter) -> None:
+        if adapter.id == "codex":
+            self.require_active()
+        raise ValueError(tr("role.not_ready", role=tr("role.worker"), provider=adapter.name, detail=adapter.status().detail))
+
+    def event(self, kind: str, tid: str, data: dict | None = None, key: str = "") -> None:
+        events = getattr(self.app, "events", None)
+        if events is not None:
+            events.publish(kind, tid, data, key)
+
     # ---- cykl życia -----------------------------------------------------------
     def start(self) -> None:
         self.db.recover()
+        self.tasks.recover()
         self.reviews.recover()
         self.work.recover()
         self.engine.attach_store()
 
+        self.tasks.start()
+
         async def poll() -> None:
             await self.redetect()
-            self.tasks.start()
+            self.tasks.kick()
             while True:
                 await asyncio.sleep(float(self.config["codex.refresh_seconds"]))
                 wanted = self.app.windows.any_visible() or self.tasks.running or self.db.tasks(UNFINISHED, 1)
@@ -108,7 +145,8 @@ class CodexService:
         if changed & ACTIVE_SETTINGS:
             if not self.config["codex.enabled"]:
                 for tid in list(self.tasks.running):
-                    self.tasks.cancel(tid)
+                    if self.db.task(tid)["provider"] == "codex":
+                        self.tasks.cancel(tid)
                 self.reviews.cancel_all()
                 for cid in self.engine.active():
                     self.engine.stop(cid)
@@ -215,26 +253,30 @@ class CodexService:
         self.work.sync(task["id"])
         cid = task["conversation_id"]
         if self.work.conversation(cid):  # zlecone z rozmowy z Codexem: wynik jest już na jej karcie
-            if not self.closing and task["status"] in ("failed", "blocked"):
+            if not self.closing and task["status"] in ERRORS:
                 self.app.store.mark_error(cid)
             elif not self.closing and task["status"] == "completed" and cid != self.current:
                 self.app.store.mark_unread(cid)
             self.emit("activity_changed", {}, "codex")
             return
-        if cid and task["status"] in ("failed", "blocked") and not self.closing:
+        if cid and task["status"] in ERRORS and not self.closing:
             self.mark_chat(cid, "error")
-        elif cid and task["status"] == "completed" and not self.closing and not getattr(self.app, "watched_chat", lambda _: False)(cid):
+        elif cid and task["status"] in ("completed", "input") and not self.closing and not getattr(self.app, "watched_chat", lambda _: False)(cid):
             self.mark_chat(cid, "unread")
         if not cid or task["delivered"] or task["status"] == "cancelled" or self.closing:
             return
-        body = (task["result"] or {}).get("summary") or (task["error"] or {}).get("message") or ""
-        parts = [tr(f"codex.report_{'done' if task['status'] == 'completed' else 'failed'}", title=task["title"], id=task["id"]), body]
+        asks = task["status"] == "input"
+        body = task["question"] if asks else (task["result"] or {}).get("summary") or (task["error"] or {}).get("message") or ""
+        kind = "input" if asks else "done" if task["status"] == "completed" else "failed"
+        who = self.tasks.adapter_for(task["provider"]).name
+        parts = [tr(f"task.report_{kind}", title=task["title"], id=task["id"], who=who), body]
         if task["integration"] == "pending":
             parts.append(tr("codex.report_pending"))
         engine = self.app.engine
         with engine._posting:
             engine.reports.setdefault(cid, []).append((task["id"], "\n\n".join(p for p in parts if p), "codex"))
-        self.db.update_task(task["id"], delivered=1)
+        if not asks:  # po odpowiedzi przyjdzie jeszcze właściwy wynik
+            self.db.update_task(task["id"], delivered=1)
         try:
             engine._post_reports(cid)
         except KeyError:  # rozmowę usunięto

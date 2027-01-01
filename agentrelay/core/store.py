@@ -209,8 +209,8 @@ class Store:
 
     def chat_tasks(self) -> list[dict]:
         """Niezakończone zadania Workera zlecone z rozmów tego modułu."""
-        return self._all("""SELECT t.status,c.id,c.thread_of FROM codex_tasks t JOIN conversations c ON c.id=t.conversation_id
-            WHERE c.module=? AND t.status IN ('queued','running','approval','rate_limited')""", self.module)
+        return self._all("""SELECT t.status,c.id,c.thread_of FROM tasks t JOIN conversations c ON c.id=t.conversation_id
+            WHERE c.module=? AND t.status IN ('queued','paused','starting','running','approval','input','rate_limited')""", self.module)
 
     def user_turns(self, cid: str) -> int:
         return self._one("SELECT count(*) AS n FROM messages WHERE conversation_id=? AND role='user' AND kind='normal'", cid)["n"]
@@ -518,7 +518,7 @@ class Store:
         # Załączniki rozmów z Codexem: w wiadomościach i w szkicach.
         used |= {a for m in self._all("SELECT attachments FROM codex_messages") for a in json.loads(m["attachments"])}
         used |= {a for c in self._all("SELECT draft FROM codex_chats") for a in json.loads(c["draft"]).get("attachments", [])}
-        used |= {a for t in self._all("SELECT spec FROM codex_tasks") for a in json.loads(t["spec"]).get("attachments", [])}
+        used |= {a for t in self._all("SELECT spec FROM tasks") for a in json.loads(t["spec"]).get("attachments", [])}
         rows = self._all("""SELECT * FROM attachments a WHERE created_at<? AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE attachment_id=a.id)
                             AND NOT EXISTS(SELECT 1 FROM project_files WHERE attachment_id=a.id)""", older_than)
         return [r for r in rows if r["id"] not in used]

@@ -273,7 +273,7 @@ def _worker(store: Store, chats: list[str], cleared: float) -> list[dict]:
                 found[m["ref"]] = m["created_at"]
     out = []
     for tid, at in sorted(found.items(), key=lambda item: item[1], reverse=True):
-        row = store._one("SELECT title,status,stage,result,error,integration,spec FROM codex_tasks WHERE id=?", tid)
+        row = store._one("SELECT title,status,stage,result,error,integration,spec FROM tasks WHERE id=?", tid)
         if not row:
             continue
         result = json.loads(row["result"] or "null") or {}
@@ -289,6 +289,7 @@ def _worker(store: Store, chats: list[str], cleared: float) -> list[dict]:
             parts.append({"pending": "zmiany czekają na przejrzenie, nie ma ich jeszcze w projekcie", "applied": "zmiany nałożone na projekt",
                           "discarded": "zmiany odrzucone przez użytkownika", "continued": "zmiany przejęło następne zadanie"}.get(row["integration"], ""))
         state = {"completed": "wykonano", "failed": "nieudane", "cancelled": "anulowane", "blocked": "zablokowane", "running": "w realizacji",
+                 "starting": "w realizacji", "input": "czeka na odpowiedź użytkownika", "paused": "wstrzymane", "interrupted": "przerwane", "disconnected": "utracono połączenie z wykonawcą",
                  "approval": "czeka na zgodę użytkownika"}.get(row["status"], "w kolejce")
         out.append({"id": f"W-{tid[:6]}", "group": "worker", "state": state, "at": at, "text": "; ".join(p for p in parts if p)})
     return out

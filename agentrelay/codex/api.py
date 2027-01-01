@@ -203,7 +203,8 @@ def memory_clear(app: App, id: str) -> None:
 def _summary(app: App, task: dict) -> dict:
     spec = task["spec"]
     return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
-                                     "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at")},
+                                     "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at", "provider", "role", "effort",
+                                     "outcome", "question", "heartbeat", "seen", "group_id", "parent_id")},
             "full_access": task["id"] in app.codex.tasks.full, "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
 
 
@@ -261,7 +262,8 @@ def handover_context(app: App, id: str, message: str = "") -> str:
 
 @rpc("codex.task_create")
 def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder: str = "", project_id: str | None = None,
-                conversation_id: str | None = None, source_chat: str | None = None, answer_to: str | None = None) -> dict:
+                conversation_id: str | None = None, source_chat: str | None = None, answer_to: str | None = None, role: str = "worker",
+                provider: str = "", model: str = "", effort: str = "") -> dict:
     """Katalog: `folder` (token z natywnego dialogu), katalog rozmowy `source_chat`, folder projektu, domyślny katalog modułu.
 
     Tę samą kolejność pokazuje przycisk folderu w edytorze. `source_chat` (rozmowa z Codexem) dostaje kartę zadania;
@@ -280,7 +282,8 @@ def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder
         cwd = app.store.project(project_id)["folder"]
     if not cwd and (spec.get("kind") not in ("consult", "plan") or spec.get("operation", "read") != "read"):
         cwd = app.config["codex.workdir"]
-    row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id)
+    row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id, role=role,
+                                 provider=provider, model=model, effort=effort)
     if chat:
         app.codex.work.link(source_chat, row["id"], answer_to)
     return _summary(app, row)
@@ -300,8 +303,8 @@ def task_preview(app: App, spec: dict, title: str = "", project_id: str | None =
     names = [a["name"] for a in _attachments(app, spec.get("attachments") or [])]
     spec = {**fields, "operation": spec.get("operation", "read"), "kind": spec.get("kind", "analyze"), "files": spec.get("files") or [],
             "attachment_names": names}
-    return context.build(title or fields["goal"][:60], spec, project, [], app.config["codex.context"],
-                         spec["operation"] != "read" and app.config["codex.isolation"] == "worktree")
+    return context.build(title or fields["goal"][:60], spec, project, [], app.config["tasks.context"],
+                         spec["operation"] != "read" and app.config["tasks.isolation"] == "worktree")
 
 
 @rpc("codex.task_approve")
