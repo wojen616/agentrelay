@@ -103,3 +103,16 @@ Task Center przy 10 000 zadań w historii, 8 działających i 17 w kolejce (limi
 - Próba z prawdziwymi dostawcami i instalacja w prawdziwej sesji.
 - Nawigacja do projektu z poziomu konsultanta, wirtualizacja długich list, sprzątanie starych artefaktów.
 - Licencja projektu.
+
+## Drugi code review (19 uwag)
+
+Wszystkie uwagi potwierdziły się w kodzie i zostały poprawione. Testy: `tests/test_review_round2.py`, krok o Recenzencie projektu w `tests/e2e_review.py`.
+
+Decyzje, które zmieniają zachowanie:
+- `<watek>` w czacie projektu tworzy zadanie także przy automatycznym Wykonawcy; `tasks.delegated = threads` przywraca wątki.
+- Pułapem zlecenia jest tryb rozmowy; w trybie automatycznym przy `tools.mode = off` każde zlecenie agenta czeka na zgodę.
+- Codex w Read i Test ma `approvalPolicy: never`; prośby są też odrzucane po stronie aplikacji.
+- Obca lub zmieniona baza w nowym miejscu zatrzymuje migrację komunikatem; obie bazy zostają.
+- Baza: kolumna `artifacts.attempt`; pliki wcześniejszych prób nie są kasowane (zajmują miejsce).
+
+Pomiar: stan zadań dla konsultanta bez narzędzi przy 10 000 zadań w historii (1000 w jego projekcie) i 25 niezakończonych: mediana 1,3 ms (same metody Pythona).

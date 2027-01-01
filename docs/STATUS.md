@@ -9,7 +9,7 @@ Po code review dodano `tests/test_review_fixes.py` (numery testów = numery uwag
 | # | Scenariusz | Jak sprawdzono |
 |---|---|---|
 | 1 | Claude konsultantem, Codex wykonawcą | automatycznie: `test_codex` (delegowanie przez MCP), `e2e_worker`; na atrapach |
-| 2 | Codex konsultantem, Claude wykonawcą | automatycznie: `test_results::test_codex_consultant_with_claude_worker`; atrapy |
+| 2 | Codex konsultantem, Claude wykonawcą | automatycznie: `test_review_round2::test_19_…` (wiadomość → odpowiedź atrapy Codexa ze znacznikiem → przypisany Wykonawca Claude → wynik w rozmowie), `test_results::test_codex_consultant_with_claude_worker`; tylko atrapy |
 | 3 | Jeden dostawca dla wszystkich ról | automatycznie: `test_roles` |
 | 4 | Zmiana modelu bez utraty historii | częściowo: `test_adapters` na testowych dostawcach; prawdziwej zmiany Claude ↔ Codex w jednej rozmowie nie sprawdzono |
 | 5 | Wykonawca w tle i dalsza rozmowa | automatycznie: `e2e_tasks` |
@@ -22,7 +22,7 @@ Po code review dodano `tests/test_review_fixes.py` (numery testów = numery uwag
 | 12 | Zmiana projektu w trakcie zadania | automatycznie: `test_results` (izolacja i adres wyniku) |
 | 13 | Stan po restarcie | automatycznie: `test_tasks`, `test_results`; restart symulowany w procesie |
 | 14 | Równoległe zadania | automatycznie: `test_tasks` (limit) |
-| 15 | Migracja z Claude Overlay | częściowo: `test_migration` (także baza schematu 13 i własny folder danych), `test_install` na danych testowych w tymczasowym HOME; kopii prawdziwych danych nie użyto |
+| 15 | Migracja z Claude Overlay | częściowo: `test_review_round2` (07, 08), `test_migration` (także baza schematu 13 i własny folder danych), `test_install` na danych testowych w tymczasowym HOME; kopii prawdziwych danych nie użyto |
 | 16 | Brak dostawcy | automatycznie: `test_tasks`, `test_roles`, `test_codex` |
 | 17 | 1920×1080 | automatycznie: `e2e_tasks` i grupa `1080p`; zrzuty w `docs/screenshots/` |
 | 18 | Skróty i integracja | automatycznie w KWin testowym; w prawdziwej sesji po instalacji nie sprawdzono |
