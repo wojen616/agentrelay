@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from harness import Harness  # noqa: E402
+from agentrelay.i18n import tr  # noqa: E402
 from fakes import FakeAdapter  # noqa: E402
 from PySide6.QtCore import QMimeData, QUrl  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
@@ -13,6 +14,7 @@ from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from agentrelay.providers.adapter import Outcome  # noqa: E402
 
 h = Harness("full")
+EFFORT_LOW = "Wysiłek: " + tr("effort.low")
 worker = FakeAdapter("drugi")
 worker.name = "Codex"
 h.app.adapters.register(worker)
@@ -88,10 +90,23 @@ def task_from_an_empty_chat_keeps_attachments_and_gets_the_result():
     h.app.windows.items["full"].send("harvest", h.app.desktop.harvest(mime))
     wait("document.querySelectorAll('main .composer .attachment:not(.loading)').length === 1", "załącznik")
     js("(() => { const t = document.querySelector('main .composer textarea'); t.value = 'Sprawdź notatkę'; t.dispatchEvent(new Event('input')) })()")
+    # Model, wysiłek i tryb wybrane jeszcze przed pierwszą wiadomością muszą przejść na rozmowę z zadaniem.
+    chosen = next(m for m in h.app.models if m["id"] != h.app.engine.default_model() and "low" in m["efforts"])
+    model = chosen["id"]
+
+    def pick(start):  # pozycja menu modelu i wysiłku, wybrana tak jak robi to użytkownik
+        js("document.querySelector('main .composer button.model').click()")
+        wait(f"[...document.querySelectorAll('button')].some(b => b.textContent.trim().startsWith({start!r}))", f"menu: {start}")
+        js(f"[...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith({start!r})).click()")
+    pick(chosen["name"])
+    pick(EFFORT_LOW)
+    js("(() => { const s = document.querySelector('main .composer select.access'); s.value = 'chat'; s.dispatchEvent(new Event('change')) })()")
     js("document.querySelector('main .composer .new-task').click()")
     wait("document.querySelectorAll('.dialog select').length >= 4", "formularz")
     press("Zleć zadanie", "document.querySelector('.dialog')")
     wait("document.querySelector('main .message .task-card')", "karta w nowej rozmowie")
+    conv = h.app.store.conversation(h.app.current)
+    assert (conv["model"], conv["params"].get("access"), conv["params"].get("effort")) == (model, "chat", "low"), conv
     assert js("document.querySelector('main .composer textarea').value") == ""
     assert not js("document.querySelector('main .composer .attachment')")
     h.until(lambda: h.app.codex.db.tasks(limit=1)[0]["status"] == "completed", "zadanie skończone")
@@ -99,6 +114,8 @@ def task_from_an_empty_chat_keeps_attachments_and_gets_the_result():
     assert task["conversation_id"] == h.app.current and len(task["spec"]["attachments"]) == 1
     wait("document.querySelector('main .messages').textContent.includes('Wizualizacja gotowa')", "wynik w tej rozmowie", 30)
     h.picture("zadanie-z-pustego-czatu")
+    js("(() => { const s = document.querySelector('main .composer select.access'); s.value = ''; s.dispatchEvent(new Event('change')) })()")
+    h.until(lambda: not h.app.store.conversation(h.app.current)["params"].get("access"), "przywrócony tryb")
 
 
 def task_from_the_composer_runs_in_the_background():

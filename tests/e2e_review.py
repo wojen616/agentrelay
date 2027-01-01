@@ -144,6 +144,13 @@ def project_reviewer_beats_the_global_one():
         h.app.emit("settings", h.app.config.all())
     assign("codex", "claude")
     wait("document.querySelector('.review-start')?.title.startsWith('Claude')", "przycisk od Recenzenta projektu")
+    menu = "[...document.querySelectorAll('.message.assistant [aria-label=\"Więcej\"]')].at(-1)"
+    asks = "document.body.textContent.includes('Poproś recenzenta o review')"
+    click_js = lambda code: js(f"{code}.click()")
+    click_js(menu)
+    wait(asks, "druga prośba o review w menu, choć Codex jest wyłączony")
+    js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+    wait(f"!{asks}", "menu zamknięte")
     assign("claude", "codex")
     wait("!document.querySelector('.review-start')", "projekt wskazuje niedostępnego recenzenta")
     assign("codex", "")
