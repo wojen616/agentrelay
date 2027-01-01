@@ -82,6 +82,7 @@ A thread is a side chat next to the main one. Open one with **Reply in thread** 
 - Main chat and thread can generate at the same time. Both can change files, so avoid giving them the same ones.
 - A thread closes itself and moves to **Done** when Claude finishes. **Reopen** brings it back.
 - A thread that needs you (a question, permission, an error, an interruption or the plan limit) stays open, is highlighted in the column and puts an orange dot on the threads button.
+- The switch above the column picks **Current project** (threads of the open chat) or **All**: threads of every chat and project, most recently active first, labelled with the project name. A thread you pick opens together with its chat. The choice is remembered, separately for the Claude and Codex windows.
 - When a thread you are not looking at finishes, fails or needs you, you also get a notification.
 
 ### Activity marks

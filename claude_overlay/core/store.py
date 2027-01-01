@@ -158,6 +158,16 @@ class Store:
             EXISTS(SELECT 1 FROM waits w WHERE w.conversation_id=c.id AND w.resume_at IS NOT NULL) AS waiting FROM conversations c
             JOIN messages m ON m.conversation_id=c.id AND m.kind!='continue' WHERE c.thread_of=? GROUP BY c.id ORDER BY c.created_at""", cid)
 
+    def all_threads(self) -> list[dict]:
+        """Wątki wszystkich rozmów modułu, od ostatnio aktywnych. Projekt bierzemy z czatu, z którego wątek wyrasta:
+        czat można przenieść po otwarciu wątku. Bez pustych wątków i bez czatów z archiwum."""
+        return self._all("""SELECT c.id,c.title,c.anchor_id,c.updated_at,c.done,c.attention,count(m.id) AS count,
+            EXISTS(SELECT 1 FROM waits w WHERE w.conversation_id=c.id AND w.resume_at IS NOT NULL) AS waiting,
+            p.id AS chat,p.title AS chat_title,p.project_id,j.name AS project FROM conversations c
+            JOIN conversations p ON p.id=c.thread_of LEFT JOIN projects j ON j.id=p.project_id
+            JOIN messages m ON m.conversation_id=c.id AND m.kind!='continue'
+            WHERE c.module=? AND p.archived=0 GROUP BY c.id ORDER BY c.updated_at DESC, c.created_at DESC""", self.module)
+
     def set_done(self, cid: str, done: bool) -> None:
         """Oznacza wątek jako zakończony lub przywraca go; daty rozmowy się nie zmieniają."""
         if not self.conversation(cid)["thread_of"]:

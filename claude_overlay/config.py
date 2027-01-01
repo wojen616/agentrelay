@@ -102,6 +102,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.sidebar_open": (True, _bool),
     "appearance.context_open": (False, _bool),
     "appearance.threads_open": (False, _bool),
+    "appearance.threads_scope": ("project", _choice("project", "all")),
     "appearance.history": ({"filter": "all", "project": None, "closed": []}, _history),
     "session.pending": (None, _pending),  # aktywna, niezapisana nowa rozmowa: jej projekt; ustawia aplikacja
     "overlay.opacity": (0.96, _num(0.3, 1.0)),
@@ -158,6 +159,7 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "codex.sidebar": (True, _bool),
     "codex.panel": (False, _bool),  # prawy panel kontekstu (nazwa `codex.context` to polityka wysyłanego kontekstu)
     "codex.threads_open": (False, _bool),
+    "codex.threads_scope": ("project", _choice("project", "all")),
     "codex.history": ({"filter": "all", "project": None, "closed": [], "collapsed": False}, _history),
     "codex.claude_panel": ({"open": False, "mode": "chat"}, _claude_panel),  # panel „Ask Codex” nad edytorem Claude
     "codex.can_look": (False, _bool),  # model sam prosi o zrzut ekranu; domyślnie nie, bo to nowe dane dla OpenAI

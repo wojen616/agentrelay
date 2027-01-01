@@ -62,6 +62,7 @@ Wątek to rozmowa poboczna obok głównego czatu. Otworzysz go przez **Odpowiedz
 - Główny czat i wątek mogą pracować jednocześnie. Oba mogą zmieniać pliki, więc nie dawaj im tych samych.
 - Gdy Claude skończy, wątek sam się zamyka i trafia do **Zakończonych**. **Otwórz ponownie** przywraca go.
 - Wątek, który czeka na ciebie (pytanie, zgoda, błąd, przerwanie lub limit planu), zostaje otwarty, jest wyróżniony w kolumnie i zapala pomarańczową kropkę na przycisku wątków.
+- Przełącznik nad kolumną wybiera **Bieżący projekt** (wątki otwartej rozmowy) albo **Wszystkie**: wątki ze wszystkich czatów i projektów, od ostatnio aktywnych, z nazwą projektu. Wybrany wątek otwiera się razem ze swoim czatem. Wybór jest zapamiętywany, osobno w oknie Claude i Codexa.
 - Gdy wątek, na który nie patrzysz, skończy, padnie albo czeka na ciebie, dostajesz też powiadomienie.
 
 ### Znaki aktywności

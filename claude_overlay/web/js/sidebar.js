@@ -72,6 +72,8 @@ export class Sidebar {
       this.tabs, this.list,
       h("div.sidebar-bottom", this.bottom(), h("button.ghost.grow", { type: "button", onclick: () => emit("open-settings") }, icon("settings"), tr("common.settings"))));
     for (const e of ["lists-ready", "chat", "activity", "activity-order"]) on(e, () => this.draw());
+    // Wątek z innego projektu, wybrany ze zbiorczej listy: widok projektu przechodzi razem z nim.
+    on("thread-project", (id) => { if (this.project && this.project !== id) this.show(id); });
   }
 
   async draw() {

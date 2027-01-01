@@ -18,6 +18,10 @@ one() { # nazwa, opcje sesji, skrypt i argumenty
 }
 unit() { PYTHONPATH=.:tests QT_QPA_PLATFORM=offscreen "$py" -m pytest tests -q -p no:cacheprovider > "$out/unit.txt" 2>&1; echo $? > "$out/unit.rc"; }
 x11() { QT_QPA_PLATFORM=xcb one "$@"; }
+restart() { # dwa uruchomienia aplikacji na tych samych danych
+  one "$1" "$2" "$3" first && mv "$out/$1.txt" "$out/$1.first" && if [ "$(cat "$out/$1.rc")" = 0 ]; then one "$1" "$2" "$3" restart; fi
+  cat "$out/$1.first" >> "$out/$1.txt"
+}
 jobs=(
   "unit"
   "one overlay-1 '-t 50' tests/e2e_overlay.py toggle chat drag_and_remember resize mini mini_asks_where pin_off to_full"
@@ -33,6 +37,7 @@ jobs=(
   "one plan '-t 40' tests/e2e_plan.py"
   "one kolejka '-t 90' tests/e2e_queue.py"
   "one watki '-t 90' tests/e2e_threads.py"
+  "restart zakres-watkow '-t 90' tests/e2e_thread_scope.py"
   "one wskazniki '-t 90' tests/e2e_activity.py"
   "one codex '-t 150' tests/e2e_codex.py"
   "one przekazywanie '-t 170' tests/e2e_handoff.py"

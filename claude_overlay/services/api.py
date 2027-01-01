@@ -150,9 +150,19 @@ def chat_open(s: Scope, id: str) -> dict:
 
 
 def threads(s: Scope, cid: str) -> list[dict]:
+    return thread_states(s, s.store.threads(cid))
+
+
+@shared("thread.all")
+def thread_all(s: Scope) -> list[dict]:
+    return thread_states(s, s.store.all_threads())
+
+
+def thread_states(s: Scope, rows: list[dict]) -> list[dict]:
+    """Dokłada do wątków to, co wie silnik i aplikacja, a czego nie ma w bazie."""
     active = set(s.engine.active())
     out = []
-    for t in s.store.threads(cid):
+    for t in rows:
         asking = bool(s.engine.pending(t["id"]))
         attention = "ask" if asking else "" if t["id"] in active else t["attention"]
         out.append({**t, "active": t["id"] in active, "asking": asking, "attention": attention, "unread": t["id"] in s.app.unread})

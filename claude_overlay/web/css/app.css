@@ -286,7 +286,9 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 .with-threads .threadlist { display: flex; }
 [data-mode="mini"] .threadlist { display: none; }
 [data-view="overlay"] .threadlist { width: clamp(180px, 38%, 240px); }
-.threadlist > .bar { min-height: calc(var(--control) + 12px); padding-left: 14px; }
+.threadlist > .bar { min-height: calc(var(--control) + 12px); flex-wrap: wrap; row-gap: 4px; padding-left: 14px; }
+.thread-scope { flex: 1 1 100%; min-width: 0; padding: 2px; border: 1px solid rgb(var(--line)); border-radius: 9px; }
+.thread-scope .tab { flex: 1 1 auto; min-width: 0; padding: 0 .25rem; font-size: .8em; line-height: 1.15; white-space: normal; }
 .threadlist .row { flex: none; min-height: var(--control); }
 .thread-new { margin: 0 6px 4px; width: auto; }
 .thread-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 0 6px 10px; }
@@ -295,6 +297,9 @@ pre.preview { margin: 0; padding: .8rem; max-height: 65vh; overflow: auto; borde
 .thread-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-row small { font-size: .8rem; color: var(--faint); }
 .thread-row .grow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-row .origin { display: flex; gap: .3em; min-width: 0; }
+.thread-row .origin .project { overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-weight: 400; }
+.thread-row .origin .state { flex: none; }
 .thread-row.current { background: rgb(var(--raised)); color: var(--text); }
 .thread-row.attention { background: color-mix(in srgb, var(--attention) 14%, transparent); color: var(--text); box-shadow: inset 3px 0 var(--attention); }
 .thread-row.attention .grow small, .thread-link small.attention { color: var(--attention); font-weight: 600; }
