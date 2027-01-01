@@ -53,6 +53,8 @@ async def script(job):
         image.save(str(Path(job.cwd) / "wykres.png"))
         (Path(job.cwd) / "raport.md").write_text("# Raport\n\nPięć słupków.")
         return result(artifacts=["wykres.png", "raport.md"])
+    if "POŁOWA" in job.prompt:
+        return result(outcome="partial", summary="Zrobiona połowa.")
     return result()
 
 
@@ -250,6 +252,68 @@ def project_has_its_own_roles():
     h.picture("role-projektu")
     h.input.key("esc")
     h.spin(.8)
+
+
+def role_bar_follows_the_project_of_the_open_chat():
+    app = h.app
+    app.roles.set("consultant", {"provider": "drugi"})
+    app.roles.set("worker", {"provider": "trzeci"})
+    chats = {}
+    for name, consultant, executor in (("Pierwszy", "trzeci", "drugi"), ("Drugi", "drugi", "drugi")):
+        project = app.store.save_project({"name": name})["id"]
+        app.store.save_project_roles(project, {"consultant": {"provider": consultant}, "worker": {"provider": executor}})
+        cid = app.store.create_conversation(project)["id"]
+        app.store.add_message(cid, "user", name)
+        chats[name] = (project, cid)
+    consultant = f"document.querySelector('.statusbar .roles select[aria-label=\"{tr('role.consultant')}\"]')"
+
+    def show(name, expected):
+        js(f"import('co://app/js/state.js').then(m => m.open('{chats[name][1]}'))")
+        wait(f"{consultant}?.value === '{expected}'", f"rola projektu {name}")
+    show("Pierwszy", "trzeci")
+    show("Drugi", "drugi")
+    show("Pierwszy", "trzeci")
+    before = dict(app.config["roles"])
+    js("document.querySelector('.statusbar .roles .swap').click()")
+    first, second = chats["Pierwszy"][0], chats["Drugi"][0]
+    h.until(lambda: app.store.project_roles(first)["consultant"]["provider"] == "drugi", "zamiana w projekcie")
+    wait(f"{consultant}?.value === 'drugi'", "pasek po zamianie")
+    h.until(lambda: app.store.conversation(chats["Pierwszy"][1])["model"] == "drugi:big", "model konsultanta projektu")
+    assert dict(app.config["roles"]) == before and app.store.project_roles(second)["consultant"]["provider"] == "drugi"
+    assert app.store.project_roles(first)["worker"]["provider"] == "trzeci"
+    h.picture("pasek-rol-projektu")
+
+
+def preview_is_confirmed_by_the_delegation():
+    js("document.querySelector('main .composer .new-task').click()")
+    wait("document.querySelectorAll('.dialog select').length >= 4", "formularz")
+    js("(() => { const t = document.querySelector('.dialog textarea'); t.value = 'Opisz projekt' })()")
+    press(tr("codex.preview"), "document.querySelector('.dialog')")
+    wait("document.querySelector('.dialog pre.sent:not([hidden])')?.textContent.includes('Opisz projekt')", "podgląd")
+    project = h.app.store.conversation(h.app.current)["project_id"]
+    h.app.store.save_project({"instructions": "NOWA REGUŁA"}, project)  # dochodzi po obejrzeniu
+    press("Zleć zadanie", "document.querySelector('.dialog')")
+    wait("document.querySelector('.dialog pre.sent').textContent.includes('NOWA REGUŁA')", "podgląd odświeżony przed wysłaniem")
+    assert not [t for t in h.app.codex.db.tasks() if t["spec"]["goal"] == "Opisz projekt"]
+    press("Zleć zadanie", "document.querySelector('.dialog')")
+    h.until(lambda: [t for t in h.app.codex.db.tasks() if t["spec"]["goal"] == "Opisz projekt"], "zlecone po ponownym potwierdzeniu")
+    wait("!document.querySelector('.dialog')", "formularz zamknięty")
+
+
+def earlier_attempts_stay_on_the_card():
+    h.app.roles.set("worker", {"provider": "drugi"})
+    cid = h.app.store.create_conversation()["id"]
+    h.app.store.add_message(cid, "user", "próby")
+    js(f"import('co://app/js/state.js').then(m => m.open('{cid}'))")
+    task = h.app.codex.tasks.create("Połówka", {"goal": "POŁOWA", "operation": "read"}, conversation_id=cid, card=True)
+    h.until(lambda: h.app.codex.db.task(task["id"])["status"] == "completed", "pierwsza próba")
+    wait("document.querySelector('main .task-card.completed .retry')", "ponowienie na karcie")
+    js("document.querySelector('main .task-card .retry').click()")
+    h.until(lambda: h.app.codex.db.task(task["id"])["attempts"] == 2 and h.app.codex.db.task(task["id"])["status"] == "completed", "druga próba")
+    wait("document.querySelector('main .task-card .attempt-history section')", "historia prób")
+    js("document.querySelector('main .task-card .attempt-history summary').click()")
+    assert "Zrobiona połowa" in js("document.querySelector('main .task-card .attempt-history').textContent")
+    h.picture("historia-prob")
 
 
 def whole_window_fits_the_screen():

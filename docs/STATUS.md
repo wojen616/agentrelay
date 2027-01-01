@@ -4,7 +4,7 @@
 
 Sprawdzone na testowych dostawcach i atrapach programów, w KWin bez monitora. **Nie sprawdzono z prawdziwym Claude ani Codexem** po przebudowie (żadnych płatnych wywołań), na zainstalowanej kopii w prawdziwej sesji ani po restarcie komputera.
 
-Po code review dodano `tests/test_review_fixes.py` (numery testów = numery uwag). Po drugim przeglądzie doszedł `tests/test_review_round2.py` (numery = numery uwag z drugiej rundy). Tabela opisuje, co testy naprawdę obejmują; „częściowo” znaczy, że scenariusza nie przeszedł żaden test od początku do końca na tym, czego użyje użytkownik.
+Po code review dodano `tests/test_review_fixes.py` (numery testów = numery uwag). Po drugim przeglądzie doszedł `tests/test_review_round2.py` (numery = numery uwag z drugiej rundy). Po trzecim doszedł `tests/test_review_round3.py` (numery = numery uwag z trzeciej rundy) i kroki w `tests/e2e_tasks.py` (pasek ról przy dwóch projektach, podgląd przed zleceniem, historia prób). Tabela opisuje, co testy naprawdę obejmują; „częściowo” znaczy, że scenariusza nie przeszedł żaden test od początku do końca na tym, czego użyje użytkownik.
 
 | # | Scenariusz | Jak sprawdzono |
 |---|---|---|

@@ -66,7 +66,7 @@ export function report(task) {
 export function attemptHistory(task) {
   if (!task.history?.length) return null;
   const key = `history:${task.id}`;
-  const box = h("details.thinking.attempt-history", { open: opened.has(key) }, h("summary", icon("right"), tr("result.history")),
+  const box = h("details.thinking.attempt-history", { open: opened.has(key) }, h("summary", icon("right"), tr("result.history_full")),
     task.history.map((past) => {
       const body = h("div.markdown");
       const r = past.result ?? {};

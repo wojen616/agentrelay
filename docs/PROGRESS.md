@@ -116,3 +116,19 @@ Decyzje, które zmieniają zachowanie:
 - Baza: kolumna `artifacts.attempt`; pliki wcześniejszych prób nie są kasowane (zajmują miejsce).
 
 Pomiar: stan zadań dla konsultanta bez narzędzi przy 10 000 zadań w historii (1000 w jego projekcie) i 25 niezakończonych: mediana 1,3 ms (same metody Pythona).
+
+## Trzeci code review (18 uwag)
+
+Wszystkie uwagi potwierdziły się w kodzie i zostały poprawione. Testy: `tests/test_review_round3.py`, nowe kroki w `tests/e2e_tasks.py`. Komplet: 33 grupy, 477 testów jednostkowych.
+
+Decyzje, które zmieniają zachowanie:
+- Pułapem delegowania są rzeczywiste uprawnienia dostawcy na starcie odpowiedzi; Codex i API bez wybranego trybu to `chat`.
+- Przy `tasks.context = minimal` skrót rozmowy nie wychodzi sam (`<watek>` i tryb Worker w oknie Codexa).
+- Izolacja jest zapisana w zleceniu (`spec.isolation`); zmiana ustawienia dotyczy tylko nowych zadań.
+- Test u wykonawcy bez piaskownicy: pełna zgoda nie obejmuje poleceń, przycisk „na wszystko” jest ukryty.
+- Przeniesienie rozmowy do projektu przenosi jej wątki; wątek nie ma własnego projektu.
+- Zgoda przed startem i zlecenie po podglądzie są odrzucane, gdy treść zmieniła się od jej pokazania.
+- Migracja staje, gdy istniejące nowe `settings.json` wskazują inny katalog danych.
+- Przekazanie przez użytkownika zatrzymuje pracę jak anulowanie: agent potrzebuje nowej zgody, by wznowić źródło.
+- Baza: tabela `task_attempts` (historia prób) i wyrównanie projektu istniejących wątków.
+

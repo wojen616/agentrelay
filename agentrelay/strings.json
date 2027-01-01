@@ -1455,5 +1455,6 @@
   "migration.settings_conflict": ["Nowe ustawienia ({settings}) wskazują inny katalog danych ({used}) niż ten, do którego trafiłaby historia ({new}). Nic nie zmieniono, dawne dane są w {old}. Usuń data.dir z nowych ustawień albo przenieś je w inne miejsce i uruchom aplikację ponownie.", "The new settings ({settings}) point to a different data folder ({used}) than the one the history would move to ({new}). Nothing was changed; the old data is in {old}. Remove data.dir from the new settings or move that file away, then start the app again."],
   "codex.outside_tree": ["Nie można przygotować kopii roboczej: {path} prowadzi przez dowiązanie poza drzewo zadania.", "Cannot prepare the working copy: {path} leads through a symlink outside the task tree."],
   "result.attempt_n": ["Próba {attempt}", "Attempt {attempt}"],
-  "result.history": ["Poprzednie próby", "Earlier attempts"]
+  "result.history": ["Poprzednie próby", "Earlier attempts"],
+  "result.history_full": ["Raporty poprzednich prób", "Reports of earlier attempts"]
 }
