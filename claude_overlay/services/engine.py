@@ -140,6 +140,10 @@ class Engine:
         """Czy tę odpowiedź zastępuje już nowa generacja; jej spóźnione zdarzenia są wtedy pomijane."""
         return False
 
+    def text_filter(self, mid: str) -> Any:
+        """Obiekt z `feed` i `rest`, który wyjmuje z treści odpowiedzi to, czego użytkownik nie ma widzieć."""
+        return None
+
     def wrote(self, cid: str, mid: str, part: str) -> None:
         """Porcja treści napisana przez model (bez dopisków aplikacji)."""
 
@@ -213,7 +217,7 @@ class Engine:
 
     def retry(self, cid: str, mid: str) -> dict:
         original = self._own(cid, mid, "assistant")
-        if original["kind"] in ("report", "relay", "codex"):
+        if original["kind"] in ("report", "relay", "codex", "task"):
             raise ValueError(tr("engine.no_retry_report"))
         return self._start(cid, lambda: original["parent_id"])
 
@@ -737,7 +741,9 @@ class Engine:
                 watcher = look.Watcher() if look.PROMPT in request.system else None
                 delegating, in_thread = self.delegation_prompt() in request.system, bool(self.store.conversation(cid)["thread_of"])
                 delegator = dispatch.Watcher(delegating, waiting=in_thread) if delegating or in_thread else None
-                shown = delegator.feed if delegator else lambda part: part
+                first = delegator.feed if delegator else lambda part: part
+                sieve = self.text_filter(mid)
+                shown = (lambda part: sieve.feed(first(part))) if sieve else first
                 self.prepare_request(request, cid, mid)
                 if pid == "plan" and self.work:
                     await self._snapshot(request, cid, mid)
@@ -799,7 +805,9 @@ class Engine:
                 if watcher:
                     add("text", shown(watcher.rest()))
                 if delegator:
-                    add("text", delegator.rest())
+                    add("text", sieve.feed(delegator.rest()) if sieve else delegator.rest())
+                if sieve:
+                    add("text", sieve.rest())
                 if not watcher or not watcher.found:
                     if delegator and delegator.waiting:
                         self.asked.add(mid)

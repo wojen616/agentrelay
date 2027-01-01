@@ -97,7 +97,7 @@ export function menu(anchor, items, { search } = {}) {
   const entry = (item) => h("button.menu-item", {
     type: "button", role: "menuitem", class: item.danger ? "danger" : "", disabled: !!item.disabled,
     onclick: () => { close(); act(item.run)(); },
-  }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), item.mark, item.checked ? icon("check") : null, item.note ? h("small", item.note) : null);
+  }, item.icon ? icon(item.icon) : h("span.icon"), h("span.grow", item.label), ...[item.mark].flat(), item.checked ? icon("check") : null, item.note ? h("small", item.note) : null);
   const found = [], note = h("p.muted", { hidden: true });
   const list = h("div.menu-list");
   for (const item of items.filter(Boolean)) {

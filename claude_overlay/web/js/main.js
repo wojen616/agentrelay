@@ -13,6 +13,7 @@ import { openSearch } from "./search.js";
 import { openSettings } from "./settings.js";
 import { activity, chatSlot, liveFirst, othersSlot, refresh as refreshActivity, repaint, slot } from "./activity.js";
 import { addShot } from "./shots.js";
+import { chatMark, hasReview, otherDot, refresh as refreshReviews } from "./reviewStatus.js";
 import { newThreadColumn, panels, threadsButton } from "./layout.js";
 import { ProjectPicker } from "./projectPicker.js";
 import { chatMenu, Sidebar } from "./sidebar.js";
@@ -56,11 +57,11 @@ const title = h("button.title", { type: "button", title: tr("header.chat_options
 
 const titleMark = slot(() => activity.chats[state.id]);
 /** Przycisk prowadzący do listy czatów dostaje znak, że w którymś z pozostałych coś się dzieje. */
-const badged = (button) => { button.classList.add("badged"); button.append(othersSlot()); return button; };
+const badged = (button) => { button.classList.add("badged"); button.append(othersSlot(), otherDot()); return button; };
 /** Nakładka nie ma panelu historii: najpierw aktywne czaty, potem ostatnie i pozostałe oznaczone. */
 const menuChats = () => {
   const all = state.lists.conversations, live = liveFirst(all);
-  return [...live, ...all.filter((c, i) => !live.includes(c) && (i < 6 || activity.chats[c.id]))];
+  return [...live, ...all.filter((c, i) => !live.includes(c) && (i < 6 || activity.chats[c.id] || hasReview(c.id, "live") || hasReview(c.id, "attention")))];
 };
 
 // ---- układ ---------------------------------------------------------------------
@@ -88,7 +89,7 @@ function buildOverlay() {
     iconButton(mini ? "down" : "mini", mini ? tr("header.expand") : tr("header.mini"), act(() => windowAction("mode", mini ? "overlay" : "mini"))),
     iconButton("expand", tr("header.full"), act(() => windowAction("full"))),
     badged(iconButton("more", tr("common.more"), (e) => menu(e.currentTarget, [
-      ...menuChats().map((c) => ({ label: c.title, mark: chatSlot(c.id), checked: c.id === state.id, run: () => open(c.id) })), "-",
+      ...menuChats().map((c) => ({ label: c.title, mark: [chatMark(c.id), chatSlot(c.id)], checked: c.id === state.id, run: () => open(c.id) })), "-",
       ...codexMenu(), { icon: "settings", label: tr("common.settings"), run: () => openSettings() }]))),
     iconButton("close", tr("header.hide"), act(() => windowAction("hide"))));
   if (mini) panel.close(); // w trybie mini nie ma miejsca na wątek
@@ -222,6 +223,7 @@ act(() => dock.follow())();
 root.classList.add("ready");
 await windowAction("ready");
 refreshActivity(); // zdarzenia sprzed gotowości okna do niego nie dotarły
+refreshReviews().catch(() => {});
 
 // Pierwsze uruchomienie: bez klucza nic nie zadziała, więc od razu pokazujemy, gdzie go wpisać.
 const firstRun = () => { if (view === "full" && state.key.loaded && !ready() && !state.lists.conversations.length) openSettings("claude"); };

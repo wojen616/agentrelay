@@ -4,6 +4,7 @@ import { act, h, icon } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { save, setting, side, state, threadNote } from "./state.js";
 import { activity, slot } from "./activity.js";
+import { threadMark } from "./reviewStatus.js";
 import { threadsScopeKey } from "./flavor.js";
 
 const SCOPES = ["project", "all"];
@@ -25,6 +26,7 @@ export class ThreadList {
     this.picked = picked;
     on("chat", () => this.draw());
     side.on("chat", () => this.draw());
+    on("reviews", () => this.draw());
     on("settings-ready", () => { if (this.scope !== this.shown) this.show(); }); // wybór w drugim oknie
     for (const name of CHANGES) on(name, () => { if (this.scope === "all") this.load(); });
     this.show();
@@ -80,7 +82,7 @@ export class ThreadList {
     return h("button.row.thread-row", { type: "button", "data-thread": t.id, title: project ? `${title}\n${project} · ${t.chat_title || tr("common.new_chat")}` : title,
       "aria-current": current ? "true" : null, class: [t.attention && "attention", t.unread && "unread", current && "current"].filter(Boolean).join(" "),
       onclick: () => this.pick(t) },
-      lead, h("span.grow", h("span.name", title), line), h("small.count", String(t.count)));
+      lead, h("span.grow", h("span.name", title), line), threadMark(t.id), h("small.count", String(t.count)));
   }
 
   draw() {

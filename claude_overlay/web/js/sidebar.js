@@ -6,6 +6,7 @@ import { fresh, open, save, setting, state } from "./state.js";
 import { historyKey } from "./flavor.js";
 import { editProject } from "./projects.js";
 import { activity, chatSlot, liveFirst, slot, total } from "./activity.js";
+import { FILTERS, badge, groupMark, hasReview } from "./reviewStatus.js";
 
 const DAY = 86400;
 function group(t) {
@@ -64,14 +65,16 @@ export class Sidebar {
     this.closed = new Set(saved.closed);
     this.liveClosed = !!saved.liveClosed;
     this.archived = [];
+    this.reviewFilter = ""; // „live”, „unread”, „attention”; celowo nie przeżywa zamknięcia aplikacji
+    this.filters = h("div.review-filters", { role: "group", "aria-label": tr("review.filter_label"), hidden: true });
     this.tabs = h("div.tabs", { role: "tablist" });
     this.list = h("nav.history", { "aria-label": tr("side.history_label") });
     this.el = h("aside.sidebar",
       h("div.sidebar-top", h("button.button.primary.grow", { type: "button", onclick: act(() => this.newChat()) }, icon("plus"), tr("common.new_chat")),
         iconButton("search", tr("common.search_history"), () => emit("search", {}))),
-      this.tabs, this.list,
+      this.tabs, this.filters, this.list,
       h("div.sidebar-bottom", this.bottom(), h("button.ghost.grow", { type: "button", onclick: () => emit("open-settings") }, icon("settings"), tr("common.settings"))));
-    for (const e of ["lists-ready", "chat", "activity", "activity-order"]) on(e, () => this.draw());
+    for (const e of ["lists-ready", "chat", "activity", "activity-order", "reviews"]) on(e, () => this.draw());
     // Wątek z innego projektu, wybrany ze zbiorczej listy: widok projektu przechodzi razem z nim.
     on("thread-project", (id) => { if (this.project && this.project !== id) this.show(id); });
   }
@@ -83,8 +86,21 @@ export class Sidebar {
     }, label)));
     if (this.filter === "archived") this.archived = await call("chat.archived");
     const focused = document.activeElement?.dataset?.chat;
+    this.drawFilters();
     this.list.replaceChildren(...this.sections());
     if (focused) this.list.querySelector(`[data-chat="${focused}"]`)?.focus();
+  }
+
+  /** Filtr według statusów review; widać go dopiero, gdy któryś czat je ma. */
+  drawFilters() {
+    const chats = this.filter === "archived" ? this.archived : state.lists.conversations;
+    const count = (filter) => chats.filter((c) => hasReview(c.id, filter)).length;
+    const any = chats.some((c) => hasReview(c.id));
+    if (!any) this.reviewFilter = "";
+    this.filters.hidden = !any;
+    this.filters.replaceChildren(...(any ? ["", ...FILTERS].map((id) => h("button.review-filter", { type: "button", "data-filter": id || "all",
+      "aria-pressed": String(this.reviewFilter === id), onclick: () => { this.reviewFilter = id; this.draw(); } },
+    tr(`review.filter_${id || "all"}`), id && h("small", String(count(id))))) : []));
   }
 
   remember() {
@@ -111,6 +127,13 @@ export class Sidebar {
     let items = this.filter === "archived" ? this.archived : conversations;
     if (project) items = items.filter((c) => c.project_id === project.id);
     if (this.filter === "favorite") items = items.filter((c) => c.favorite);
+    // Filtr review to jedna płaska lista po datach, bez projektów, folderów i grupy aktywnych.
+    if (this.reviewFilter) {
+      items = items.filter((c) => hasReview(c.id, this.reviewFilter));
+      const dated = new Map();
+      for (const c of items) { const g = group(c.updated_at); dated.has(g) ? dated.get(g).push(c) : dated.set(g, [c]); }
+      return items.length ? [...dated].map(([name, list]) => this.section(name, list)) : [h("p.muted", tr("review.filter_empty"))];
+    }
     // Pracujące i czekające czaty są tylko w „Aktywnych”; reszta listy ich nie powtarza.
     const live = this.filter === "archived" ? [] : liveFirst(items), shown = items.length;
     items = items.filter((c) => !live.includes(c));
@@ -122,7 +145,8 @@ export class Sidebar {
       out.push(...active);
       if (!project) out.push(h("section", h("h3", h("span.grow", tr("side.projects")), iconButton("plus", tr("common.new_project"), act(() => editProject()))),
         projects.map((p) => h("button.row", { type: "button", onclick: () => this.show(p.id) }, icon("project"), h("span.grow", p.name),
-        slot(() => total(state.lists.conversations.filter((c) => c.project_id === p.id).map((c) => c.id))), h("small", String(p.chats))))));
+        slot(() => total(state.lists.conversations.filter((c) => c.project_id === p.id).map((c) => c.id))),
+        groupMark(state.lists.conversations.filter((c) => c.project_id === p.id).map((c) => c.id)), h("small", String(p.chats))))));
       if (project) out.push(this.projectActions(project, items, !shown));
       out.push(...this.extra(project));
       const pinned = items.filter((c) => c.pinned);
@@ -164,7 +188,7 @@ export class Sidebar {
   folder(f, items) {
     const closed = this.closed.has(f.id);
     const toggle = () => { closed ? this.closed.delete(f.id) : this.closed.add(f.id); this.remember(); this.draw(); };
-    return h("div.folder", h("div.row-wrap", h("button.row", { type: "button", "aria-expanded": String(!closed), onclick: toggle }, icon(closed ? "right" : "down"), h("span.grow", f.name), closed ? slot(() => total(items.map((c) => c.id))) : null, h("small", String(items.length))),
+    return h("div.folder", h("div.row-wrap", h("button.row", { type: "button", "aria-expanded": String(!closed), onclick: toggle }, icon(closed ? "right" : "down"), h("span.grow", f.name), closed ? slot(() => total(items.map((c) => c.id))) : null, closed ? groupMark(items.map((c) => c.id)) : null, h("small", String(items.length))),
       iconButton("more", tr("side.folder_options"), (e) => menu(e.currentTarget, [
         { icon: "edit", label: tr("common.rename"), run: async () => { const name = await ask(tr("side.rename_folder"), { value: f.name }); if (name?.trim()) await call("folder.save", { id: f.id, name }); } },
         { icon: "trash", label: tr("side.delete_folder"), danger: true, run: async () => { if (await ask(tr("side.delete_folder_title"), { text: tr("side.delete_folder_text"), ok: tr("common.delete"), danger: true })) await call("folder.delete", { id: f.id }); } }]))),
@@ -175,7 +199,8 @@ export class Sidebar {
     const closed = this.liveClosed;
     const toggle = () => { this.liveClosed = !closed; this.remember(); this.draw(); };
     return h("section.live", h("h3", h("button.live-toggle", { type: "button", "aria-expanded": String(!closed), onclick: toggle },
-      icon(closed ? "right" : "down"), h("span.grow", tr("side.active")), closed ? slot(() => total(items.map((c) => c.id))) : null, h("small", String(items.length)))),
+      icon(closed ? "right" : "down"), h("span.grow", tr("side.active")), closed ? slot(() => total(items.map((c) => c.id))) : null,
+      closed ? groupMark(items.map((c) => c.id)) : null, h("small", String(items.length)))),
     closed ? null : items.map((c) => this.row(c)));
   }
 
@@ -186,13 +211,14 @@ export class Sidebar {
   row(c, dayName) {
     const asking = !!activity.chats[c.id]?.asking, busy = asking || state.active.has(c.id);
     const project = !this.project && state.lists.projects.find((p) => p.id === c.project_id);
-    return h("div.row-wrap", { class: c.id === state.id ? "current" : "" },
+    const review = badge(c.id, this.reviewFilter);
+    return h("div.row-wrap", { class: [c.id === state.id && "current", review && "reviewed"].filter(Boolean).join(" ") },
       h("button.row.chat", { type: "button", "data-chat": c.id, title: c.title, onclick: act(async () => { await open(c.id); emit("picked"); }), oncontextmenu: (e) => { e.preventDefault(); chatMenu(e.currentTarget, c); } },
         h("span.head", h("span.name", c.title || tr("common.new_chat")), chatSlot(c.id)),
         h("span.meta", c.favorite ? icon("star") : null, this.meta(c),
           h("span.when", { class: asking ? "waiting" : busy ? "busy" : "" }, asking ? tr("side.waiting_for_you") : busy ? tr("thread.writing") : when(c.updated_at, dayName)),
           project ? h("span.project", project.name) : null)),
-      iconButton("more", tr("header.chat_options"), (e) => chatMenu(e.currentTarget, c)));
+      iconButton("more", tr("header.chat_options"), (e) => chatMenu(e.currentTarget, c)), review);
   }
 
   /** Poprzednia/następna rozmowa (kontroler: LB/RB). */

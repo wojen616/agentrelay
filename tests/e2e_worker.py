@@ -18,7 +18,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 TEXT = "sprawdz co zostalo zakonczone z threadow claude, pokomituj co sie da, wypchnij na git i zainstaluj najnowsza wersje"
 QUESTION = "To zadanie wymaga trybu Worker. Czy chcesz się przełączyć?"
 h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
-HELPERS = ("js", "wait", "say", "click", "tab", "mode", "value", "store", "messages", "tasks", "choose", "new_chat", "clear")
+HELPERS = ("js", "wait", "say", "click", "tab", "mode", "value", "store", "messages", "tasks", "choose", "new_chat", "clear", "work")
 REPO = tmp / "claude_ui"
 FOLDER = REPO / "claude_overlay"  # jak u użytkownika: podfolder repozytorium Git
 choice = {"path": None, "asked": 0}
@@ -208,6 +208,85 @@ def new_chat_first_message_and_side_thread():
     wait("document.querySelector('.modes .tab[aria-selected=true]').textContent === 'Worker'", "tryb Worker")
     wait("document.querySelector('main .composer textarea').value === 'w wątku: pokomituj i wypchnij'", "treść z wątku")
     assert js("!document.querySelector('.worker-bar .carried').hidden"), "kontekst czatu i wątku"
+
+
+def work(text, operation="write", done=True):
+    """Zlecenie z edytora w trybie Worker; rozmowa i pole zostają na miejscu."""
+    before = js("document.querySelectorAll('main .task-card').length")
+    tab("Worker")
+    js(f"document.querySelector('.worker-bar select:last-of-type').value = {operation!r}")
+    js(f"(document.querySelector('main .composer textarea').focus(), document.execCommand('insertText', false, {text!r}))")
+    h.spin(.2)
+    js("document.querySelector('main .composer .send').click()")
+    wait(f"document.querySelectorAll('main .task-card').length === {before + 1}", "karta zadania")
+    if done:
+        wait("!document.querySelector('main .task-card:is(.running, .queued, .approval)') && document.querySelector('main .message.task:last-child .task-card.completed')", "koniec zadania", 30)
+    assert js("!document.querySelector('main .composer').hidden && !document.querySelector('main .composer textarea').disabled && !document.querySelector('main .chat').hidden"), "pole zostaje"
+    assert mode() == "Worker", "nic nie przełącza się samo"
+
+
+def one_conversation_through_many_mode_changes():
+    (tmp / "bin-codex" / "tylko_zlecenie").write_text("")
+    choice["path"] = str(FOLDER)
+    js("document.querySelector('header [aria-label=\"Nowa rozmowa\"]').click()")
+    tab("Chat")
+    new_chat()
+    clear()
+    say("Analiza: pomysl o eksporcie")
+    cid = h.app.codex.current
+    work("ZAPISZ:e1.txt")
+    assert h.app.codex.current == cid and value() == ""
+    h.picture("worker-karta")
+    click("main .message.task:last-child .task-card .discuss")
+    assert mode() == "Chat"
+    say("Omow rezultat")
+    work("popraw ZAPISZ:e2.txt")
+    click("main .message.task:last-child .task-card .continue-worker")
+    assert mode() == "Worker"
+    work("jeszcze ZAPISZ:e3.txt")
+    tab("Chat")
+    say("Konsultacja")
+    work("uruchom testy", "test")
+    tab("Chat")
+    say("Dalej rozmawiamy")
+
+    thread = store().thread(cid)
+    kinds = [(m["role"], m["kind"]) for m in thread]
+    talk, job = [("user", "normal"), ("assistant", "normal")], [("user", "work"), ("assistant", "task")]
+    assert kinds == talk + job + talk + job * 2 + talk + job + talk, kinds
+    assert js("document.querySelectorAll('main .message').length") == len(thread), "bez duplikatów na ekranie"
+    assert js("document.querySelectorAll('main .task-card').length") == 4
+    assert len({c for c in js("[...document.querySelectorAll('main .message')].map(m => m.dataset.id)")}) == len(thread)
+    last = [t for t in tasks() if t["spec"].get("chat") == cid and t["integration"] == "pending"]
+    assert len(last) == 1 and {f["path"].split("/")[-1] for f in h.app.codex.tasks.review(last[0]["id"])["files"]} == {"e1.txt", "e2.txt", "e3.txt"}
+    h.picture("worker-wiele-przejsc")
+
+
+def running_state_stays_visible_and_cancel_does_not_block():
+    work("CZEKAJ:nigdy-e2e", "read", done=False)
+    wait("!document.querySelector('.run-state').hidden", "stan zadania")
+    tab("Chat")
+    assert js("!document.querySelector('.run-state').hidden && !document.querySelector('.run-stop').hidden")
+    wait("document.querySelector('main .task-card .task-composer textarea')", "instrukcje dla zadania")
+    h.picture("worker-w-toku")
+    click(".run-stop")
+    wait("document.querySelector('main .message.task:last-child .task-card.cancelled')", "anulowane", 20)
+    wait("document.querySelector('.run-state').hidden", "pasek znika")
+    wait("document.querySelector('main .message.task:last-child > .markdown').textContent.includes('anulowane')", "ślad w rozmowie")
+    assert mode() == "Chat"
+    say("po anulowaniu")
+    h.until(lambda: not h.app.codex.tasks.running and not h.app.codex.engine.active(), "nic nie zostało")
+
+
+def task_view_leads_back_to_the_conversation():
+    count = len(store().thread(h.app.codex.current))
+    cid = h.app.codex.current
+    js("document.querySelector('main .task-card .actions button:not(.primary)').click()")
+    wait("!document.querySelector('.task-view').hidden && document.querySelector('.task-next .discuss')", "widok zadania")
+    h.picture("worker-widok-zadania")
+    click(".task-next .discuss")
+    wait("document.querySelector('.task-view').hidden && !document.querySelector('main .composer').hidden", "powrót")
+    assert h.app.codex.current == cid and mode() == "Chat" and len(store().thread(cid)) == count
 
 
 h.run(globals())

@@ -65,6 +65,7 @@ class App(QObject):
         self.viewing: dict[str, str | None] = {}  # który wątek pokazuje dane okno
         self.unread: set[str] = set()  # wątki z odpowiedzią, której użytkownik jeszcze nie widział
         self._notified: str | None = None  # wątek z ostatniego powiadomienia systemowego
+        self._review: dict | None = None  # review z ostatniego powiadomienia systemowego
         self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
         self.open_store()
         # Gdy aktywna była niezapisana nowa rozmowa („session.pending”), nie wracamy do poprzedniej.
@@ -214,6 +215,10 @@ class App(QObject):
     def codex_note(self, text: str, task: str | None) -> None:
         self.emit("codex_note", {"text": text, "task": task})
 
+    def review_note(self, text: str, target: dict) -> None:
+        """Powiadomienie o końcu review; kliknięcie prowadzi do raportu."""
+        self.emit("codex_note", {"text": text, "task": None, "review": target})
+
     def codex_changed(self) -> None:
         """Skrót Codexa istnieje tylko przy działającym module. Bezpieczne z każdego wątku."""
         def apply(_) -> None:
@@ -258,10 +263,10 @@ class App(QObject):
         if name == "ask" and payload["id"]:
             noticed = self._notify_thread(payload["conversation"], tr("note.ask", tool=payload["tool"]))
             if not noticed and self.tray and not self.windows.any_active():
-                self._notified = None
+                self._notified = self._review = None
                 self.tray.showMessage(APP_NAME, tr("note.ask_tray", tool=payload["tool"]), self.icon)
         elif name == "codex_note" and self.tray and not self.windows.any_active() and self.config["codex.notify"]:
-            self._notified = None
+            self._notified, self._review = None, payload.get("review")
             self.tray.showMessage("Codex", payload["text"], self.icon)
         elif name == "generation" and payload["state"] == "finished":
             self._thread_finished(payload["conversation"], payload["message"])
@@ -318,6 +323,9 @@ class App(QObject):
         return True
 
     def _open_notified(self) -> None:
+        review, self._review = self._review, None
+        if review and not self._notified:
+            return self._send(self._target(), "open_review", review)
         if not self._notified:
             return self.trigger("show")
         try:

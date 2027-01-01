@@ -18,6 +18,7 @@ from .review import Reviews
 from .runner import Runner, failure
 from .store import UNFINISHED, CodexStore
 from .tasks import Tasks
+from .work import Work
 
 if TYPE_CHECKING:
     from ..app import App
@@ -45,6 +46,7 @@ class CodexService:
         self.eye = False  # celowo nie przeżywa zamknięcia aplikacji
         self.tasks = Tasks(self)
         self.reviews = Reviews(self)
+        self.work = Work(self)
         self.closing = False
         self._lock = threading.Lock()
         self._poll: Any = None
@@ -70,6 +72,7 @@ class CodexService:
     def start(self) -> None:
         self.db.recover()
         self.reviews.recover()
+        self.work.recover()
         self.engine.attach_store()
 
         async def poll() -> None:
@@ -205,7 +208,15 @@ class CodexService:
 
     def task_finished(self, task: dict) -> None:
         """Wynik zlecenia z rozmowy Claude trafia do niej jako wiadomość. Nie uruchamia to żadnej odpowiedzi."""
+        self.work.sync(task["id"])
         cid = task["conversation_id"]
+        if self.work.conversation(cid):  # zlecone z rozmowy z Codexem: wynik jest już na jej karcie
+            if not self.closing and task["status"] in ("failed", "blocked"):
+                self.app.store.mark_error(cid)
+            elif not self.closing and task["status"] == "completed" and cid != self.current:
+                self.app.store.mark_unread(cid)
+            self.emit("activity_changed", {}, "codex")
+            return
         if cid and task["status"] in ("failed", "blocked") and not self.closing:
             self.mark_chat(cid, "error")
         elif cid and task["status"] == "completed" and not self.closing and not getattr(self.app, "watched_chat", lambda _: False)(cid):

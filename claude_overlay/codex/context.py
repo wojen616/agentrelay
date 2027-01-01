@@ -22,12 +22,19 @@ def clip(text: str, limit: int = LIMIT) -> str:
     return text if len(text) <= limit else text[:limit] + "\n[…obcięte]"
 
 
+def tail(text: str, limit: int = LIMIT) -> str:
+    """Przy rozmowie liczy się jej koniec, więc obcinamy początek."""
+    return text if len(text) <= limit else "[…obcięte]\n" + text[-limit:]
+
+
 def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str, str]], policy: str, isolated: bool = False) -> str:
     """Pełna treść, którą dostaje Codex. `policy`: minimal (samo zlecenie) albo project (także instrukcje projektu)."""
     operation = spec.get("operation", "read")
     parts = [f"# Zadanie: {title}", f"Rodzaj: {KINDS.get(spec.get('kind', ''), 'Zadanie')}. {ACCESS[operation]}"]
     if isolated:
         parts.append("Pracujesz w osobnym drzewie roboczym Git z ostatniego commita. Niezatwierdzonych zmian użytkownika tu nie ma.")
+    if spec.get("inherited") or spec.get("seeded"):
+        parts.append("Drzewo robocze zawiera już zmiany z wcześniejszych zadań tej rozmowy: rozwijaj je, nie zaczynaj od nowa.")
     for key, label in FIELDS:
         if value := str(spec.get(key) or "").strip():
             parts.append(f"## {label}\n{value}")

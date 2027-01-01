@@ -112,3 +112,30 @@
 .stop-task .icon { width: .9rem; height: .9rem; fill: currentColor; }
 .stop-task[hidden] { display: none; }
 .task-foot { flex: none; width: min(820px, calc(100% - 32px)); margin: 0 auto 14px; }
+
+/* pamięć wątku */
+.memory-list { max-height: 55vh; overflow: auto; }
+.memory-entry { border-left: 3px solid rgb(var(--line)); padding: .1rem 0 .1rem .6rem; overflow-wrap: anywhere; }
+.memory-entry small { color: var(--faint); }
+.memory-entry p { margin: 0; }
+.memory-entry[data-state="done"], .memory-entry[data-state="verified"] { border-left-color: var(--good); }
+.memory-entry[data-state="needs_fix"] { border-left-color: var(--attention); }
+.memory-entry[data-state="rejected"] { border-left-color: var(--danger); }
+
+/* Karta zadania Workera w rozmowie i pasek jego stanu nad edytorem. */
+.task-card { display: grid; gap: 8px; margin-top: 6px; padding: 10px 12px; border: 1px solid rgb(var(--line)); border-radius: 12px; background: rgb(var(--raised) / max(var(--opacity), .6)); }
+.task-card:empty { display: none; }
+.task-card.running, .task-card.approval { border-color: color-mix(in srgb, var(--accent) 55%, rgb(var(--line))); }
+.task-card.failed, .task-card.blocked { border-color: color-mix(in srgb, var(--danger) 60%, rgb(var(--line))); }
+.task-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.task-card .actions, .task-next { display: flex; flex-wrap: wrap; gap: .4rem; }
+.task-card .choose { display: none; flex-wrap: wrap; gap: .4rem; margin-left: auto; }
+.message.task:last-child .task-card .choose { display: flex; }
+.task-foot .task-next { justify-content: flex-end; margin-top: 6px; }
+.run-state { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; padding: 0 .5rem; border: 1px solid rgb(var(--line)); border-radius: 999px; background: none; font-size: .82em; white-space: nowrap; overflow: hidden; }
+.run-state span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.run-state[hidden], .run-stop[hidden] { display: none; }
+:is(.task-card, .run-state).running .status-dot { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.task-card.completed .status-dot { background: var(--good); }
+:is(.task-card.failed, .task-card.blocked) .status-dot { background: var(--danger); }
+:is(.task-card, .run-state):is(.approval, .rate_limited) .status-dot { background: #e8893a; }

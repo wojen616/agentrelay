@@ -114,6 +114,8 @@ Otwiera je Ctrl+Alt+Space, przycisk w nagłówku, zasobnik albo `claude-overlay 
 - **Panel „Ask Codex”**: zwijany panel nad polem wiadomości Claude, z osobną konsultacją dla każdego czatu (tryb Chat albo Prompt Workshop, zrzuty, wklejanie, pliki). Zwinięcie niczego nie przerywa; pasek pokazuje trwającą albo nieprzeczytaną odpowiedź.
 - **Przekazanie promptu do Claude**: każdy blok ` ```prompt ` w odpowiedzi Codexa (w panelu i w oknie) dostaje przyciski **Wstaw do Claude** (do pola wiadomości, bez wysyłania), **Wyślij do Claude** (do wybranego czatu, z jego ustawieniami) i **Kopiuj**. Razem z nim idą prawdziwe pliki: zrzuty i załączniki, które dostał Codex przy tym zadaniu; każdy można podejrzeć, odznaczyć albo usunąć z zestawu. Po wysłaniu promptu wcześniejsze pliki są przy następnych w tej konsultacji odznaczone. **Nowe zadanie** zaczyna osobną konsultację.
 - **Worker**: zadanie w osobnej sesji, z uprawnieniami: tylko odczyt, odczyt i testy albo zmiany w plikach. Gdy w Chat zlecisz pracę na plikach, terminalu lub Git, Codex zapyta o przełączenie; po zgodzie wiadomość, załączniki, folder i kontekst rozmowy trafiają do edytora Workera, a wysyłasz je sam.
+  - **Jedna rozmowa, dowolny tryb**: między Chat, Prompt Workshop i Worker przełączasz się dowolnie wiele razy. Zadanie Workera zostaje w rozmowie jako karta ze stanem na żywo, zgodami i polem instrukcji, a pole wiadomości działa w trakcie i po zakończeniu. Raport (zmienione pliki, testy, problemy) staje się częścią rozmowy, więc Chat może go omówić, a następne zadanie zna ustalenia i to, co zrobiono; w długich rozmowach starsze wiadomości są skracane. Nic nie przełącza się samo.
+  - **Poprawki się sumują**: zadania z jednej rozmowy biegną po kolei. Następne zaczyna od niezintegrowanych zmian poprzedniego (przeglądasz i nakładasz je razem) albo od plików już nałożonych, a jeszcze niezacommitowanych.
   - **Prośby o zgodę** mają trzy odpowiedzi: zezwól jednorazowo, zezwól na wszystko w tej rozmowie albo odrzuć. Pełna zgoda obejmuje wszystkie kolejne prośby tego jednego zadania (polecenia, zmiany plików, dodatkowe uprawnienia, narzędzia MCP, scalenie jego zmian), jest oznaczona tarczą i można ją cofnąć w każdej chwili. Obowiązuje do zamknięcia aplikacji; ponowione zadanie pyta od nowa. Zatwierdzone polecenie może działać poza sandboxem, więc pełną zgodę dawaj tylko zadaniom, którym ufasz. Konfiguracja Codexa się nie zmienia.
   - **Interrupt**: w widoku zadania jest pole wiadomości. Instrukcje trafiają do trwającej tury bez restartu; czego Codex nie zdąży przyjąć, idzie następną turą w tej samej sesji. Przy każdej widać, czy została przekazana. Zatrzymanie zadania to osobny przycisk.
 
@@ -149,6 +151,14 @@ Pokazuje, co robi Claude, co robi Codex, co czeka w kolejce i na zgodę. Zadanie
 ## Code review przez Codexa
 
 Gdy Claude skończy pracę, która dotykała plików, pod odpowiedzią pojawia się przycisk **Review przez Codex** (tylko przy włączonym module i zainstalowanym Codexie). Nic nie rusza, dopóki go nie naciśniesz. Codex pracuje w sandboxie tylko do odczytu, bez sieci i bez zatwierdzeń, więc nie może zmienić projektu. Raport pojawia się pod odpowiedzią, z podziałem na priorytety, i zostaje w rozmowie. Zaznacz uwagi, naciśnij **Zleć poprawki Claude**, a potem uruchom review ponownie.
+
+Na liście czatów widać, co dzieje się z każdym review (zlecone, w toku, OK, liczba uwag, błąd, poprawki w toku, do weryfikacji, anulowane), także w czatach, których nie oglądasz. Nieprzeczytany wynik jest wyróżniony, dopóki nie zobaczysz raportu, kliknięcie oznaczenia otwiera raport, a filtr nad listą zawęża ją do trwających, nieprzeczytanych albo wymagających uwagi.
+
+## Pamięć wątku i linki
+
+Codex w Ask Codex i Prompt Workshop wie, co w tym wątku zlecono Claude, co z tego wyszło, jakie uwagi dało review i co postanowiłeś, więc nie zleca ponownie wykonanej pracy. Przycisk ⓘ pokazuje tę pamięć i pozwala ją wyczyścić. Trafia ona do OpenAI razem z Twoimi wiadomościami.
+
+Adresy WWW i e-mail oraz istniejące ścieżki w rozmowach, raportach i logach są klikalne i otwierają się w domyślnych aplikacjach systemu; `src/main.ts:125:8` otwiera edytor w tym miejscu. Programów aplikacja w ten sposób nie uruchamia, tylko pokazuje ich folder. Prawy przycisk kopiuje adres lub ścieżkę.
 
 Żeby odróżnić zmiany Claude od Twoich, aplikacja przed każdą turą z dostępem do plików i po niej kopiuje pliki projektu do własnego katalogu danych (w Twoim repozytorium nic nie zapisuje). Nie da się tego zrobić dla katalogu domowego, bardzo dużych folderów i pracy wykonanej przy wyłączonym Codexie; raport wtedy to napisze. Treść rozmowy i zmiany trafiają do OpenAI.
 

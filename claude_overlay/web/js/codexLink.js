@@ -6,6 +6,7 @@ import { openDashboard, taskForm } from "./codexTasks.js";
 import { openUsage, tightest, usageBadge } from "./codexUsage.js";
 import { state } from "./state.js";
 import { codex } from "./flavor.js";
+import { openReview } from "./reviewStatus.js";
 
 const enabled = () => !!state.codex?.enabled;
 const active = () => !!state.codex?.active;
@@ -59,7 +60,8 @@ export function selected(id) {
 
 export function messageActions(cid, m, projectId, pane) {
   if (!active() || m.status === "streaming" || !m.text && !m.attachments.length) return [];
-  const delegate = { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId, conversation_id: pane.isCodex ? null : cid }) };
+  const delegate = { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId,
+    conversation_id: pane.isCodex ? null : cid, source_chat: pane.isCodex && !pane.panel ? cid : null }) };
   if (pane.isCodex) return [delegate]; // w oknie Codexa „wyślij do Codexa” i przegląd przez Codexa nie mają sensu
   const fragment = selected(m.id);
   const send = { icon: "codex", label: tr(fragment ? "codex.send_fragment" : "codex.send_to_codex"), run: () => call("codex.from_claude", { conversation: cid, message: m.id, fragment }) };
@@ -81,4 +83,4 @@ on("codex_state", (s) => { state.codex = s; redraw(); emit("codex-changed"); });
 on("codex_usage", (usage) => { if (state.codex) { state.codex.usage = usage; redraw(); } });
 on("codex_tasks", (c) => { if (state.codex) { Object.assign(state.codex, { running: c.running, queued: c.queued, approval: c.approval, review: c.review, paused: c.paused }); redraw(); } });
 // Okno Codexa korzysta z części modułów czatu i ma własne powiadomienia; bez tego warunku szłyby podwójnie.
-if (new URLSearchParams(location.search).get("view") !== "codex") on("codex_note", (n) => toast(n.text, "info", n.task ? dashboard : undefined));
+if (new URLSearchParams(location.search).get("view") !== "codex") on("codex_note", (n) => toast(n.text, "info", n.review ? act(() => openReview(n.review)) : n.task ? dashboard : undefined));

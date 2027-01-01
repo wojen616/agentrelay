@@ -188,6 +188,21 @@ CREATE TABLE reviews(
   status TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', report TEXT, raw TEXT NOT NULL DEFAULT '', error TEXT, scope TEXT,
   prompt TEXT NOT NULL DEFAULT '', sent TEXT, model TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, finished_at REAL);
 CREATE INDEX reviews_conversation ON reviews(conversation_id);
+""", """
+-- Status review na liście czatów: czy użytkownik widział raport i którą wiadomością zlecił poprawki.
+ALTER TABLE reviews ADD COLUMN seen INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reviews ADD COLUMN fix_message TEXT;
+UPDATE reviews SET seen=1;
+-- Pamięć Codexa: wątek (czat Claude), do którego należy rozmowa z Codexem. Odpięcie konsultacji go nie zdejmuje.
+ALTER TABLE conversations ADD COLUMN memory_of TEXT;
+CREATE INDEX conversations_memory ON conversations(memory_of) WHERE memory_of IS NOT NULL;
+UPDATE conversations SET memory_of=consult_of WHERE module='codex' AND consult_of IS NOT NULL AND consult_of!='new';
+UPDATE conversations SET memory_of=(SELECT h.sent_to FROM handoffs h JOIN messages m ON m.id=h.message_id
+  WHERE m.conversation_id=conversations.id AND h.sent_to IS NOT NULL ORDER BY h.sent_at DESC LIMIT 1) WHERE module='codex' AND memory_of IS NULL;
+-- Notatki Codexa z odpowiedzi (ops) i to, co z pamięci zna już jej sesja (sent).
+ALTER TABLE messages ADD COLUMN memory TEXT;
+ALTER TABLE handoffs ADD COLUMN sent_text TEXT;
+CREATE TABLE memory_cleared(scope TEXT PRIMARY KEY, at REAL NOT NULL);
 """]
 
 

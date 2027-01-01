@@ -217,7 +217,65 @@ class Reviews:
         return {"items": items, "target": target, "tracked": tracked}
 
     def _public(self, row: dict) -> dict:
-        return {k: row[k] for k in ("id", "message_id", "status", "stage", "report", "raw", "error", "scope", "sent", "model", "created_at")}
+        return {k: row[k] for k in ("id", "message_id", "status", "stage", "report", "raw", "error", "scope", "sent", "model", "created_at", "seen")}
+
+    # ---- status na liście czatów -------------------------------------------------
+    def states(self) -> dict[str, dict]:
+        """Czat → stan jego review (ostatniego w czacie i w każdym wątku), najważniejszy pierwszy.
+
+        queued (zlecone, trwa przygotowanie), running, fixing (Claude poprawia uwagi), failed, findings, reverify
+        (poprawki czekają na ponowne review), cancelled, ok.
+        """
+        rows = self.store._all("""SELECT r.*, c.thread_of, c.title FROM reviews r JOIN conversations c ON c.id=r.conversation_id
+            LEFT JOIN conversations p ON p.id=c.thread_of WHERE c.module='claude' AND COALESCE(p.archived, c.archived)=0
+            ORDER BY r.created_at, r.rowid""")
+        latest = {row["conversation_id"]: row for row in rows}
+        active = set(self.service.app.engine.active())
+        chats: dict[str, list[dict]] = {}
+        for cid, row in latest.items():
+            state, note = self._state(row, active)
+            report = json.loads(row["report"]) if row["report"] else None
+            error = json.loads(row["error"]) if row["error"] else None
+            chats.setdefault(row["thread_of"] or cid, []).append({
+                "review": row["id"], "conversation": cid, "thread": bool(row["thread_of"]), "title": row["title"], "state": state,
+                "note": note, "count": len(report["findings"]) if report else None, "stage": row["stage"],
+                "unread": row["status"] in ("done", "failed") and not row["seen"], "error": (error or {}).get("message", ""),
+                "at": row["finished_at"] or row["created_at"]})
+        order = ("running", "queued", "fixing", "failed", "findings", "reverify", "cancelled", "ok")
+        for items in chats.values():
+            live = lambda i: i["state"] in ("running", "queued", "fixing")
+            items.sort(key=lambda i: (not live(i), not i["unread"], order.index(i["state"]), -i["at"]))
+        return {chat: {"items": items} for chat, items in chats.items()}
+
+    def _state(self, row: dict, active: set[str]) -> tuple[str, str]:
+        if row["status"] == "running":
+            return ("queued" if row["stage"] in ("", "prepare") else "running"), ""
+        if row["status"] in ("failed", "cancelled"):
+            return row["status"], ""
+        report = json.loads(row["report"]) if row["report"] else None
+        if report and not report["findings"]:
+            return "ok", ""
+        if not row["sent"]:
+            return "findings", ""
+        cid = row["conversation_id"]
+        reply = self.store._one("SELECT id,status,error,conversation_id FROM messages WHERE parent_id=? AND role='assistant' "
+                                "ORDER BY created_at DESC, rowid DESC LIMIT 1", row["fix_message"])
+        if not reply:  # poprawki zlecone przed zapamiętywaniem wiadomości albo ich wiadomość usunięto
+            return "reverify", ""
+        threads = {r["id"] for r in self.store._all("SELECT id FROM conversations WHERE anchor_id=?", reply["id"])}
+        waiting = self.store._one("SELECT 1 AS x FROM waits WHERE message_id=? AND resume_at IS NOT NULL", reply["id"])
+        if reply["status"] == "streaming" and cid in active or waiting or threads & active:
+            return "fixing", "limit" if waiting else ""
+        if reply["status"] != "done" or reply["error"]:
+            return "findings", "unfinished"
+        return "reverify", ""
+
+    def seen(self, rid: str) -> None:
+        """Użytkownik zobaczył raport: znika wyróżnienie, stan zostaje."""
+        row = self.store._one("SELECT conversation_id FROM reviews WHERE id=? AND seen=0 AND status IN ('done','failed')", rid)
+        if row:
+            self._write("UPDATE reviews SET seen=1 WHERE id=?", rid)
+            self._emit(row["conversation_id"])
 
     # ---- zlecanie ---------------------------------------------------------------
     def start(self, cid: str, mid: str) -> str:
@@ -296,10 +354,12 @@ class Reviews:
             return
         self._emit(cid)
         if status in ("done", "failed"):
-            title = self.store.conversation(cid)["title"] or tr("common.thread")
-            self.service.notify(tr(f"review.note_{status}", title=title))
-            if not getattr(self.service.app, "watched_chat", lambda _: False)(cid):
-                self.service.mark_chat(cid, "unread" if status == "done" else "error")
+            conv = self.store.conversation(cid)
+            text = tr(f"review.note_{status}", title=conv["title"] or tr("common.thread"))
+            if note := getattr(self.service.app, "review_note", None):
+                note(text, {"review": rid, "conversation": cid, "chat": conv["thread_of"] or cid})
+            else:
+                self.service.notify(text)
 
     async def _run(self, rid: str) -> None:
         row = self._row(rid)
@@ -567,7 +627,7 @@ class Reviews:
             chosen = []
             parts.append(row["raw"])
         parts.append(tr("review.fix_outro"))
-        self.service.app.engine.send(cid, "\n\n".join(parts), [])
-        self._update(rid, sent=sorted(set(row["sent"] or []) | set(chosen)) if row["report"] else [0])
+        reply = self.service.app.engine.send(cid, "\n\n".join(parts), [])
+        self._update(rid, sent=sorted(set(row["sent"] or []) | set(chosen)) if row["report"] else [0], fix_message=reply["parent_id"], seen=1)
         self._emit(cid)
         self.service.emit("lists", {})

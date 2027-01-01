@@ -79,6 +79,12 @@ KWin numeruje skrypty według ich liczby, więc numery się powtarzają. Skrypt 
 
 **Review pracy Claude** (`codex/review.py`, `codex/snapshots.py`, `web/js/review.js`). Silnik przed turą z dostępem do plików i po niej robi migawkę (`Engine.work`): drzewo Git w osobnym repozytorium w katalogu stanu, więc repozytorium użytkownika służy tylko do odczytu, a projekt bez Gita działa tak samo. Para migawek każdej tury trafia do `work_segments`; z nich powstaje diff zadania, a zmiany sprzed tury, między turami i po pracy są nazwane osobno. Review to nowa sesja App Servera z `read-only`, `approvalPolicy: never`, bez funkcji zewnętrznych i z wyłączonymi serwerami MCP. Raport (`outputSchema`) leży w tabeli `reviews` przy odpowiedzi i nie wchodzi do historii modelu; do Claude trafiają tylko wybrane uwagi, jako zwykła wiadomość użytkownika.
 
+**Status review na listach** (`Reviews.states`, `web/js/reviewStatus.js`). Stan nie jest osobno zapisywany: liczymy go z tabeli `reviews`, wiadomości z poprawkami (`fix_message`) i aktywnych odpowiedzi, więc po restarcie się zgadza. Osobno pamiętamy tylko, czy raport widziano (`seen`).
+
+**Pamięć wątku** (`codex/memory.py`). Wątek to czat Claude z jego wątkami i rozmowami z Codexem (`conversations.memory_of`). Fakty o zleceniach (prompty, odpowiedzi Claude, review) są liczone z bazy przy każdej turze; decyzje, preferencje i deklaracje Codex dopisuje znacznikiem `<pamiec>`, który jest ukrywany i przypinany do wiadomości. Nowa sesja dostaje całość, kolejne tury tylko zmiany, a co 8 tur i po kompresji sesji znów całość.
+
+**Linki** (`desktop/links.py`, `web/js/links.js`). Jeden obserwator dla całej treści; ścieżka staje się linkiem dopiero po potwierdzeniu, że plik istnieje. Otwieranie nigdy nie przechodzi przez powłokę i nie uruchamia programów.
+
 **Wyłączalność.** Wyłączony moduł nie uruchamia żadnego procesu Codexa, chowa przyciski i zwalnia skrót. Reszta aplikacji dostaje od niego tylko cztery punkty zaczepienia: `Engine.app_tools`, `Engine.reserved_by`, `Engine.work` i `Request.mcp`.
 
 **Jedno okno, dwa położenia.** Przypięcie przenosi ten sam `QWebEngineView` między oknami, więc strona i strumień zostają nietknięte.

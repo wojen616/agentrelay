@@ -2,12 +2,50 @@
 // Treść od modelu trafia do DOM wyłącznie jako tekst.
 import { locale, tr } from "./i18n.js";
 import { act, h, icon } from "./dom.js";
-import { call } from "./rpc.js";
+import { call, on } from "./rpc.js";
 import { state } from "./state.js";
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 const chosen = new Map(); // review → numery zaznaczonych uwag; przetrwa przerysowanie
 const opened = new Map(); // review → czy rozwinięty, gdy użytkownik sam to zmienił
+
+// Raport jest przeczytany, gdy rozwinięty stoi na ekranie aktywnego okna.
+const unseen = new Map(); // element raportu → {id, czy na ekranie}
+const watcher = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    const found = unseen.get(entry.target);
+    if (found) found.visible = entry.isIntersecting;
+  }
+  markSeen();
+});
+function markSeen() {
+  for (const [el, { id, visible }] of unseen) {
+    if (!el.isConnected) { unseen.delete(el); watcher.unobserve(el); }
+    else if (visible && el.open && document.hasFocus() && document.visibilityState === "visible") {
+      unseen.delete(el);
+      watcher.unobserve(el);
+      call("review.seen", { id }).catch(() => {});
+    }
+  }
+}
+window.addEventListener("focus", () => setTimeout(markSeen, 100));
+
+/** Kliknięcie statusu na liście: rozwija raport, przewija do niego i go podświetla. */
+on("show-review", (id) => {
+  opened.set(id, true);
+  let left = 150;
+  const find = () => {
+    const el = document.querySelector(`.review[data-review="${CSS.escape(id)}"]`);
+    if (!el) { if (left--) setTimeout(find, 30); return; }
+    el.open = true;
+    setTimeout(() => {
+      el.scrollIntoView({ block: "start" });
+      el.classList.add("flash");
+      setTimeout(() => el.classList.remove("flash"), 1500);
+    }, 80);
+  };
+  find();
+});
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 // Bez zainstalowanego albo przy wyłączonym Codexie nie ma przycisków; zapisane raporty zostają.
@@ -21,7 +59,7 @@ export function reviewKey(pane, m) {
   const target = pane.review.target === m.id;
   if (!items.length && !target) return null;
   return [target, target && pane.review.tracked, pane.busy(), available(), !!state.codex?.active,
-    items.map((r) => [r.id, r.status, r.stage, r.sent, r.id === latest]), pane.review.target];
+    items.map((r) => [r.id, r.status, r.stage, r.sent, r.id === latest, r.seen]), pane.review.target];
 }
 
 export function reviewNodes(pane, m) {
@@ -59,7 +97,11 @@ function card(pane, r, latest) {
   const body = h("div.review-body");
   const el = h("details.review", { open: opened.get(r.id) ?? latest, "data-review": r.id, "data-status": r.status },
     h("summary", icon("right"), ...head), body);
-  el.addEventListener("toggle", () => opened.set(r.id, el.open));
+  el.addEventListener("toggle", () => { opened.set(r.id, el.open); markSeen(); });
+  if ((r.status === "done" || r.status === "failed") && !r.seen) {
+    unseen.set(el, { id: r.id, visible: false });
+    watcher.observe(el);
+  }
   // Przy nowszej odpowiedzi jest osobny przycisk, więc stara karta go nie powtarza.
   const again = () => latest && pane.review.target === r.message_id && available() && !pane.busy()
     && startButton(pane, r.message_id, tr("review.again"), "review-again");

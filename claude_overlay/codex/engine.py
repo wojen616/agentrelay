@@ -16,7 +16,7 @@ from ..i18n import language, tr
 from ..providers.base import Request, Turn
 from ..services import dispatch, look
 from ..services.engine import THREAD_NOTE, Engine
-from . import context, prompts
+from . import context, memory, prompts
 from .provider import CodexProvider, CodexRequest
 from .runner import Policy
 
@@ -34,10 +34,15 @@ WORKER_NOTE = ("Gdy ostatnia wiadomość użytkownika zleca wykonanie pracy, kt�
                "Aplikacja sama zapyta wtedy użytkownika o przełączenie i przeniesie jego wiadomość, więc nie przepisuj jej i nie pytaj o to. "
                "Oceniaj zamiar, a nie słowa: pytania, wyjaśnienia, porady, omawianie kodu z rozmowy, pisanie promptu i wzmianki o takich operacjach "
                "nie są zleceniem i nie dostają znacznika.")
+# Worker to tryb tej samej rozmowy: Chat widzi jego karty i sam może zaproponować następne zlecenie.
+HISTORY_NOTE = ("Wiadomości zaczynające się od „**Worker:” to raporty z zadań wykonanych w tej rozmowie: korzystaj z nich, omawiając wyniki, "
+                "i nie udawaj, że sam wykonałeś tę pracę. Poprawki, testy i dalsza praca po takim zadaniu to nowe zlecenie dla Workera.")
 WORKSHOP_NOTE = (f"{CHAT_NOTE} Pracujesz w Prompt Workshop: razem z użytkownikiem dopracowujesz zlecenie dla Claude (asystenta, który wykona pracę). "
                  "Wykrywaj sprzeczności i brakujące informacje, oceniaj wykonalność, proponuj etapy i kryteria ukończenia, pilnuj, żeby kontekst był "
                  "zwięzły. Gdy przedstawiasz gotową lub poprawioną wersję zlecenia, umieść ją w całości w jednym bloku prompt. "
                  "Pytania i komentarze pisz poza blokiem.")
+# Tryby, w których rozmowa odpowiada sama, i ich instrukcje. Worker nie odpowiada w rozmowie: zostawia w niej karty (work.py).
+MODE_NOTES = {"chat": (CHAT_NOTE, WORKER_NOTE, HISTORY_NOTE), "workshop": (WORKSHOP_NOTE,)}
 REFINE = {"improve": "Popraw poniższy prompt: doprecyzuj cele, usuń sprzeczności, dodaj brakujące kryteria ukończenia.",
           "shorten": "Skróć poniższy prompt bez utraty wymagań.",
           "expand": "Rozbuduj poniższy prompt: etapy, przypadki brzegowe, kryteria ukończenia."}
@@ -67,6 +72,7 @@ class CodexEngine(Engine):
         self.written: dict[str, str] = {}  # odpowiedź → treść od modelu
         self.heard: dict[str, list[dict]] = {}  # odpowiedź → wiadomości wysłane w jej trakcie
         self.replacing: dict[str, list[dict]] = {}  # przerywana odpowiedź → wiadomości dla nowej generacji
+        self.notes: dict[str, memory.Watcher] = {}  # odpowiedź → notatki pamięci wyjęte z jej treści
 
     @property
     def store(self):
@@ -157,6 +163,24 @@ class CodexEngine(Engine):
 
     def stale(self, mid: str) -> bool:
         return mid in self.replacing
+
+    # ---- pamięć wątku ------------------------------------------------------------
+    def text_filter(self, mid: str) -> memory.Watcher:
+        watcher = self.notes[mid] = memory.Watcher()
+        return watcher
+
+    def _save_notes(self, mid: str) -> None:
+        watcher = self.notes.pop(mid, None)
+        if not watcher or not watcher.ops:
+            return
+        reply = self.store.message(mid)
+        if reply["status"] == "done" and not reply["error"]:  # urwana odpowiedź niczego nie ustala
+            self.store.update_message(mid, memory={**(reply["memory"] or {}), "ops": watcher.ops})
+
+    def forget_sent(self, mid: str) -> None:
+        """Następna tura dostanie pełną pamięć."""
+        reply = self.store.message(mid)
+        self.store.update_message(mid, memory={**(reply["memory"] or {}), "sent": {}, "age": memory.FULL_EVERY})
 
     def wrote(self, cid: str, mid: str, part: str) -> None:
         self.written[mid] = self.written.get(mid, "") + part
@@ -276,6 +300,12 @@ class CodexEngine(Engine):
         if conv["thread_of"]:
             chain = store.thread(conv["thread_of"], conv["anchor_id"]) + own
         chain = [{**m, "text": self.live.get(m["id"], m)["text"]} if m["status"] == "streaming" else m for m in chain]
+        full_store = self.service.app.store
+        scope = memory.scope_of(full_store, cid)
+        # Po wyczyszczeniu pamięci nic sprzed niego nie wraca: ani sesja Codexa, ani zapis rozmowy.
+        if cleared := memory.cleared_at(full_store, scope):
+            last_user = next((m["created_at"] for m in reversed(chain) if m["role"] == "user"), 0)
+            chain = [m for m in chain if m["created_at"] > min(cleared, last_user - 1e-6)]
         # Po przerwanej generacji bez odpowiedzi może zostać kilka wiadomości z rzędu: wszystkie są bieżącą turą.
         count = next((i for i, m in enumerate(reversed(chain)) if m["role"] != "user"), len(chain))
         current, before = chain[len(chain) - count:], chain[:len(chain) - count]
@@ -293,7 +323,8 @@ class CodexEngine(Engine):
             if len(current) > 1 or (before and before[-1]["stop_reason"] == SUPERSEDED):
                 turns[-1].text = f"{turns[-1].text}\n\n{FOLLOWUP_NOTE}"
 
-        developer = [WORKSHOP_NOTE] if conv["mode"] == "workshop" else [CHAT_NOTE, WORKER_NOTE]
+        developer = list(MODE_NOTES.get(conv["mode"], MODE_NOTES["chat"]))
+        developer.append(memory.RULES)
         files, folder = [], ""
         if conv["project_id"]:
             project = store.project(conv["project_id"])
@@ -313,7 +344,8 @@ class CodexEngine(Engine):
         cwd = folder or str(paths.private_dir(paths.cache_dir() / "codex-chat"))
         return CodexRequest(model=model, turns=turns, system=system, context_files=files, effort=effort, cid=cid,
                             policy=Policy("none", cwd, model, effort, system), prior=before[at] if at is not None else None,
-                            history=before[at + 1:] if at is not None else before, earlier=before)
+                            history=before[at + 1:] if at is not None else before, earlier=before,
+                            entries=memory.entries(full_store, scope, self.service.app.engine.active()))
 
     def prepare_request(self, request: Request, cid: str, mid: str) -> None:
         request.mid = mid
@@ -322,6 +354,10 @@ class CodexEngine(Engine):
     # ---- po odpowiedzi ---------------------------------------------------------
     def _release(self, cid: str, mid: str) -> None:
         try:
+            self._save_notes(mid)
+        except Exception:
+            log.exception("Nie zapisano notatek pamięci")
+        try:
             store = self.store
             reply, conv = store.message(mid), store.conversation(cid)
             if reply["status"] == "done" and conv["mode"] == "workshop" and (prompt := prompts.last(reply["text"])):
@@ -329,4 +365,8 @@ class CodexEngine(Engine):
         except Exception:
             log.exception("Nie zapisano promptu z warsztatu")
         super()._release(cid, mid)
+        try:
+            self.service.work.flush(cid)  # zlecenia dane Workerowi w trakcie tej odpowiedzi
+        except Exception:
+            log.exception("Nie dopisano karty zadania")
         self.emit("lists", {})

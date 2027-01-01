@@ -3,7 +3,7 @@
 
 Zachowanie wybierają słowa w prompcie (WOLNO, PADNIJ, LIMIT, ZGODA, ZAPISZ:plik, PROMPT, ZAGNIEZDZONY) i pliki obok programu:
 `logged_out`, `limits.json`. Dla zgód i instrukcji: ZGODY (po kolei każdy rodzaj prośby), ROWNOLEGLE (dwie prośby naraz),
-CZEKAJ:plik (tura trwa, aż pojawi się plik obok programu), BLOK (blok prompt po kawałku: przed etapem 0, 1, 2 i 3 czeka na plik
+NOTATKA (znacznik pamięci na końcu), CZEKAJ:plik (tura trwa, aż pojawi się plik obok programu), BLOK (blok prompt po kawałku: przed etapem 0, 1, 2 i 3 czeka na plik
 `blok<nr tury>-<etap>`), SPOZNIONE (po przerwaniu tura mimo to dosyła fragmenty i kończy się sukcesem), BEZSTERU (turn/steer jest odrzucane). Każde zapytanie trafia do `codex_calls.jsonl`.
 """
 import json
@@ -163,24 +163,29 @@ def turn(thread, tid, params):
     text = "\n".join(i.get("text", "") for i in params["input"])
     base = {"threadId": thread, "turnId": tid}
     done = lambda status, error=None: note("turn/completed", threadId=thread, turn={"id": tid, "status": status, "error": error})
-    if "PADNIJ" in text:
+    # Z plikiem `tylko_zlecenie` słowa sterujące liczą się z bieżącego zlecenia, nie z zapisu rozmowy i pamięci.
+    orders = text
+    if os.path.exists(os.path.join(here, "tylko_zlecenie")):
+        orders = re.sub(r"<pamiec_watku.*?</pamiec_watku>|Dotychczasowa rozmowa.*?Bieżąca wiadomość:|## Kontekst od zlecającego.*?(?=\n## |\nZakończ wynikiem)",
+                        "", text, flags=re.DOTALL)
+    if "PADNIJ" in orders:
         os._exit(3)
-    if "LIMIT" in text:
+    if "LIMIT" in orders:
         return done("failed", {"message": "limit", "codexErrorInfo": "usageLimitExceeded"})
     note("item/reasoning/summaryTextDelta", **base, itemId="r1", summaryIndex=0, delta="Myślę.")
-    if "BLOK" in text:
+    if "BLOK" in orders:
         return block_turn(thread, tid, params, text)
     begin = lambda name: note("item/started", **base, item={"id": name, "type": "agentMessage", "text": ""})
     words = []
     command = lambda name: ask("item/commandExecution/requestApproval", {**base, "itemId": name, "command": name, "cwd": params["cwd"]})
-    if "ZGODA" in text:
+    if "ZGODA" in orders:
         words.append(f"decyzja={json.loads(command('make deploy')()).get('decision')} ")
-    if "ZGODY" in text:
+    if "ZGODY" in orders:
         words.append(approvals(base, params["cwd"]))
-    if "ROWNOLEGLE" in text:
+    if "ROWNOLEGLE" in orders:
         for reply in [command("pierwsze"), command("drugie")]:
             words.append(f"rownolegle={json.loads(reply()).get('decision')} ")
-    for name in re.findall(r"POLECENIE:([\w.-]+)", text):  # długie polecenie: trwa, aż pojawi się plik albo przerwanie
+    for name in re.findall(r"POLECENIE:([\w.-]+)", orders):  # długie polecenie: trwa, aż pojawi się plik albo przerwanie
         run = {"id": "cmd", "type": "commandExecution", "command": "sleep 99", "status": "inProgress"}
         note("item/started", **base, item=run)
         for _ in range(600):
@@ -190,12 +195,12 @@ def turn(thread, tid, params):
         if tid in interrupted:
             return done("interrupted")
         note("item/completed", **base, item={**run, "status": "completed", "exitCode": 0})
-    for name in re.findall(r"CZEKAJ:([\w.-]+)", text):
+    for name in re.findall(r"CZEKAJ:([\w.-]+)", orders):
         for _ in range(600):
             if tid in interrupted or os.path.exists(os.path.join(here, name)):
                 break
             time.sleep(.02)
-    for name in re.findall(r"ZAPISZ:([\w./-]+)", text):
+    for name in re.findall(r"ZAPISZ:([\w./-]+)", orders):
         path = os.path.join(params["cwd"], name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
@@ -204,12 +209,12 @@ def turn(thread, tid, params):
         note("item/started", **base, item={**item, "status": "inProgress"})
         note("item/completed", **base, item=item)
     begin("m1")
-    words += [f"codex{i} " for i in range(300 if "WOLNO" in text else 3)]
+    words += [f"codex{i} " for i in range(300 if "WOLNO" in orders else 3)]
     for word in words:
         if tid in interrupted:
             return done("interrupted")
         note("item/agentMessage/delta", **base, itemId="m1", delta=word)
-        time.sleep(.05 if "WOLNO" in text else .01)
+        time.sleep(.05 if "WOLNO" in orders else .01)
     closed_to_steer.add(tid)
     if steered.get(tid):
         begin("m2")  # następne zapytanie do modelu: ma już wtrącenia w historii
@@ -222,6 +227,8 @@ def turn(thread, tid, params):
         final += '\n\n<tryb_worker operacja="write"/>'
     if "PROMPT" in text:
         final += "\n\n```prompt\nZbuduj moduł X.\n```"
+    if "NOTATKA" in text:
+        final += '\n\n<pamiec>[{"id":"bez-ikon","typ":"decyzja","stan":"odrzucono","opis":"Bez ikon na liście"}]</pamiec>'
     if "ZAGNIEZDZONY" in text:
         final += "\n\nWstęp.\n\n```prompt\nUruchom:\n\n```bash\nmake test\n```\n\nPopraw błędy.\n```\n\nKomentarz po bloku."
     if "not_checked" in ((params.get("outputSchema") or {}).get("properties") or {}):  # code review

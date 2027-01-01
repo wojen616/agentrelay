@@ -6,8 +6,7 @@ import { toClaude } from "./codexLink.js";
 import { KINDS, OPERATIONS, taskForm } from "./codexTasks.js";
 import { call, emit, on } from "./rpc.js";
 import { save, setting, state } from "./state.js";
-
-export const MODES = [["chat", "Chat"], ["workshop", "Prompt Workshop"], ["worker", "Worker"]];
+import { MODES, OPEN_STATUSES, modeOf } from "./modes.js";
 
 export class CodexComposer extends Composer {
   constructor(pane) {
@@ -19,14 +18,21 @@ export class CodexComposer extends Composer {
     this.collapse = iconButton("down", tr("codex.collapse"), () => this.setCollapsed(!this.el.classList.contains("collapsed")), "collapse");
     this.operation = h("select", { "aria-label": tr("codex.operation") }, OPERATIONS.map((o) => h("option", { value: o }, tr(`operation.${o}`))));
     this.kind = h("select", { "aria-label": tr("codex.kind") }, KINDS.map((k) => h("option", { value: k }, tr(`kind.${k}`))));
-    this.carried = new Map(); // klucz szkicu → rozmowa przeniesiona z Chat jako kontekst zadania
+    // Wszystko pod kluczem szkicu. Kontekstem zadania jest domyślnie cała rozmowa; można go dla jednego zlecenia odłączyć.
+    this.carried = new Map(); // rozmowa sprzed wiadomości przeniesionej z Chat
+    this.answers = new Map(); // ta wiadomość, żeby nie dopisać jej do rozmowy drugi raz
+    this.dropped = new Set();
+    this.tasks = []; // zadania Workera, dla paska stanu
     this.carriedChip = h("button.button.small.carried", { type: "button", title: tr("codex.drop_context"),
-      onclick: () => { this.carried.delete(this.key); this.drawButtons(); } }, h("span", tr("codex.with_context")), icon("close"));
+      onclick: () => { this.carried.delete(this.key); this.dropped.add(this.key); this.drawButtons(); } }, h("span", tr("codex.with_context")), icon("close"));
     this.workerBar = h("div.worker-bar", this.kind, this.operation, h("button.button.small", { type: "button",
-      onclick: () => taskForm({ goal: this.input.value, context: this.carried.get(this.key) ?? "", operation: this.operation.value, kind: this.kind.value,
-        project_id: this.pane.projectId(), source_chat: this.pane.id, folder: this.folder(), attachments: this.attachments.map((a) => a.id) }) }, tr("codex.details")),
+      onclick: act(async () => taskForm({ goal: this.input.value, context: await this.context(), operation: this.operation.value, kind: this.kind.value,
+        project_id: this.pane.projectId(), source_chat: this.pane.id, folder: this.folder(), attachments: this.attachments.map((a) => a.id) })) }, tr("codex.details")),
       this.carriedChip);
-    this.el.prepend(h("div.composer-head", this.modes, h("span.grow"), this.collapse));
+    // Stan zadania tej rozmowy widać w każdym trybie, także przy zwiniętym edytorze.
+    this.runState = h("button.run-state", { type: "button", hidden: true, onclick: () => emit("show-card", this.running().id) });
+    this.runStop = iconButton("stop", tr("codex.stop_task"), act(() => call("codex.task_cancel", { id: this.running().id })), "run-stop");
+    this.el.prepend(h("div.composer-head", this.modes, h("span.grow"), this.runState, this.runStop, this.collapse));
     this.input.before(this.workerBar);
     this.el.classList.toggle("collapsed", !!setting("codex.history")?.collapsed);
   }
@@ -57,9 +63,26 @@ export class CodexComposer extends Composer {
     return this.pane.params().effort || setting("codex.effort") || this.pane.modelInfo().default_effort;
   }
 
+  /** Niezakończone zadanie tej rozmowy: najpierw to, które działa lub czeka na zgodę. */
+  running() {
+    const open = this.tasks.filter((t) => this.pane.id && t.chat === this.pane.id && OPEN_STATUSES.includes(t.status));
+    return open.find((t) => t.status === "running" || t.status === "approval") ?? open.at(-1);
+  }
+
+  setTasks(tasks) { this.tasks = tasks; this.drawButtons(); }
+
+  async context() {
+    if (this.carried.has(this.key)) return this.carried.get(this.key);
+    if (this.dropped.has(this.key) || !this.pane.id) return "";
+    return call("codex.handover_context", { id: this.pane.id });
+  }
+
+  forget(key) { this.carried.delete(key); this.answers.delete(key); this.dropped.delete(key); }
+
   async setMode(mode) {
-    this.worker = mode === "worker";
-    if (!this.worker && this.pane.mode() !== mode) await this.pane.change({ mode });
+    const target = modeOf(mode);
+    this.worker = !!target.task;
+    if (target.conversation && this.pane.mode() !== target.conversation) await this.pane.change({ mode: target.conversation });
     await save({ "codex.mode": mode });
     this.drawButtons();
     emit("codex-mode");
@@ -74,7 +97,10 @@ export class CodexComposer extends Composer {
     const conversation = await call("codex.chat.create", { options: this.pane.pending });
     await call("draft.save", { key: conversation.id, text, attachments });
     await call("draft.save", { key: this.key, text: "", attachments: [] });
+    const from = this.key;
     await this.pane.open(conversation.id);
+    for (const map of [this.carried, this.answers]) if (map.has(from)) { map.set(conversation.id, map.get(from)); map.delete(from); }
+    if (this.dropped.delete(from)) this.dropped.add(conversation.id);
   }
 
   /** Katalog zadania, w tej samej kolejności, co w backendzie (codex.task_create): rozmowa, projekt, domyślny. */
@@ -84,7 +110,7 @@ export class CodexComposer extends Composer {
   }
 
   /** Przełączenie zaakceptowane w Chat: wiadomość wraca do edytora bez zmian i czeka na ręczne wysłanie. */
-  async accept({ text, attachments, context, operation }) {
+  async accept({ text, attachments, context, operation, source }) {
     if (this.editing) this.cancelEdit();
     const draft = this.input.value;
     const other = (draft.trim() && draft !== text) || this.attachments.some((a) => !attachments.some((b) => b.id === a.id));
@@ -92,16 +118,16 @@ export class CodexComposer extends Composer {
     await this.setMode("worker");
     this.operation.value = operation;
     this.kind.value = operation === "write" ? "implement" : operation === "test" ? "test" : "analyze";
-    if (context) this.carried.set(this.key, context); else this.carried.delete(this.key);
+    this.forget(this.key);
+    this.carried.set(this.key, context);
+    this.answers.set(this.key, source);
     this.fill(text, attachments);
     this.saveDraft();
     this.focus();
   }
 
   async pickFolder(reset = false) {
-    const key = this.key;
     await this.ensure();
-    if (this.carried.has(key) && key !== this.key) { this.carried.set(this.key, this.carried.get(key)); this.carried.delete(key); }
     return call("codex.pick_folder", { id: this.pane.id, reset });
   }
 
@@ -111,20 +137,21 @@ export class CodexComposer extends Composer {
   }
 
   async submit(now = false) {
-    if (!this.worker) return super.submit(now);
+    if (!this.worker || this.editing) return super.submit(now); // edycja wysłanej wiadomości należy do rozmowy
     const goal = this.input.value;
     if (this.sending || this.loading || !goal.trim()) return;
     this.sending = true;
     try {
       // Zapis bez żadnego katalogu: od razu dialog wyboru, treść zostaje w polu.
       if (this.operation.value !== "read" && !this.folder() && !await this.pickFolder()) return toast(tr("codex.needs_folder"), "error");
-      const spec = { goal, operation: this.operation.value, kind: this.kind.value, context: this.carried.get(this.key) ?? "", attachments: this.attachments.map((a) => a.id) };
-      const task = await call("codex.task_create", { spec, project_id: this.pane.projectId() ?? null, folder: "", source_chat: this.pane.id });
-      this.carried.delete(this.key);
-      this.fill("", []);
-      this.saveDraft();
+      await this.ensure(); // zadanie zostaje w rozmowie jako karta, więc rozmowa musi istnieć
+      const key = this.key;
+      const spec = { goal, operation: this.operation.value, kind: this.kind.value, context: await this.context(), attachments: this.attachments.map((a) => a.id) };
+      const task = await call("codex.task_create", { spec, project_id: this.pane.projectId() ?? null, folder: "", source_chat: this.pane.id, answer_to: this.answers.get(key) ?? null });
+      this.forget(key);
+      if (this.key === key) { this.fill("", []); this.saveDraft(); }
       toast(tr("codex.task_added"));
-      emit("codex-task", task.id); // widok zadania: przebieg, zgody i dalsze instrukcje
+      emit("show-card", task.id);
     } finally { this.sending = false; this.drawButtons(); }
   }
 
@@ -140,10 +167,17 @@ export class CodexComposer extends Composer {
       this.sendButton.disabled = !usable || !!this.sending || !this.input.value.trim();
       this.queueButton.hidden = this.nowButton.hidden = true;
     }
-    this.modes.replaceChildren(...MODES.map(([id, label]) => h("button.tab", { type: "button", role: "tab", "aria-selected": String(mode === id), onclick: act(() => this.setMode(id)) }, label)));
+    const task = this.running();
+    this.modes.replaceChildren(...MODES.map(({ id, label }) => h("button.tab", { type: "button", role: "tab", "aria-selected": String(mode === id), onclick: act(() => this.setMode(id)) }, label)));
+    this.runState.hidden = this.runStop.hidden = !task;
+    if (task) {
+      this.runState.className = `run-state ${task.status}`;
+      this.runState.replaceChildren(h("span.status-dot"), h("span", `Worker: ${tr(`status.${task.status}`)}`));
+      this.runState.title = task.title;
+    }
     this.workerBar.hidden = !this.worker;
-    this.carriedChip.hidden = !this.carried.has(this.key);
-    this.input.placeholder = tr(`codex.placeholder_${mode}`);
+    this.carriedChip.hidden = this.carried.has(this.key) ? !this.carried.get(this.key) : this.dropped.has(this.key) || !this.pane.messages.length;
+    this.input.placeholder = tr(`codex.placeholder_${this.worker && task ? "worker_next" : mode}`);
     const cwd = this.folder();
     this.folderButton.replaceChildren(icon("folder"), h("span", cwd ? cwd.split("/").pop() : tr("codex.folder")));
     this.folderButton.title = cwd || tr("codex.folder_hint");

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, AsyncIterator
 
 from ..i18n import tr
 from ..providers.base import FORCE_NOTE, Event, ModelInfo, Provider, ProviderError, Request
-from . import context, usage
+from . import context, memory, usage
 from .client import CodexError
 from .runner import Policy, State, failure
 
@@ -32,6 +32,7 @@ class CodexRequest(Request):
     prior: dict | None = None  # ostatnia odpowiedź z sesją przed bieżącą wiadomością
     history: list[dict] = field(default_factory=list)  # wiadomości po `prior`, których sesja nie zna
     earlier: list[dict] = field(default_factory=list)  # cała rozmowa przed bieżącą wiadomością, gdy sesji nie da się użyć
+    entries: list[dict] = field(default_factory=list)  # pamięć wątku (memory.entries)
 
 
 @dataclass
@@ -96,13 +97,21 @@ class CodexProvider(Provider):
         if history:
             turns = "\n\n".join(f"<turn role=\"{m['role']}\">\n{m['text']}\n</turn>" for m in history if m["text"])
             if turns:
-                parts.append(f"Dotychczasowa rozmowa (dla kontekstu):\n\n{context.clip(turns, HISTORY_LIMIT)}\n\nBieżąca wiadomość:")
+                parts.append(f"Dotychczasowa rozmowa (dla kontekstu):\n\n{context.tail(turns, HISTORY_LIMIT)}\n\nBieżąca wiadomość:")
         for turn in request.turns:
             for a in turn.attachments:
                 attach(a)
             parts.append(turn.text)
         text = "\n\n".join(p for p in parts if p.strip())
         return images + ([{"type": "text", "text": text, "text_elements": []}] if text else [])
+
+    def remind(self, request: CodexRequest, fresh: bool) -> str:
+        """Pamięć wątku dla tej tury: całość w nowej sesji, potem tylko to, czego sesja jeszcze nie zna."""
+        known = None if fresh else (request.prior or {}).get("memory")
+        block, sent = memory.render(request.entries, known)
+        if sent is not None:
+            self.engine.store.update_message(request.mid, memory={**sent, "ops": []})
+        return block
 
     async def _open(self, request: CodexRequest) -> tuple[str, bool]:
         """(sesja, czy zaczyna od zera)."""
@@ -133,7 +142,12 @@ class CodexProvider(Provider):
         task = None
         try:
             state.thread_id, fresh = await self._open(request)
+            block = await asyncio.to_thread(self.remind, request, fresh)
             items = await asyncio.to_thread(self.items, request, fresh)
+            if block:  # przed treścią tury, po obrazach
+                at = next((i for i, item in enumerate(items) if item["type"] == "text"), len(items))
+                text = items[at]["text"] if at < len(items) else ""
+                items[at:at + 1] = [{"type": "text", "text": f"{block}\n\n{text}".strip(), "text_elements": []}]
             yield Event("start", data={"prefix_hash": None, "limits": {}})
             while True:  # po FORCE kolejna tura w tej samej sesji
                 task = asyncio.create_task(self.service.runner.run(state, items, request.policy, lambda s: updates.put_nowait(True)))
@@ -197,6 +211,8 @@ class CodexProvider(Provider):
                 if pending and not pending.done():
                     pending.cancel()  # runner przerywa turę po stronie Codexa
                     await asyncio.gather(pending, return_exceptions=True)
+        if state.compacted:
+            self.engine.forget_sent(request.mid)
         if state.tokens:
             self.engine.store.set_fields(request.cid, tokens=state.tokens)
         if state.status == "done":

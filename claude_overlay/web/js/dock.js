@@ -5,6 +5,7 @@ import { act, h, icon, iconButton, toast } from "./dom.js";
 import { Chat } from "./chat.js";
 import { Composer } from "./composer.js";
 import { setClaudeEditor } from "./handoff.js";
+import { openMemory } from "./memoryView.js";
 import { call, emit, on } from "./rpc.js";
 import { Pane, attach, save, setting, state } from "./state.js";
 
@@ -78,6 +79,7 @@ export class Dock {
     this.tabs = h("div.tabs", { role: "tablist" });
     this.tools = h("span.dock-tools", this.tabs,
       iconButton("plus", tr("dock.new_task"), act(() => this.newTask()), "dock-new"),
+      iconButton("info", tr("memory.title"), act(() => openMemory(this.pane.id ?? (this.pane.claude === "new" ? null : this.pane.claude))), "dock-memory"),
       iconButton("expand", tr("dock.window"), act(() => call("handoff.open_window", { conversation: this.pane.id })), "dock-window"));
     this.inner = h("div.dock-inner"); // rozmowa i pole trafiają do środka dopiero przy włączonym module
     this.body = h("div.dock-body", this.inner);

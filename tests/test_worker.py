@@ -42,7 +42,7 @@ def test_folder_chosen_for_the_chat_reaches_the_task(worker):
     path.mkdir()
     task = worker.create(source_chat=chat_with_folder(worker, str(path)))
     assert task["cwd"] == str(path) and task["operation"] == "write"
-    assert task["conversation_id"] is None  # sam katalog, bez raportu do rozmowy przez silnik Claude
+    assert task["conversation_id"] == task["chat"] and task["chat"]  # zadanie należy do rozmowy, z której wyszło
     assert worker.finished(task["id"])["status"] == "completed", worker.service.db.task(task["id"])
     row = worker.service.db.task(task["id"])
     started = [c["params"] for c in worker.calls("thread/start") if c["params"]["sandbox"] == "workspace-write"]

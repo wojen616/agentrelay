@@ -52,7 +52,9 @@ const marked = new Marked({
 function toNode(html) {
   const box = document.createElement("div");
   box.className = "md-block";
-  box.append(DOMPurify.sanitize(html, { RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ["style", "form", "input", "iframe"], ADD_ATTR: ["align"] }));
+  // Adresy i ścieżki obsługuje links.js (klik nigdy nie nawiguje), więc przepuszczamy też file:// i „plik.ts:12”.
+  box.append(DOMPurify.sanitize(html, { RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ["style", "form", "input", "iframe"], ADD_ATTR: ["align"],
+    ALLOWED_URI_REGEXP: /^(?!\s*(?:javascript|vbscript|data|blob):)/i }));
   return box;
 }
 

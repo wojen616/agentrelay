@@ -92,8 +92,8 @@ class Interceptor(QWebEngineUrlRequestInterceptor):
 
 class Page(QWebEnginePage):
     def acceptNavigationRequest(self, url: QUrl, _type, _main: bool) -> bool:
-        if url.scheme() == "co" and url.host() == "app":
-            return True
+        if url.scheme() == "co" and url.host() == "app" and url.path() in ("/index.html", "/codex.html"):
+            return True  # tylko własne strony: żaden link z treści nie może zastąpić widoku rozmowy
         if url.scheme() in ("http", "https", "mailto"):
             QDesktopServices.openUrl(url)
         return False
@@ -243,7 +243,7 @@ class Window(QWidget):
 
     def send(self, name: str, payload: Any) -> None:
         if not self.ready:  # strona się ładuje: polecenia czekają, stan i tak pobierze sama
-            if name in ("new_chat", "harvest", "shot", "look", "search", "toast", "codex_prefill", "claude_prefill", "panel_shot", "codex_activity", "goto_thread"):
+            if name in ("new_chat", "harvest", "shot", "look", "search", "toast", "codex_prefill", "claude_prefill", "panel_shot", "codex_activity", "goto_thread", "open_review"):
                 self.backlog.append((name, payload))
             return
         self.bridge.event.emit(name, json.dumps(payload, ensure_ascii=False))

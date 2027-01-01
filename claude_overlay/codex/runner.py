@@ -78,6 +78,7 @@ class State:
     taken: set[str] = field(default_factory=set)  # zapisane w historii sesji, model jeszcze nie odpowiada z nimi w kontekście
     considered: list[str] = field(default_factory=list)  # model zaczął kolejny element już z nimi; jeszcze nie odebrane
     interrupted: bool = False  # turę przerwał FORCE, więc po niej rusza następna
+    compacted: bool = False  # Codex streścił historię sesji, więc szczegóły pamięci trzeba podać jeszcze raz
     asking: int = 0  # prośby o zgodę w toku; Codex potrafi wysłać kilka naraz
     before_asking: str = ""
 
@@ -254,6 +255,7 @@ class Runner:
             state.thoughts[key] = state.thoughts.get(key, "") + data["delta"]
         elif method in ("item/started", "item/completed"):
             item = data.get("item") or {}
+            state.compacted = state.compacted or item.get("type") == "contextCompaction"
             # Wtrącenie (`userMessage` z naszym numerem) trafia do historii przed następnym zapytaniem do modelu, więc pierwszy
             # element, który model zaczyna po nim, powstaje już z nim w kontekście.
             if item.get("type") == "userMessage":
@@ -267,6 +269,8 @@ class Runner:
                 state.stage = f"op:{op['label'][:160]}" if method == "item/started" else "wait"
             elif item.get("type") == "agentMessage" and method == "item/completed":
                 state.texts[item["id"]] = item.get("text") or state.texts.get(item["id"], "")
+        elif method == "thread/compacted":
+            state.compacted = True
         elif method == "turn/plan/updated":
             step = next((s["step"] for s in data.get("plan") or [] if s.get("status") == "inProgress"), "")
             if step:

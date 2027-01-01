@@ -269,24 +269,37 @@ class Store:
             con.execute("UPDATE conversations SET consult_of=NULL WHERE consult_of=?", (chat,))
             if cid:
                 con.execute("UPDATE conversations SET consult_of=? WHERE id=? AND module='codex'", (chat, cid))
+                self._remember_in(con, cid, chat)
 
     def adopt_consultation(self, chat: str) -> None:
         """Nowy czat Claude właśnie powstał: przejmuje konsultację i szkic panelu zaczęte przed pierwszą wiadomością."""
         with self.tx() as con:
+            for row in con.execute("SELECT id FROM conversations WHERE consult_of='new'").fetchall():
+                self._remember_in(con, row["id"], chat)
             con.execute("UPDATE conversations SET consult_of=? WHERE consult_of='new'", (chat,))
             con.execute("UPDATE OR REPLACE drafts SET key=? WHERE key='panel:new'", (f"panel:{chat}",))
+
+    @staticmethod
+    def _remember_in(con: Any, cid: str, chat: str) -> None:
+        """Rozmowa z Codexem zaczyna należeć do pamięci czatu Claude; pierwsze przypisanie zostaje na stałe."""
+        if chat != "new":
+            con.execute("UPDATE conversations SET memory_of=? WHERE id=? AND module='codex' AND memory_of IS NULL", (chat, cid))
 
     def handoffs(self, cid: str) -> dict[tuple[str, int], dict]:
         rows = self._all("SELECT h.* FROM handoffs h JOIN messages m ON m.id=h.message_id WHERE m.conversation_id=?", cid)
         return {(r["message_id"], r["block"]): {**r, "state": json.loads(r["state"])} for r in rows}
 
-    def save_handoff(self, mid: str, block: int, state: dict | None = None, sent_to: str | None = None) -> None:
+    def save_handoff(self, mid: str, block: int, state: dict | None = None, sent_to: str | None = None, sent_text: str = "") -> None:
         with self.tx() as con:
             con.execute("INSERT OR IGNORE INTO handoffs(message_id,block) VALUES(?,?)", (mid, block))
             if state is not None:
                 con.execute("UPDATE handoffs SET state=? WHERE message_id=? AND block=?", (_dump(state), mid, block))
             if sent_to is not None:
-                con.execute("UPDATE handoffs SET sent_at=?, sent_to=? WHERE message_id=? AND block=?", (time.time(), sent_to, mid, block))
+                con.execute("UPDATE handoffs SET sent_at=?, sent_to=?, sent_text=? WHERE message_id=? AND block=?",
+                            (time.time(), sent_to, sent_text, mid, block))
+                row = con.execute("SELECT conversation_id FROM messages WHERE id=?", (mid,)).fetchone()
+                if row:
+                    self._remember_in(con, row[0], sent_to)
 
     # ---- wiadomości ----------------------------------------------------------
     def add_message(self, cid: str, role: str, text: str = "", parent_id: str | None = None, attachments: list[str] | None = None,
@@ -304,7 +317,7 @@ class Store:
                 con.execute("UPDATE conversations SET done=0, attention='' WHERE id=?", (cid,))
             if touch:
                 con.execute("UPDATE conversations SET updated_at=?, opened_at=? WHERE id=?", (now, now, cid))
-            if role == "user" and kind == "normal":
+            if role == "user" and kind in ("normal", "work"):
                 title = auto_title(text)
                 if not title and attachments:
                     row = con.execute("SELECT name FROM attachments WHERE id=?", (attachments[0],)).fetchone()
@@ -313,9 +326,9 @@ class Store:
         return self.message(mid)
 
     def update_message(self, mid: str, **changes: Any) -> None:
-        allowed = {"text", "thinking", "blocks", "status", "stop_reason", "error", "model", "usage", "prefix_hash", "session", "turn_id"}
+        allowed = {"text", "thinking", "blocks", "status", "stop_reason", "error", "model", "usage", "prefix_hash", "session", "turn_id", "memory"}
         assert set(changes) <= allowed
-        values = [_dump(v) if k in ("blocks", "error", "usage") else v for k, v in changes.items()]
+        values = [_dump(v) if k in ("blocks", "error", "usage", "memory") else v for k, v in changes.items()]
         with self.tx() as con:
             con.execute(f"UPDATE messages SET {','.join(k + '=?' for k in changes)} WHERE id=?", values + [mid])
             if changes.get("status") == "streaming":  # wznowiona odpowiedź też przywraca wątek
@@ -339,7 +352,7 @@ class Store:
 
     def _hydrate(self, rows: list[dict]) -> list[dict]:
         for row in rows:
-            for key in ("blocks", "error", "usage"):
+            for key in ("blocks", "error", "usage", "memory"):
                 row[key] = json.loads(row[key]) if row[key] else None
             row["attachments"] = self._all("""SELECT a.* FROM message_attachments ma JOIN attachments a ON a.id=ma.attachment_id
                                               WHERE ma.message_id=? ORDER BY ma.position""", row["id"])

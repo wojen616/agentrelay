@@ -9,7 +9,7 @@ from ..config import PAD_ACTIONS
 from ..i18n import tr
 from ..services import handoff  # noqa: F401  (rejestruje metody „handoff.*”)
 from ..services.api import MODES, Scope, lists, rpc
-from . import context
+from . import context, memory
 from .client import CodexError
 from .engine import REFINE
 from .runner import failure
@@ -127,9 +127,9 @@ def import_session(app: App, thread: str, project_id: str | None = None) -> dict
             said, answered = [], []
             for item in turn.get("items") or []:
                 if item.get("type") == "userMessage":
-                    said += [c.get("text", "") for c in item.get("content") or [] if c.get("type") == "text"]
+                    said += [memory.strip(c.get("text", "")) for c in item.get("content") or [] if c.get("type") == "text"]
                 elif item.get("type") == "agentMessage":
-                    answered.append(item.get("text", ""))
+                    answered.append(memory.strip(item.get("text", "")))
             if said:
                 parent = store.add_message(chat["id"], "user", "\n\n".join(said), parent, turn_id=turn.get("id"), created_at=turn.get("startedAt"))["id"]
             if answered:
@@ -185,12 +185,26 @@ def prompt_delete(app: App, id: str) -> None:
     app.codex.db.delete_prompt(id)
 
 
+# ---- pamięć wątku --------------------------------------------------------------
+@rpc("memory.get")
+def memory_get(app: App, id: str) -> list:
+    """`id`: rozmowa z Codexem albo czat Claude."""
+    found = memory.entries(app.store, memory.scope_of(app.store, id), app.engine.active())
+    return [{k: e[k] for k in ("id", "group", "state", "text")} for e in found]
+
+
+@rpc("memory.clear")
+def memory_clear(app: App, id: str) -> None:
+    memory.clear(app.store, memory.scope_of(app.store, id))
+    app.emit("toast", {"text": tr("memory.cleared"), "kind": "info"})
+
+
 # ---- zadania i panel agentów ---------------------------------------------------
 def _summary(app: App, task: dict) -> dict:
     spec = task["spec"]
     return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at")},
-            "full_access": task["id"] in app.codex.tasks.full, "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
+            "full_access": task["id"] in app.codex.tasks.full, "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
 
 
 @rpc("codex.tasks")
@@ -235,35 +249,29 @@ def _attachments(app: App, ids: list) -> list[dict]:
 
 
 @rpc("codex.handover_context")
-def handover_context(app: App, id: str, message: str) -> str:
-    """Rozmowa sprzed wiadomości przenoszonej z Chat do Workera. Trafia do pola kontekstu zadania, więc widać ją w podglądzie."""
+def handover_context(app: App, id: str, message: str = "") -> str:
+    """Rozmowa dla nowego zadania Workera: cała albo sprzed wiadomości przenoszonej z Chat. Trafia do pola kontekstu
+    zadania, więc widać ją w podglądzie."""
     store = scope(app).store
-    conv = store.conversation(id)
-    if store.message(message)["conversation_id"] != id:
+    store.conversation(id)
+    if message and store.message(message)["conversation_id"] != id:
         raise ValueError(tr("common.bad_message"))
-    chain = store.thread(id, message)[:-1]
-    if conv["thread_of"]:
-        chain = store.thread(conv["thread_of"], conv["anchor_id"]) + chain
-    lines = []
-    for m in chain:
-        text = context.WORKER_MARK.sub("", m["text"]).strip()
-        if m["attachments"]:
-            text += f" [załączniki: {', '.join(a['name'] for a in m['attachments'])}]"
-        if text:
-            lines.append(f"{'Użytkownik' if m['role'] == 'user' else 'Codex'}: {text.strip()}")
-    joined = "\n\n".join(lines)  # przy długiej rozmowie liczy się jej koniec
-    return joined if len(joined) <= context.LIMIT else "[…obcięte]\n" + joined[-context.LIMIT:]
+    return app.codex.work.brief(id, message or None)
 
 
 @rpc("codex.task_create")
 def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder: str = "", project_id: str | None = None,
-                conversation_id: str | None = None, source_chat: str | None = None) -> dict:
+                conversation_id: str | None = None, source_chat: str | None = None, answer_to: str | None = None) -> dict:
     """Katalog: `folder` (token z natywnego dialogu), katalog rozmowy `source_chat`, folder projektu, domyślny katalog modułu.
 
-    Tę samą kolejność pokazuje przycisk folderu w edytorze. `source_chat` w odróżnieniu od `conversation_id` nie wiąże
-    zadania z rozmową (raport trafiałby do niej przez silnik Claude).
+    Tę samą kolejność pokazuje przycisk folderu w edytorze. `source_chat` (rozmowa z Codexem) dostaje kartę zadania;
+    `conversation_id` to czat Claude, do którego wróci raport. `answer_to`: wiadomość z Chat, którą zadanie wykonuje.
     """
-    spec = {k: v for k, v in spec.items() if k != "cwd"}
+    spec = {k: v for k, v in spec.items() if k not in ("cwd", "chat", "inherited", "seeded")}
+    chat = app.codex.work.conversation(source_chat)
+    if chat:  # wątek nie ma trybu Worker: zadanie należy do czatu, z którego wyrasta
+        source_chat = chat["thread_of"] or chat["id"]
+        spec["chat"], conversation_id = source_chat, source_chat
     spec["attachments"] = [a["id"] for a in _attachments(app, spec.get("attachments") or [])]
     cwd = app.desktop.take_paths(folder)[0] if folder else ""
     if not cwd and source_chat:
@@ -273,7 +281,15 @@ def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder
     if not cwd and (spec.get("kind") not in ("consult", "plan") or spec.get("operation", "read") != "read"):
         cwd = app.config["codex.workdir"]
     row = app.codex.tasks.create(title, {**spec, "cwd": cwd}, "user", priority, conversation_id, project_id=project_id)
+    if chat:
+        app.codex.work.link(source_chat, row["id"], answer_to)
     return _summary(app, row)
+
+
+@rpc("codex.task_adopt")
+def task_adopt(app: App, id: str) -> str:
+    """Numer rozmowy, w której można omówić lub poprawić to zadanie."""
+    return app.codex.work.adopt(id)
 
 
 @rpc("codex.task_preview")
@@ -348,6 +364,16 @@ def task_discard(app: App, id: str) -> None:
 @rpc("review.start")
 def review_start(app: App, conversation: str, message: str) -> str:
     return app.codex.reviews.start(conversation, message)
+
+
+@rpc("review.states")
+def review_states(app: App) -> dict:
+    return app.codex.reviews.states()
+
+
+@rpc("review.seen")
+def review_seen(app: App, id: str) -> None:
+    app.codex.reviews.seen(id)
 
 
 @rpc("review.cancel")

@@ -101,3 +101,8 @@ input[type=checkbox] { width: 1.15rem; height: 1.15rem; }
 .still *, .still *::after { animation-duration: .001s !important; transition: none !important; }
 .still .pulse { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .001s !important; } }
+
+/* Linki w treści (links.js i Markdown). Tekst zostaje zaznaczalny. */
+a.app-link, .markdown a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); cursor: pointer; user-select: text; -webkit-user-drag: none; overflow-wrap: anywhere; }
+a.app-link:hover, .markdown a:hover { text-decoration-color: currentColor; background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 3px; }
+pre a.app-link { color: inherit; }

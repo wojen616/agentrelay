@@ -26,7 +26,7 @@ export function stageText(stage) {
   return tr(`stage.${stage}`);
 }
 
-const statusLine = (t) => [tr(`status.${t.status}`), stageText(t.stage), t.started_at ? duration(t.started_at, t.finished_at) : "",
+export const statusLine = (t) => [tr(`status.${t.status}`), stageText(t.stage), t.started_at ? duration(t.started_at, t.finished_at) : "",
   t.status === "rate_limited" && t.resume_at ? tr("codex.until", { when: clock(t.resume_at) }) : "", t.integration ? tr(`integration.${t.integration}`) : ""]
   .filter(Boolean).join(" · ");
 
@@ -41,7 +41,7 @@ export function taskRow(t, onclick, current = false) {
 }
 
 /** Zgoda w trakcie pracy lub przed startem. */
-function approval(t) {
+export function approval(t) {
   if (t.status !== "approval") return null;
   const answer = (method, extra = {}) => () => call(method, { id: t.id, ...(t.ask && { ask: t.ask.id }), ...extra });
   return h("div.approval", { role: "alert" },
@@ -55,12 +55,12 @@ function approval(t) {
 }
 
 /** Dyskretny znak pełnej zgody z cofnięciem. */
-function consent(t) {
+export function consent(t) {
   return t.full_access ? h("div.consent", { role: "status" }, icon("shield"), h("span.grow", tr("codex.full_access_hint")),
     button(tr("codex.revoke"), () => call("codex.task_revoke", { id: t.id }), "revoke")) : null;
 }
 
-function instructions(t) {
+export function instructions(t) {
   return t.instructions?.length ? h("ol.instructions", { "aria-label": tr("codex.instructions") }, t.instructions.map((i) => h("li", { class: i.status },
     h("span.grow", i.text), h("small", tr(`codex.instruction_${i.status}`))))) : null;
 }
@@ -69,7 +69,7 @@ function instructions(t) {
 const inputs = new Map();
 
 /** Dodatkowe instrukcje dla działającego zadania i osobny przycisk zatrzymania. `place`: gdzie stoi to pole. */
-export function taskInput(t, place, onnew) {
+export function taskInput(t, place) {
   const key = `${place}:${t.id}`, open = OPEN.includes(t.status);
   let box = inputs.get(key);
   if (!box) {
@@ -116,7 +116,7 @@ export function taskInput(t, place, onnew) {
       if (matches(e, "send") || (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && setting("composer.enter_sends"))) { e.preventDefault(); e.stopPropagation(); submit(); }
     });
     box = h("div.task-composer", note, input, h("div.composer-bar",
-      onnew && h("button.button.small.new-task", { type: "button", onclick: onnew }, tr("codex.new_task")), h("span.grow"), stop, send));
+      h("span.grow"), stop, send));
     Object.assign(box, { input, note, stop, draw, submit });
     inputs.set(key, box);
   }
@@ -165,7 +165,7 @@ export function taskDetail(t, handoff, input = null) {
   const output = h("div.markdown");
   if (t.output?.text) render(output, t.output.text);
   const section = (title, body, open = false) => h("details.thinking", { open }, h("summary", title), body);
-  return h("div.task-detail",
+  return h("div.task-detail", { "data-task": t.id },
     h("h2", t.title),
     h("p.muted", `${t.source === "claude" ? tr("codex.from_claude_task") : tr("codex.from_you")} · ${tr(`kind.${t.kind}`)} · ${tr(`operation.${t.operation}`)} · ID ${t.id}`),
     h("p", statusLine(t)),

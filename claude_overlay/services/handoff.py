@@ -195,7 +195,7 @@ def deliver(app: App, conversation: str, target: str, run: bool, message: str | 
     else:
         app.engine.send(target, text, ids)
     if version:
-        _codex(app).save_handoff(version["message"], version["block"], sent_to=target)
+        _codex(app).save_handoff(version["message"], version["block"], sent_to=target, sent_text=text)
     app.emit("handoff", {"conversation": conversation})
     app.emit("lists", {})
     if reveal:

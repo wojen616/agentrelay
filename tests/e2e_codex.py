@@ -300,13 +300,13 @@ def worker_takes_instructions_and_full_access():
     h.app.show_codex()
     codex("[...document.querySelectorAll('.modes .tab')].find(t => t.textContent === 'Worker').click()")
     say("codex", "ZGODA CZEKAJ:dalej-e2e")
-    tell("document.querySelectorAll('.task-view .approval button').length === 3", "widok zadania z pytaniem o zgodę")
-    tell("[...document.querySelectorAll('.task-view .approval button')].map(b => b.textContent).join('|') === "
+    tell("document.querySelectorAll('.task-card .approval button').length === 3", "widok zadania z pytaniem o zgodę")
+    tell("[...document.querySelectorAll('.task-card .approval button')].map(b => b.textContent).join('|') === "
          "'Odrzuć|Zezwól na wszystko w tej rozmowie|Zezwól jednorazowo'", "trzy odpowiedzi")
-    tell("document.querySelector('.task-foot .task-composer textarea')", "pole instrukcji")
+    tell("document.querySelector('.task-card .task-composer textarea')", "pole instrukcji")
     h.picture("codex-worker-zgoda")
-    codex("document.querySelector('.task-view .approval .everything').click()")
-    tell("document.querySelector('.task-view .consent') && !document.querySelector('.task-view .approval')", "wskaźnik pełnej zgody")
+    codex("document.querySelector('.task-card .approval .everything').click()")
+    tell("document.querySelector('.task-card .consent') && !document.querySelector('.task-card .approval')", "wskaźnik pełnej zgody")
     tell("document.querySelector('.sidebar .task-row .consent-mark')", "znak na liście zadań")
     tid = next(iter(h.app.codex.tasks.running))
     write = lambda text: codex(f"(() => {{ const t = document.querySelector('.task-composer textarea'); t.focus(); t.value = {text!r}; "
@@ -316,12 +316,12 @@ def worker_takes_instructions_and_full_access():
         # Po pierwszej instrukcji przycisk jest przyciskiem FORCE, więc następną wysyła się skrótem.
         codex("document.querySelector('.task-composer .send').click()" if number == 1 else
               "document.querySelector('.task-composer textarea').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true}))")
-        tell(f"document.querySelectorAll('.task-view .instructions li.sent').length === {number}", "instrukcja przekazana")
+        tell(f"document.querySelectorAll('.task-card .instructions li.sent').length === {number}", "instrukcja przekazana")
     tell("document.querySelector('.task-composer textarea').value === ''", "puste pole po wysłaniu")
     h.picture("codex-worker-instrukcje")
     write("jeszcze nie wysłane")
-    codex("document.querySelector('.task-view .consent .revoke').click()")  # przerysowanie widoku
-    tell("!document.querySelector('.task-view .consent')", "cofnięta zgoda")
+    codex("document.querySelector('.task-card .consent .revoke').click()")  # przerysowanie widoku
+    tell("!document.querySelector('.task-card .consent')", "cofnięta zgoda")
     tell("document.activeElement.value === 'jeszcze nie wysłane'", "tekst i kursor zostają")
     assert tid not in h.app.codex.tasks.full
     h.app.codex.tasks.allow_all(tid)

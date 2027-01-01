@@ -103,6 +103,8 @@ class Tasks:
         for d in depends:
             self.db.task(d)
         timeout = spec.get("timeout") or self.config["codex.task_timeout"]
+        if spec.get("chat"):
+            out["chat"] = str(spec["chat"])  # rozmowa z Codexem, w której to zadanie jest kolejnym krokiem
         return {**out, "operation": operation, "kind": str(spec.get("kind") or "analyze"), "files": files[:100], "depends": depends,
                 "cwd": str(Path(folder).resolve()) if folder else "", "timeout": max(60, min(14400, int(timeout))),
                 "model": str(spec.get("model") or ""), "effort": str(spec.get("effort") or ""),
@@ -117,7 +119,7 @@ class Tasks:
         if len(open_tasks) >= MAX_UNFINISHED:
             raise ValueError(tr("codex.too_many"))
         for task in open_tasks:  # to samo zlecenie drugi raz nie tworzy drugiej pracy
-            if all(task["spec"].get(k) == spec.get(k) for k in ("goal", "cwd", "operation", "description", "attachments")):
+            if all(task["spec"].get(k) == spec.get(k) for k in ("goal", "cwd", "operation", "description", "attachments", "chat")):
                 return task
         title = " ".join((title or spec["goal"]).split())[:80]
         status = "queued"
@@ -146,8 +148,10 @@ class Tasks:
                 project = self.service.app.store.project(spec["project"])
             except KeyError:
                 pass
+        # Zadanie z rozmowy ma jej wcześniejsze wyniki w kontekście; cudze z tego samego katalogu tylko by się powtarzały.
         reports = [(t["title"], t["result"]["summary"]) for t in self.db.tasks(("completed",), 50)
-                   if t["id"] != task["id"] and spec["cwd"] and t["spec"].get("cwd") == spec["cwd"] and t["result"]][:3]
+                   if t["id"] != task["id"] and spec["cwd"] and t["spec"].get("cwd") == spec["cwd"] and t["result"]
+                   and not (spec.get("chat") and t["spec"].get("chat") == spec["chat"])][:3]
         for dep in spec.get("depends") or []:
             other = self.db.task(dep)
             if other["result"]:
@@ -288,14 +292,17 @@ class Tasks:
         task = self.db.task(tid)
         if task["status"] not in ("failed", "cancelled", "blocked", "rate_limited"):
             raise ValueError(tr("codex.not_waiting"))
-        self._drop_tree(task)
+        if not task["spec"].get("inherited"):  # przejęte zmiany poprzednich zadań zostają
+            self._drop_tree(task)
         self.full.discard(tid)  # ponowienie to nowa sesja Codexa: zgody trzeba udzielić na nowo
         self.sealed.discard(tid)
         if task["instructions"]:  # nowa sesja nie pamięta instrukcji, więc dostanie je jeszcze raz
             self.db.update_task(tid, instructions=[{**i, "status": "waiting"} for i in task["instructions"]])
         if task["conversation_id"]:
             self.service.mark_chat(task["conversation_id"], "")
-        self.db.update_task(tid, status="queued", error=None, result=None, stage="", resume_at=None, finished_at=None, delivered=0, integration="")
+        self.db.update_task(tid, status="queued", error=None, result=None, stage="", resume_at=None, finished_at=None, delivered=0,
+                            integration="pending" if task["spec"].get("inherited") and task["worktree"] else "")
+        self.service.work.sync(tid)
         self._changed(tid)
         self.kick()
 
@@ -330,6 +337,10 @@ class Tasks:
             if blocked := self._limit_block(task, limits, now):
                 self.db.update_task(tid, status="rate_limited", stage=blocked, resume_at=usage.resets_at(limits, now) or now + 900)
                 self._changed(tid)
+                continue
+            # Kroki jednej rozmowy idą po kolei: następny ma widzieć pliki i wynik poprzedniego.
+            if spec.get("chat") and any(self.db.task(t)["spec"].get("chat") == spec["chat"] for t in self.running):
+                self._stage(tid, "previous")
                 continue
             if self._reserved_by_other(spec):
                 self._stage(tid, "files")
@@ -463,7 +474,8 @@ class Tasks:
             # Po udanej turze nie zaczynamy od zera: zrobiona praca zostaje, a limit kończy zadanie jako nieudane.
             if state.error and state.error["kind"] == "rate_limit" and not finished_turns:
                 await self.service.refresh_usage()
-                await asyncio.to_thread(self._drop_tree, self.db.task(tid))
+                if not self.db.task(tid)["spec"].get("inherited"):
+                    await asyncio.to_thread(self._drop_tree, self.db.task(tid))
                 self.db.update_task(tid, status="rate_limited", stage="exhausted", error=state.error,
                                     resume_at=usage.resets_at(self.service.usage_data) or time.time() + 900)
                 self._changed(tid)
@@ -508,11 +520,47 @@ class Tasks:
             return folder, []
         if not repo:
             raise ValueError(tr("codex.needs_git"))
-        tree, branch, base = isolation.create(repo, tid, self.service.worktrees_dir())
-        self.db.update_task(tid, repo=repo, worktree=tree, branch=branch, base=base)
+        tree, seeded = self._tree(task, repo)
         inside = Path(tree) / Path(folder).resolve().relative_to(Path(repo).resolve())
         inside.mkdir(parents=True, exist_ok=True)
-        return str(inside), sorted(isolation.dirty(repo))[:30]
+        return str(inside), sorted(isolation.dirty(repo) - seeded)[:30]
+
+    def _tree(self, task: dict, repo: str) -> tuple[str, set[str]]:
+        """(drzewo robocze zadania, niezacommitowane pliki użytkownika, które w nim są). Kolejny krok rozmowy zaczyna
+        od tego, co zostawiły poprzednie: od ich niezintegrowanego drzewa albo od plików już nałożonych na projekt."""
+        tid, spec = task["id"], task["spec"]
+        if task["worktree"] and Path(task["worktree"]).is_dir() and spec.get("inherited"):
+            return task["worktree"], set()  # ponowienie: praca poprzedników została przy tym zadaniu
+        chat = spec.get("chat")
+        # Drzewo przejęte przez następne zadanie nosi dalej nazwę poprzedniego: jego ponowienie nie może go skasować.
+        taken = {t["worktree"] for t in self.db.tasks(limit=1000) if t["id"] != tid and t["worktree"]}
+        name = tid
+        while str(self.service.worktrees_dir() / name) in taken:
+            name += "r"
+        history = [t for t in self.db.tasks(limit=200) if chat and t["id"] != tid and t["spec"].get("chat") == chat and t["repo"] == repo]
+        pending = next((t for t in sorted(history, key=lambda t: t["finished_at"] or 0, reverse=True)
+                        if t["integration"] == "pending" and t["worktree"] and t["id"] not in self.running and Path(t["worktree"]).is_dir()), None)
+        if pending and spec["operation"] == "write":  # przejmuje drzewo: do integracji trafi całość zmian
+            with self.db.store.tx():
+                self.db.update_task(tid, repo=repo, worktree=pending["worktree"], branch=pending["branch"], base=pending["base"],
+                                    integration="pending", spec={**spec, "inherited": True})
+                self.db.update_task(pending["id"], worktree="", branch="", integration="continued")
+            self._changed(pending["id"])
+            return pending["worktree"], set()
+        if pending:  # testy biegną na kopii (artefakty nie brudzą zmian), odczyt też niczego w oryginale nie rusza
+            tree, branch, base = isolation.create(repo, name, self.service.worktrees_dir(), pending["base"])
+            isolation.copy_changes(pending["worktree"], pending["base"], tree)
+            seeded: set[str] = set()
+        else:
+            tree, branch, base = isolation.create(repo, name, self.service.worktrees_dir())
+            applied = {f for t in history if t["integration"] == "applied" and t["result"] for f in t["result"].get("files_changed") or []}
+            seeded = applied & isolation.dirty(repo)
+            if seeded:
+                base = isolation.seed(repo, tree, seeded)
+        self.db.update_task(tid, repo=repo, worktree=tree, branch=branch, base=base)
+        if pending or seeded:
+            self.db.update_task(tid, spec={**spec, "seeded": True})
+        return tree, seeded
 
     def _collect(self, tid: str, state: State, hidden: list[str]) -> dict:
         """Wynik zadania; niczego jeszcze nie sprząta, bo po nim może przyjść kolejna instrukcja."""
@@ -538,6 +586,7 @@ class Tasks:
             self.db.update_task(tid, integration="pending")
         else:  # testy zostawiają artefakty: nie są wynikiem i nie trafiają do projektu
             self._drop_tree(task)
+            self.db.update_task(tid, integration="")
 
     @staticmethod
     def _parse(text: str) -> dict:
@@ -596,6 +645,7 @@ class Tasks:
                 self.db.update_task(tid, integration="pending")
             else:
                 self._drop_tree(task)
+                self.db.update_task(tid, integration="")
         except Exception:
             log.warning("Nie posprzątano drzewa roboczego zadania")
 
@@ -643,6 +693,9 @@ class Tasks:
         task = self.db.task(tid)
         if task["integration"] != "pending" or not task["worktree"] or tid in self.running:
             raise ValueError(tr("codex.no_changes"))
+        chat = task["spec"].get("chat")
+        if chat and any(self.db.task(t)["spec"].get("chat") == chat for t in self.running):
+            raise ValueError(tr("codex.chat_working"))  # następny krok właśnie korzysta z tych zmian
         return task
 
     def review(self, tid: str) -> dict:
@@ -654,8 +707,10 @@ class Tasks:
         if self.service.claude_writes_in(task["repo"]):
             raise ValueError(tr("codex.claude_busy"))
         files = isolation.apply(task["repo"], task["worktree"], task["base"], task["spec"]["files"], allow_outside)
-        self.db.update_task(tid, integration="applied")
+        # Nałożone pliki muszą być znane następnym zadaniom także wtedy, gdy to zadanie przerwano przed raportem.
+        self.db.update_task(tid, integration="applied", result={**(task["result"] or {}), "files_changed": files})
         self._drop_tree(self.db.task(tid))
+        self.service.work.sync(tid)
         self._changed(tid)
         return files
 
@@ -663,6 +718,7 @@ class Tasks:
         task = self._pending(tid)
         self._drop_tree(task)
         self.db.update_task(tid, integration="discarded")
+        self.service.work.sync(tid)
         self._changed(tid)
 
     async def shutdown(self) -> None:

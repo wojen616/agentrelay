@@ -10,6 +10,8 @@ import { open, setting, state, ready, threadNote } from "./state.js";
 import { activity, slot } from "./activity.js";
 import { clean, declinedOffer, offerCard, offered } from "./workerOffer.js";
 import { reviewKey, reviewNodes } from "./review.js";
+import { taskCard } from "./taskCard.js";
+import { forget as forgetLinks } from "./links.js";
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -49,7 +51,10 @@ export class Chat {
     const at = (name) => pane.channel + name;
     on(at("phase"), (p) => { if (p.conversation === this.pane.id) { this.phase = p.text; this.drawStatus(p.message); } });
     on(at("ask"), (a) => { if (a.conversation === this.pane.id) { this.pane.ask = a.id ? a : null; this.drawStatus(a.message); if (this.follow) this.toBottom(); } });
-    on(at("generation"), (g) => { if (g.conversation === pane.id && g.state === "started") this.phase = null; });
+    on(at("generation"), (g) => {
+      if (g.conversation === pane.id && g.state === "started") this.phase = null;
+      else forgetLinks(); // pliki utworzone przez tę odpowiedź już istnieją
+    });
     on(at("notice"), (n) => { if (n.conversation === this.pane.id) toast(n.text); });
     on("codex-changed", () => this.draw()); // przycisk review zależy od dostępności Codexa
   }
@@ -75,6 +80,7 @@ export class Chat {
   }
 
   draw() {
+    this.el.dataset.cid = this.pane.id ?? ""; // względem tej rozmowy czytamy ścieżki w linkach
     const shown = this.pane.messages.filter((m) => m.kind !== "continue");
     if (!shown.length) { this.nodes.clear(); this.list.replaceChildren(this.empty()); return; }
     this.list.querySelector(".empty")?.remove();
@@ -113,9 +119,10 @@ export class Chat {
     node.tools = h("footer.tools");
     node.threads = h("div.thread-links", { hidden: true });
     node.review = h("div.review-area", { hidden: true });
-    node.el = h("article.message", { class: [m.role, ["report", "relay", "codex"].includes(m.kind) && "report"].filter(Boolean).join(" "), tabindex: 0,
+    node.el = h("article.message", { class: [m.role, ["report", "relay", "codex"].includes(m.kind) && "report", m.kind === "task" && "task"].filter(Boolean).join(" "), tabindex: 0,
       "aria-label": m.role === "user" ? tr("chat.your_message") : m.kind === "codex" ? tr("codex.result") : m.kind === "report" || m.kind === "relay" ? tr("chat.thread_result") : this.pane.isCodex ? tr("codex.reply") : tr("chat.claude_reply"), "data-id": m.id },
       node.think, node.files, node.body, node.status, node.review, node.threads, node.tools);
+    if (m.kind === "task") node.body.after(taskCard(m.ref, { choices: codex && this.pane.main }));
     return node;
   }
 
@@ -205,12 +212,12 @@ export class Chat {
     }
     if (m.status !== "streaming") {
       items.push(iconButton("copy", tr("common.copy"), act(async () => { await call("clipboard.write", { text: this.pane.isCodex ? clean(m.text) : m.text }); toast(tr("common.copied")); })));
-      if (m.role === "user") items.push(iconButton("edit", tr("common.edit"), () => this.pane.emit("edit", m)));
+      if (m.role === "user") { if (m.kind !== "work") items.push(iconButton("edit", tr("common.edit"), () => this.pane.emit("edit", m))); }
       else {
         if (m.kind === "codex") items.push(h("button.button.small", { type: "button", onclick: () => showTask(m.ref) }, icon("codex"), tr("codex.open_task")));
         else if (m.kind === "report" || m.kind === "relay") {
           if (this.pane.threads.some((t) => t.id === m.ref)) items.push(h("button.button.small", { type: "button", onclick: () => emit("open-thread", { id: m.ref }) }, icon("thread"), tr("common.open_thread")));
-        } else items.push(iconButton("retry", tr("chat.retry"), act(() => this.pane.call("chat.retry", { id: cid, message: m.id }))));
+        } else if (m.kind !== "task") items.push(iconButton("retry", tr("chat.retry"), act(() => this.pane.call("chat.retry", { id: cid, message: m.id }))));
         // Zaznaczony kawałek odpowiedzi idzie zamiast całości.
         if (this.pane.isCodex && m.text) items.push(h("button.button.small", { type: "button", onmousedown: (e) => e.preventDefault(),
           onclick: act(() => this.pane.panel ? insertIntoClaude({ text: selected(m.id) || clean(m.text) }) : toClaude(selected(m.id) || clean(m.text), [])) }, tr("codex.send_to_claude")));

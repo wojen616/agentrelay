@@ -13,6 +13,7 @@ from ..config import EFFORTS, PAD_ACTIONS, SHORTCUTS
 from ..core import transfer
 from ..core.media import BadFile
 from ..core.secrets import hint
+from ..desktop import links
 from ..i18n import tr
 from ..providers import claude_code
 
@@ -518,6 +519,41 @@ def screen_look(s: Scope) -> None:
 def screen_eye(s: Scope, on: bool) -> None:
     s.eye = bool(on)
     s.emit("eye", {"on": s.eye})
+
+
+# ---- linki -------------------------------------------------------------------
+def link_bases(app: App, conversation: str | None, task: str | None) -> list[Path]:
+    """Katalogi, względem których czytamy ścieżki z rozmowy: od najbliższego do ogólnych."""
+    found: list[str] = []
+    try:
+        if task:
+            row = app.codex.db.task(task)
+            found += [row["worktree"], row["spec"]["cwd"], row["repo"]]
+        if conversation:
+            conv = app.store.conversation(conversation)
+            chats = [conv]
+            for key in ("thread_of", "memory_of", "consult_of"):
+                if (other := conv.get(key)) and other != "new":
+                    chats.append(app.store.conversation(other))
+            found += [c["cwd"] for c in chats]
+            found += [app.store.project(c["project_id"])["folder"] for c in chats if c["project_id"]]
+            found += [r["root"] for r in app.store._all("SELECT root FROM work_segments WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1", conv["id"])]
+    except KeyError:  # usunięte w międzyczasie
+        pass
+    found += [app.config["tools.folder"], app.config["codex.workdir"], str(Path.home())]
+    return [Path(f) for f in dict.fromkeys(found) if f and Path(f).is_dir()]
+
+
+@rpc("links.resolve")
+def links_resolve(app: App, runs: list, conversation: str | None = None, task: str | None = None) -> list:
+    """Dla każdego fragmentu tekstu: ile jego początku to istniejący plik lub katalog. Bez tego nie ma linku."""
+    bases = link_bases(app, conversation, task)
+    return [links.resolve(str(run), bases) for run in runs[:400]]
+
+
+@rpc("links.open", gui=True)
+def links_open(app: App, target: str, conversation: str | None = None, task: str | None = None, reveal: bool = False) -> None:
+    links.open_target(target, link_bases(app, conversation, task), reveal)
 
 
 # ---- okna --------------------------------------------------------------------

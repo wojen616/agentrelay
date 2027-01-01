@@ -51,14 +51,14 @@ def dirty(repo: str) -> set[str]:
     return out - {""}
 
 
-def create(repo: str, task: str, base_dir: Path) -> tuple[str, str, str]:
+def create(repo: str, task: str, base_dir: Path, start: str = "") -> tuple[str, str, str]:
     """Zwraca (drzewo robocze, gałąź, commit bazowy)."""
     base_dir.mkdir(parents=True, exist_ok=True)
     base_dir.chmod(0o700)
     tree, branch = base_dir / task, f"codex/task-{task}"
     if tree.exists():
         remove(repo, str(tree), branch)
-    base = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    base = start or git(repo, "rev-parse", "HEAD").stdout.decode().strip()
     git(repo, "worktree", "add", "-q", "-b", branch, str(tree), base)
     return str(tree), branch, base
 
@@ -70,6 +70,37 @@ def changes(tree: str, base: str) -> dict:
     names = git(tree, *args, "--name-status", "-z", base).stdout.decode("utf-8", "surrogateescape").split("\0")
     files = [{"path": path, "status": status} for status, path in zip(names[::2], names[1::2])]
     return {"files": files, "patch": git(tree, *args, "--binary", base).stdout, "stat": git(tree, *args, "--shortstat", base).stdout.decode().strip()}
+
+
+def copy_changes(source: str, base: str, target: str) -> None:
+    """Przenosi niezintegrowane zmiany jednego drzewa na drugie z tym samym commitem bazowym."""
+    if patch := changes(source, base)["patch"]:
+        git(target, "apply", "--whitespace=nowarn", data=patch)
+
+
+def seed(repo: str, tree: str, paths: set[str]) -> str:
+    """Pliki nałożone wcześniej na projekt, a jeszcze niezacommitowane, stają się punktem startu drzewa zadania.
+    Commit zostaje na gałęzi zadania. Zwraca nowy commit bazowy."""
+    for path in paths:
+        source, target = Path(repo) / path, Path(tree) / path
+        if source.is_file() and not source.is_symlink():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+        elif not source.exists():
+            target.unlink(missing_ok=True)
+    git(tree, "add", "-A")
+    git(tree, "-c", "user.name=Claude Overlay", "-c", "user.email=worker@localhost", "-c", "commit.gpgsign=false",
+        "commit", "-q", "--allow-empty", "--no-verify", "-m", "Worker: stan z poprzednich zadań")
+    return git(tree, "rev-parse", "HEAD").stdout.decode().strip()
+
+
+def unchanged_since(repo: str, tree: str, base: str, path: str) -> bool:
+    """Czy plik użytkownika jest dokładnie taki jak w punkcie startu zadania (wtedy łatka niczego mu nie nadpisze)."""
+    file = Path(repo) / path
+    old = git(tree, "show", f"{base}:{path}", check=False)
+    if old.returncode:
+        return not file.exists()
+    return file.is_file() and file.read_bytes() == old.stdout
 
 
 def within(path: str, scope: list[str]) -> bool:
@@ -85,7 +116,7 @@ def review(repo: str, tree: str, base: str, scope: list[str]) -> dict:
     """Diff i przeszkody w integracji: konflikty z niezapisanymi zmianami i pliki spoza zakresu."""
     found = changes(tree, base)
     paths = [f["path"] for f in found["files"]]
-    conflicts = sorted(dirty(repo) & set(paths))
+    conflicts = sorted(p for p in dirty(repo) & set(paths) if not unchanged_since(repo, tree, base, p))
     applies = not found["patch"] or git(repo, "apply", "--check", "--whitespace=nowarn", data=found["patch"], check=False).returncode == 0
     return {"files": found["files"], "stat": found["stat"], "diff": found["patch"].decode("utf-8", "replace"), "conflicts": conflicts,
             "applies": applies, "outside": [p for p in paths if scope and not within(p, scope)]}
