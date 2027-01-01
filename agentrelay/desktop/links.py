@@ -177,3 +177,12 @@ def open_target(target: str, bases: list[Path], reveal: bool = False) -> None:
         _hand(QUrl.fromLocalFile(str(path.parent)))
         raise ValueError(tr("links.runnable", name=path.name))
     _hand(QUrl.fromLocalFile(str(path)))
+
+
+def open_artifact(path: Path, folder: bool = False) -> None:
+    """Rezultat zadania: strona HTML idzie do przeglądarki (to jej podgląd), reszta według zasad dla linków."""
+    if folder:
+        return _hand(QUrl.fromLocalFile(str(path.parent)))
+    if path.suffix.lower() in (".html", ".htm"):
+        return _hand(QUrl.fromLocalFile(str(path)))
+    open_target(str(path), [])

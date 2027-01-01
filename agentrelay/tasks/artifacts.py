@@ -1,0 +1,132 @@
+"""Artefakty zadań: tylko pliki, które istnieją i powstały w trakcie pracy.
+
+Zadanie w drzewie roboczym pracuje na kopii, która znika po integracji lub teście, więc rezultaty są od razu kopiowane
+do katalogu danych. Pliki wskazane przez wykonawcę muszą leżeć w katalogu zadania (dowiązania na zewnątrz odpadają).
+"""
+from __future__ import annotations
+
+import logging
+import shutil
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
+from PySide6.QtGui import QImage
+
+from ..core.store import new_id
+
+log = logging.getLogger(__name__)
+KINDS = {"image": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"), "page": (".html", ".htm"),
+         "document": (".pdf", ".md", ".txt", ".csv", ".docx", ".odt", ".xlsx"),
+         "build": (".appimage", ".deb", ".rpm", ".flatpak", ".zip", ".tar", ".gz", ".xz", ".zst", ".7z", ".exe", ".msi", ".apk", ".jar", ".whl")}
+COPY_LIMIT = 50 * 1024 * 1024
+MAX_FILES = 40
+PREVIEW_TEXT = 200_000
+
+
+def kind_of(name: str) -> str:
+    suffix = Path(name).suffix.lower()
+    return next((kind for kind, suffixes in KINDS.items() if suffix in suffixes), "file")
+
+
+def _inside(path: str, roots: list[Path]) -> Path | None:
+    for root in roots:
+        try:
+            full = (root / path).resolve()
+            if full.is_relative_to(root.resolve()) and full.is_file():
+                return full
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def find(roots: list[str], declared: list[str], changed: list[str], since: float) -> list[Path]:
+    """Wskazane przez wykonawcę (każdy rodzaj) i zmienione pliki, które da się podejrzeć (kod widać w diffie)."""
+    folders = [Path(r) for r in roots if r and Path(r).is_dir()]
+    found: dict[str, Path] = {}
+    for name, named in [*((str(n), True) for n in declared), *((str(n), False) for n in changed)]:
+        path = _inside(name, folders)
+        if not path or (not named and kind_of(path.name) == "file"):
+            continue
+        try:
+            if path.stat().st_mtime < since - 2:  # stary plik nie jest rezultatem tego zadania
+                continue
+        except OSError:
+            continue
+        found.setdefault(str(path), path)
+    return list(found.values())[:MAX_FILES]
+
+
+def preview(path: Path, kind: str, large: bool = False) -> dict:
+    """Dane do podglądu w interfejsie; rodzaje bez podglądu zwracają pusty słownik."""
+    if kind == "image":
+        image = QImage(str(path))
+        if image.isNull():
+            return {}
+        side = 1600 if large else 360
+        if max(image.width(), image.height()) > side:
+            image = image.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        return {"image": "data:image/png;base64," + bytes(data.toBase64()).decode()}
+    if kind in ("document", "diff", "page", "file"):
+        with path.open("rb") as f:
+            raw = f.read(PREVIEW_TEXT + 1)
+        if b"\0" in raw:
+            return {}
+        return {"text": raw[:PREVIEW_TEXT].decode("utf-8", "replace"), "truncated": len(raw) > PREVIEW_TEXT}
+    return {}
+
+
+class Artifacts:
+    def __init__(self, store):
+        self._store = store  # funkcja zwracająca bazę
+
+    @property
+    def folder(self) -> Path:
+        return self._store().directory / "artifacts"
+
+    def replace(self, task_id: str, files: list[Path], diff: str = "") -> list[dict]:
+        """Nowy komplet artefaktów zadania (po ponowieniu stare znikają)."""
+        self.drop(task_id)
+        target, rows = self.folder / task_id, []
+        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for number, source in enumerate(files):
+            try:
+                size, stored = source.stat().st_size, str(source)
+                if size <= COPY_LIMIT:
+                    copy = target / f"{number:02d}-{source.name}"
+                    shutil.copyfile(source, copy)
+                    stored = copy.relative_to(self._store().directory).as_posix()
+                rows.append((kind_of(source.name), source.name, stored, str(source), size))
+            except OSError as exc:
+                log.warning("Nie zachowano artefaktu %s (%s)", source.name, type(exc).__name__)
+        if diff.strip():
+            data = diff.encode("utf-8", "replace")
+            (target / "zmiany.patch").write_bytes(data)
+            rows.append(("diff", "zmiany.patch", f"artifacts/{task_id}/zmiany.patch", "", len(data)))
+        with self._store().tx() as con:
+            con.executemany("INSERT INTO artifacts(id,task_id,kind,name,path,source,size,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                            [(new_id()[:12], task_id, *row, time.time()) for row in rows])
+        return self.list(task_id)
+
+    def path(self, row: dict) -> Path:
+        stored = Path(row["path"])
+        return stored if stored.is_absolute() else self._store().directory / stored
+
+    def list(self, task_id: str) -> list[dict]:
+        rows = self._store()._all("SELECT * FROM artifacts WHERE task_id=? ORDER BY rowid", task_id)
+        return [{**r, "file": str(self.path(r))} for r in rows if self.path(r).is_file()]
+
+    def get(self, aid: str) -> dict:
+        row = self._store()._one("SELECT * FROM artifacts WHERE id=?", aid)
+        if not row or not self.path(row).is_file():
+            raise KeyError(aid)
+        return {**row, "file": str(self.path(row))}
+
+    def drop(self, task_id: str) -> None:
+        shutil.rmtree(self.folder / task_id, ignore_errors=True)
+        with self._store().tx() as con:
+            con.execute("DELETE FROM artifacts WHERE task_id=?", (task_id,))

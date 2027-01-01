@@ -22,6 +22,7 @@ from ..codex.client import CodexError
 from ..codex.runner import failure
 from ..i18n import tr
 from ..providers.adapter import Job, Outcome
+from .artifacts import Artifacts, find
 from .store import ACTIVE, DONE, RETRYABLE, UNFINISHED
 
 if TYPE_CHECKING:
@@ -73,6 +74,7 @@ class Tasks:
         self._asking: dict[str, asyncio.Lock] = {}  # jedno pytanie o zgodę naraz w każdym zadaniu
         self._waiters: dict[str, list[asyncio.Event]] = {}
         self._watch: Any = None
+        self.artifacts = Artifacts(lambda: service.app.store)
 
     @property
     def db(self):
@@ -378,6 +380,7 @@ class Tasks:
             raise ValueError(tr("codex.not_waiting"))
         if not task["spec"].get("inherited"):  # przejęte zmiany poprzednich zadań zostają
             self._drop_tree(task)
+        self.artifacts.drop(tid)
         self.full.discard(tid)  # ponowienie to nowa sesja Codexa: zgody trzeba udzielić na nowo
         self.sealed.discard(tid)
         if task["instructions"]:  # nowa sesja nie pamięta instrukcji, więc dostanie je jeszcze raz
@@ -676,13 +679,25 @@ class Tasks:
         result = {**data, "commands": [{"command": o["label"][:400], "exit_code": o.get("exit"), "status": o.get("status")}
                                        for o in ops if o["type"] == "command"][:60],
                   "files_changed": [], "diff_stat": "", "not_visible_to_codex": hidden}
+        roots, changed, diff = [task["spec"]["cwd"]], [], ""
         if not task["worktree"]:
-            result["files_changed"] = [o["label"] for o in ops if o["type"] == "file"]
-            return result
-        found = isolation.changes(task["worktree"], task["base"])
-        if task["spec"]["operation"] == "write" and found["files"]:
-            result.update(files_changed=[f["path"] for f in found["files"]], diff_stat=found["stat"])
+            result["files_changed"] = changed = [o["label"] for o in ops if o["type"] == "file"]
+        else:
+            found = isolation.changes(task["worktree"], task["base"])
+            changed = [f["path"] for f in found["files"] if f["status"] != "D"]
+            inner = Path(task["worktree"]) / Path(task["spec"]["cwd"]).resolve().relative_to(Path(task["repo"]).resolve())
+            roots = [str(inner), task["worktree"]]
+            if task["spec"]["operation"] == "write" and found["files"]:
+                result.update(files_changed=[f["path"] for f in found["files"]], diff_stat=found["stat"])
+                diff = found["patch"].decode("utf-8", "replace")[:2_000_000]
+        self._keep_artifacts(task, find(roots, result.get("artifacts") or [], changed, task["started_at"] or 0), diff)
         return result
+
+    def _keep_artifacts(self, task: dict, files: list[Path], diff: str) -> None:
+        rows = self.artifacts.replace(task["id"], files, diff)
+        for row in rows:
+            self.service.event("task.artifact_created", task["id"], {"name": row["name"], "kind": row["kind"]},
+                               key=f"artifact:{task['id']}:{task['attempts']}:{row['name']}:{row['size']}")
 
     def _settle(self, tid: str, result: dict) -> None:
         task = self.db.task(tid)
@@ -706,7 +721,7 @@ class Tasks:
             pass
         summary = text.strip().split("\n\n")[-1][:700] if text.strip() else ""
         return {"summary": summary, "report": text.strip(), "findings": [], "tests": [], "errors": [], "next_steps": [], "outcome": "",
-                "question": "", "structured": False}
+                "question": "", "artifacts": [], "structured": False}
 
     @staticmethod
     def _render(data: dict) -> str:
@@ -802,12 +817,16 @@ class Tasks:
             pass
 
     # ---- integracja zmian ----------------------------------------------------------
+    def _working(self, tid: str) -> bool:
+        """Czy zadanie jeszcze pracuje. Po zapisaniu wyniku przez chwilę figuruje w `running`, ale jest już skończone."""
+        return tid in self.running and self.db.task(tid)["status"] in UNFINISHED
+
     def _pending(self, tid: str) -> dict:
         task = self.db.task(tid)
-        if task["integration"] != "pending" or not task["worktree"] or tid in self.running:
+        if task["integration"] != "pending" or not task["worktree"] or self._working(tid):
             raise ValueError(tr("codex.no_changes"))
         chat = task["spec"].get("chat")
-        if chat and any(self.db.task(t)["spec"].get("chat") == chat for t in self.running):
+        if chat and any(self._working(t) and self.db.task(t)["spec"].get("chat") == chat for t in list(self.running)):
             raise ValueError(tr("codex.chat_working"))  # następny krok właśnie korzysta z tych zmian
         return task
 

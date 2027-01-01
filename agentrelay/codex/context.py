@@ -50,6 +50,8 @@ def build(title: str, spec: dict, project: dict | None, reports: list[tuple[str,
         parts.append("## Wcześniejsze zadania w tym katalogu\n" + "\n".join(f"- {name}: {clip(summary, 600)}" for name, summary in reports))
     if previous := spec.get("previous"):
         parts.append(f"## Dotychczasowy przebieg tego zadania\n{clip(previous)}\nKontynuuj od tego miejsca; nie powtarzaj zrobionej pracy.")
+    parts.append("W polu artifacts podaj ścieżki (względem katalogu roboczego) plików, które są rezultatem dla użytkownika: obrazów, raportów, "
+                 "dokumentów, paczek. Tylko pliki naprawdę utworzone w tym zadaniu; gdy ich nie ma, zostaw pustą listę.")
     parts.append("W polu outcome oceń uczciwie: success tylko, gdy cel jest w pełni osiągnięty i sprawdzony; partial, gdy czegoś brakuje; "
                  "failed, gdy się nie udało. Pole question wypełnij tylko, gdy bez decyzji użytkownika nie da się skończyć.")
     parts.append("Zakończ wynikiem w wymaganym formacie. Pisz w języku zlecenia. Jeśli czegoś nie dało się sprawdzić, napisz to wprost "
@@ -62,6 +64,6 @@ _TEXT, _LIST = {"type": "string"}, {"type": "array", "items": {"type": "string"}
 SCHEMA = {
     "type": "object", "additionalProperties": False,
     "properties": {"summary": _TEXT, "report": _TEXT, "findings": _LIST, "tests": _LIST, "errors": _LIST, "next_steps": _LIST,
-                   "outcome": {"type": "string", "enum": ["success", "partial", "failed"]}, "question": _TEXT},
-    "required": ["summary", "report", "findings", "tests", "errors", "next_steps", "outcome", "question"],
+                   "outcome": {"type": "string", "enum": ["success", "partial", "failed"]}, "question": _TEXT, "artifacts": _LIST},
+    "required": ["summary", "report", "findings", "tests", "errors", "next_steps", "outcome", "question", "artifacts"],
 }

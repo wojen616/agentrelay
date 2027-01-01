@@ -1,0 +1,119 @@
+"""Zdarzenia, artefakty, dostarczanie wyników i stan dla konsultanta — na testowym dostawcy."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from agentrelay.core.events import EventLog
+from agentrelay.providers.adapter import Outcome
+from agentrelay.tasks import artifacts
+from test_codex import codex, env, repo, until  # noqa: F401
+from test_core import picture
+from test_tasks import outcome, work  # noqa: F401
+
+
+@pytest.fixture
+def results(work):  # noqa: F811
+    app = work.service.app
+    app.events = EventLog(lambda: app.store)
+    seen = []
+    app.events.listeners.append(seen.append)
+    work.seen = seen
+    app.engine.on_report = lambda ref, kind: work.service.report_posted(ref)
+    yield work
+
+
+def kinds(work, tid):
+    return [e["kind"] for e in work.service.app.events.list(tid)]
+
+
+def test_events_are_ordered_and_a_repeat_is_dropped(results):
+    task = results.create()
+    results.finished(task["id"])
+    until(lambda: "task.completed" in kinds(results, task["id"]), "brak zdarzenia")
+    assert kinds(results, task["id"])[:2] == ["task.created", "task.started"]
+    events = results.service.app.events
+    assert events.publish("task.completed", task["id"], key="raz") and not events.publish("task.completed", task["id"], key="raz")
+    seqs = [e["seq"] for e in events.list(task["id"])]
+    assert seqs == sorted(seqs)
+    assert [e["seq"] for e in events.list(task["id"], after=seqs[-2])] == seqs[-1:]
+
+
+def test_only_files_that_exist_and_were_made_now_become_artifacts(results, tmp_path):
+    old = results.folder / "stary.png"
+    picture().save(str(old))
+    os.utime(old, (1, 1))
+    secret = tmp_path / "sekret.txt"
+    secret.write_text("klucz")
+    (results.folder / "link.txt").symlink_to(secret)
+
+    async def make(job):
+        picture(900, 600).save(str(Path(job.cwd) / "wykres.png"))
+        (Path(job.cwd) / "raport.md").write_text("# Raport")
+        return await outcome(artifacts=["wykres.png", "raport.md", "stary.png", "nie-ma.pdf", "link.txt", "../sekret.txt"])(job)
+    results.fake.script = make
+    task = results.create()
+    results.finished(task["id"])
+    rows = results.tasks.artifacts.list(task["id"])
+    assert sorted((r["name"], r["kind"]) for r in rows) == [("raport.md", "document"), ("wykres.png", "image")]
+    image = next(r for r in rows if r["kind"] == "image")
+    assert artifacts.preview(Path(image["file"]), "image")["image"].startswith("data:image/png;base64,")
+    assert artifacts.preview(Path(rows[0]["file"]), "document") or artifacts.preview(Path(rows[1]["file"]), "document")
+    (results.folder / "wykres.png").unlink()  # kopia w danych aplikacji zostaje
+    assert Path(results.tasks.artifacts.get(image["id"])["file"]).is_file()
+    assert "task.artifact_created" in kinds(results, task["id"])
+
+
+def test_write_task_keeps_files_and_diff_after_its_tree_is_gone(results, tmp_path):
+    folder = repo(tmp_path, "proj")
+
+    async def change(job):
+        (Path(job.cwd) / "a.txt").write_text("nowe\n")
+        (Path(job.cwd) / "strona.html").write_text("<h1>ok</h1>")
+        return await outcome()(job)
+    results.fake.script = change
+    task = results.tasks.create("zmień", {"goal": "zmień", "operation": "write", "cwd": str(folder)}, "user")
+    done = results.finished(task["id"])
+    assert done["integration"] == "pending", done["error"]
+    results.tasks.apply(task["id"])
+    assert not results.db.task(task["id"])["worktree"]
+    rows = {r["name"]: r for r in results.tasks.artifacts.list(task["id"])}
+    assert {"strona.html", "zmiany.patch"} <= set(rows) and "a.txt" in rows
+    assert "+nowe" in Path(rows["zmiany.patch"]["file"]).read_text()
+
+
+def test_result_reaches_the_conversation_once_and_survives_a_restart(results):
+    app = results.service.app
+    cid = app.store.create_conversation()["id"]
+    reports = lambda: [m for m in app.store.thread(cid) if m["kind"] == "codex"]
+    task = results.create("pierwsze", conversation_id=cid)
+    results.finished(task["id"])
+    until(lambda: results.db.task(task["id"])["delivered"], "nie dostarczono")
+    assert len(reports()) == 1 and "Zrobione" in reports()[0]["text"] and "pierwsze" in reports()[0]["text"]
+    results.service.deliver_missed()
+    assert len(reports()) == 1
+    # Wynik, który nie zdążył trafić do rozmowy (zamknięcie aplikacji), dochodzi po uruchomieniu.
+    results.tasks.pause(True)
+    lost = results.create("drugie", conversation_id=cid)["id"]
+    results.db.update_task(lost, status="interrupted", error={"kind": "restart", "message": "przerwane"})
+    results.service.deliver_missed()
+    assert len(reports()) == 2 and "przerwane" in reports()[-1]["text"]
+
+
+def test_consultant_manages_tasks_through_the_real_state(results):
+    app = results.service.app
+    cid = app.store.create_conversation()["id"]
+    results.tasks.pause(True)
+    task = results.create("audyt wydajności", conversation_id=cid)
+    bridge = results.service.claude_tools(cid, None)
+    run = lambda name, **args: json.loads(results.engine.submit(bridge.call(name, args)).result(10)["content"][0]["text"])
+    listed = run("task_list", status="unfinished", query="audyt")["tasks"]
+    assert [(t["task_id"], t["provider"], t["status"]) for t in listed] == [(task["id"], "fake", "queued")]
+    state = results.service.task_state(cid)
+    assert task["id"] in state and "queued" in state and "<relay action=" in state
+    assert run("task_cancel", task_id=task["id"])["status"] == "cancelled" and not results.fake.jobs
+    assert run("task_retry", task_id=task["id"])["status"] == "queued"
+    assert run("task_list", status="zle")["error"]
+    assert {p["id"] for p in run("provider_status")["providers"]} == {"codex", "fake"}

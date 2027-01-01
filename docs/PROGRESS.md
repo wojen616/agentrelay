@@ -8,7 +8,7 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - [x] 3. Adaptery dostawców i wykrywanie możliwości (testy: 337 jednostkowych)
 - [x] 4. Role, profile, uprawnienia, wspólny kontekst (interfejs w etapie 7; testy: test_roles)
 - [x] 5. Task Manager niezależny od dostawcy (testy: komplet 32 grup, 356 jednostkowych, test_tasks)
-- [ ] 6. Zdarzenia, wyniki, artefakty, konsultant
+- [x] 6. Zdarzenia, wyniki, artefakty, konsultant (testy: komplet 32 grup, 361 jednostkowych, test_results)
 - [ ] 7. UI, Task Center, ustawienia, powiadomienia, usunięcie obsługi pada
 - [ ] 8. Projekty i współpraca agentów
 - [ ] 9. Optymalizacja, testy, dokumentacja
@@ -58,3 +58,11 @@ Branch: `refactor/agentrelay`. Bez push, merge i wydania.
 - Po restarcie osierocony proces zadania jest kończony tylko przy zgodnym numerze i czasie startu.
 - Fallback (`tasks.fallback`) domyślnie wyłączony, najwyżej raz na zadanie; łańcuch przekazań ograniczony do 4.
 - Testy: `tests/conftest.py` izoluje XDG dla każdego testu. Wcześniej `test_tasks.py` zapisał dane testowe w prawdziwych `~/.config|.local/share|.cache/agentrelay`; usunięte po sprawdzeniu, że były tam tylko dane z testów.
+
+### Etap 6
+- `core/events.py`: tabela `events` (migracja 16); powtórki odrzuca `key`, stan i tak pochodzi z tabeli `tasks`.
+- `tasks/artifacts.py`: tylko pliki istniejące, zmienione w trakcie zadania i leżące w jego katalogu; kopiowane do `<dane>/artifacts/<zadanie>/` (do 50 MB), diff jako `zmiany.patch`. Kopie zapasowe i eksport ich nie obejmują.
+- Wynik trafia do rozmowy zlecającej; `delivered` dopiero po zapisie wiadomości, zaległe dochodzą po uruchomieniu.
+- Konsultant: Claude (plan) ma narzędzia `agentrelay/task_*` (stare `codex_*` jako aliasy). Codex i klucz API dostają migawkę stanu w bieżącej wiadomości i proponują działania znacznikiem `<relay .../>` (przycisk; wykonuje kliknięcie użytkownika).
+- Poprawiony wyścig: przegląd zmian tuż po zakończeniu zadania zgłaszał „brak zmian”.
+

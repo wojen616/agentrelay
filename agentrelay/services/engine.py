@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from contextlib import aclosing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any, Callable
 
 from ..config import Config
@@ -103,6 +103,8 @@ class Engine:
         self.roles: Any = None  # `core.roles.Roles`: model i instrukcje konsultanta dla głównych rozmów
         self.external: Callable[[str], Provider] | None = None  # dostawcy spoza rejestru (Codex), z adaptera
         self.app_tools: Callable[[str, Callable], Any] | None = None  # (rozmowa, pytanie o zgodę) → serwer narzędzi aplikacji
+        self.on_report: Callable[[str, str], None] | None = None  # wynik dopisano do rozmowy
+        self.app_state: Callable[[str], str] | None = None  # rozmowa → stan zadań dla dostawców bez narzędzi aplikacji
         self.reserved_by: Callable[[str], str] | None = None  # plik → tytuł zadania, które go zarezerwowało
         self.work: Any = None  # migawki plików wokół odpowiedzi z dostępem do nich: before(rozmowa, odpowiedź, folder), after(odpowiedź)
         self.loop = loop or asyncio.new_event_loop()
@@ -655,6 +657,8 @@ class Engine:
                 return
             for thread, text, kind in self.reports.pop(cid):
                 self.store.add_message(cid, "assistant", text, self.store.conversation(cid)["leaf_id"], kind=kind, ref=thread)
+                if self.on_report:
+                    self.on_report(thread, kind)
         self.emit("thread", {"conversation": cid})
         self.emit("lists", {})
 
@@ -754,6 +758,10 @@ class Engine:
                 request.approve = lambda tool, args: self._approve(cid, mid, tool, args)
                 if pid == "plan" and self.app_tools:
                     request.mcp = self.app_tools(cid, lambda tool, detail, always=None: self._ask(cid, mid, tool, detail, always))
+                if not request.mcp and self.app_state and request.turns and (state := self.app_state(cid)):
+                    last = request.turns[-1]  # w bieżącej wiadomości, nie w instrukcjach: początek zapytania zostaje w pamięci podręcznej
+                    if state not in last.text:
+                        request.turns[-1] = replace(last, text=f"{state}\n\n{last.text}", blocks=None, prefix_hash=None)
                 if pid in ("plan", "codex"):  # tym drogom można się wtrącić w trakcie odpowiedzi
                     if attempt or cid not in self.inboxes:  # po ponowieniu z powodu zrzutu ekranu: nowy program nie zna wtrąceń
                         self.inboxes[cid] = asyncio.Queue()

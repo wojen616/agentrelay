@@ -21,6 +21,7 @@ from .codex import api as codex_api  # noqa: F401  (rejestruje metody modułu dl
 from .codex.service import CodexService
 from .core import transfer
 from .core.roles import Roles
+from .core.events import EventLog
 from .core.media import Media
 from .core.secrets import Vault
 from .core.store import Store
@@ -71,6 +72,8 @@ class App(QObject):
         self._review: dict | None = None  # review z ostatniego powiadomienia systemowego
         self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
         self.open_store()
+        self.events = EventLog(lambda: self.store)
+        self.events.listeners.append(lambda event: self.emit("task_event", event))
         # Gdy aktywna była niezapisana nowa rozmowa („session.pending”), nie wracamy do poprzedniej.
         self.current: str | None = None if self.config["session.pending"] else self.store.last_conversation()
 
@@ -91,6 +94,7 @@ class App(QObject):
         self.roles = Roles(self.config, self.adapters, lambda pid: self.store.project_roles(pid))
         self.engine.roles = self.roles
         self.engine.app_tools = self.codex.claude_tools
+        self.engine.app_state = self.codex.task_state
         self.engine.reserved_by = self.codex.tasks.reserved
         self.engine.work = self.codex.reviews
         self.shot_target = ""  # okno, które poprosiło o zrzut, jeśli to nie Claude

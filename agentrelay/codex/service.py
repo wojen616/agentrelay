@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import paths
+from ..core import consult
 from ..i18n import tr
 from . import detect, permissions, usage
 from .adapter import CodexAdapter
@@ -111,6 +112,8 @@ class CodexService:
         self.reviews.recover()
         self.work.recover()
         self.engine.attach_store()
+        self.app.engine.on_report = lambda ref, kind: self.report_posted(ref) if kind == "codex" else None
+        self.deliver_missed()
 
         self.tasks.start()
 
@@ -244,9 +247,23 @@ class CodexService:
 
     # ---- powiązanie z Claude ----------------------------------------------------
     def claude_tools(self, conversation: str, ask) -> Bridge | None:
-        if not (self.active_module and self.config["codex.delegation"]):
+        adapters = getattr(self.app, "adapters", None) or [self.adapter]
+        if not (self.config["codex.delegation"] and any(a.capabilities().tasks and a.status().ready for a in adapters)):
             return None
         return Bridge(self, conversation, ask)
+
+    def task_state(self, conversation: str) -> str:
+        """Dla konsultanta bez narzędzi: zadania projektu tej rozmowy (bez projektu: zlecone z niej)."""
+        try:
+            conv = self.app.store.conversation(conversation)
+        except KeyError:
+            return ""
+        if conv["thread_of"]:
+            return ""
+        project = conv["project_id"]
+        tasks = [t for t in self.db.tasks(limit=200)
+                 if (t["spec"].get("project") == project if project else t["conversation_id"] == conversation)]
+        return consult.snapshot(tasks, {a.id: a.name for a in getattr(self.app, "adapters", None) or [self.adapter]})
 
     def task_finished(self, task: dict) -> None:
         """Wynik zlecenia z rozmowy Claude trafia do niej jako wiadomość. Nie uruchamia to żadnej odpowiedzi."""
@@ -263,24 +280,47 @@ class CodexService:
             self.mark_chat(cid, "error")
         elif cid and task["status"] in ("completed", "input") and not self.closing and not getattr(self.app, "watched_chat", lambda _: False)(cid):
             self.mark_chat(cid, "unread")
-        if not cid or task["delivered"] or task["status"] == "cancelled" or self.closing:
+        if cid and not self.closing:
+            self.deliver(task)
+
+    def deliver(self, task: dict) -> None:
+        """Dopisuje wynik (albo pytanie) zadania do rozmowy, z której je zlecono. `delivered` stawia dopiero zapis
+        wiadomości (`report_posted`), więc zamknięcie aplikacji w trakcie odpowiedzi nie gubi wyniku."""
+        cid = task["conversation_id"]
+        if not cid or task["delivered"] or task["status"] == "cancelled":
             return
         asks = task["status"] == "input"
         body = task["question"] if asks else (task["result"] or {}).get("summary") or (task["error"] or {}).get("message") or ""
         kind = "input" if asks else "done" if task["status"] == "completed" else "failed"
         who = self.tasks.adapter_for(task["provider"]).name
         parts = [tr(f"task.report_{kind}", title=task["title"], id=task["id"], who=who), body]
+        if kind == "done" and task["outcome"] in ("partial", "failed"):
+            parts.insert(1, tr(f"task.outcome_{task['outcome']}"))
+        if files := [a["name"] for a in self.tasks.artifacts.list(task["id"])]:
+            parts.append(tr("task.report_files", files=", ".join(files)))
         if task["integration"] == "pending":
             parts.append(tr("codex.report_pending"))
         engine = self.app.engine
         with engine._posting:
-            engine.reports.setdefault(cid, []).append((task["id"], "\n\n".join(p for p in parts if p), "codex"))
-        if not asks:  # po odpowiedzi przyjdzie jeszcze właściwy wynik
-            self.db.update_task(task["id"], delivered=1)
+            waiting = [r for r in engine.reports.get(cid, []) if not (r[0] == task["id"] and r[2] == "codex")]
+            engine.reports[cid] = [*waiting, (task["id"], "\n\n".join(p for p in parts if p), "codex")]
         try:
             engine._post_reports(cid)
         except KeyError:  # rozmowę usunięto
             engine.reports.pop(cid, None)
+
+    def report_posted(self, tid: str) -> None:
+        try:
+            if self.db.task(tid)["status"] != "input":  # po odpowiedzi przyjdzie jeszcze właściwy wynik
+                self.db.update_task(tid, delivered=1)
+        except KeyError:
+            pass
+
+    def deliver_missed(self) -> None:
+        """Po uruchomieniu: wyniki, które nie zdążyły trafić do rozmowy (zamknięcie, zadanie przerwane restartem)."""
+        for task in reversed(self.db.tasks(("completed", "failed", "blocked", "interrupted", "disconnected"), 100)):
+            if task["conversation_id"] and not task["delivered"] and not self.work.conversation(task["conversation_id"]):
+                self.deliver(task)
 
     def mark_chat(self, cid: str, mark: str) -> None:
         """Błąd lub nowy wynik zadania widać na głównym czacie, z którego je zlecono; wątek mógł się już zamknąć.

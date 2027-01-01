@@ -6,9 +6,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..config import PAD_ACTIONS
+from ..desktop import links
 from ..i18n import tr
 from ..services import handoff  # noqa: F401  (rejestruje metody „handoff.*”)
 from ..services.api import MODES, Scope, lists, rpc
+from ..tasks import artifacts
 from . import context, memory
 from .client import CodexError
 from .engine import REFINE
@@ -232,9 +234,32 @@ def task(app: App, id: str) -> dict:
     messages = s.db.messages(row["chat_id"]) if row["chat_id"] else []
     reply = next((m for m in reversed(messages) if m["role"] == "assistant"), None)
     tokens = s.db.chat(row["chat_id"])["tokens"] if row["chat_id"] else None
-    return {**_summary(app, row), "instructions": row["instructions"], "sent": row["sent"], "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
+    return {**_summary(app, row), "instructions": row["instructions"], "sent": row["sent"], "artifacts": s.tasks.artifacts.list(id), "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
             "branch": row["branch"], "output": reply and {k: reply[k] for k in ("text", "thinking", "ops", "status")},
             "ask": s.tasks.asks[id][0] if id in s.tasks.asks else None}
+
+
+@rpc("tasks.events")
+def task_events(app: App, id: str = "", after: int = 0) -> list[dict]:
+    return app.events.list(id, after)
+
+
+@rpc("artifacts.list")
+def artifacts_list(app: App, task: str) -> list[dict]:
+    return app.codex.tasks.artifacts.list(task)
+
+
+@rpc("artifacts.preview")
+def artifacts_preview(app: App, id: str, large: bool = False) -> dict:
+    """Miniatura lub powiększenie obrazu jako data:, albo początek pliku tekstowego."""
+    row = app.codex.tasks.artifacts.get(id)
+    return artifacts.preview(Path(row["file"]), row["kind"], large)
+
+
+@rpc("artifacts.open", gui=True)
+def artifacts_open(app: App, id: str, folder: bool = False) -> None:
+    row = app.codex.tasks.artifacts.get(id)
+    links.open_artifact(Path(row["file"]), folder)
 
 
 @rpc("codex.task_folder", gui=True)

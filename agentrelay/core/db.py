@@ -222,6 +222,15 @@ ALTER TABLE tasks ADD COLUMN pid TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN parent_id TEXT NOT NULL DEFAULT '';
 UPDATE tasks SET seen=1, outcome=CASE WHEN status='completed' THEN 'success' ELSE '' END;
+""", """
+-- Historia zdarzeń zadań; `key` odrzuca powtórzone dostarczenie tego samego.
+CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, task_id TEXT NOT NULL DEFAULT '',
+                    data TEXT NOT NULL DEFAULT '{}', key TEXT UNIQUE, at REAL NOT NULL);
+CREATE INDEX events_task ON events(task_id, seq);
+-- Pliki, które zadanie naprawdę wytworzyło. `path` względny: kopia w katalogu danych; `source`: skąd pochodzi.
+CREATE TABLE artifacts(id TEXT PRIMARY KEY, task_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
+                       path TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+CREATE INDEX artifacts_task ON artifacts(task_id);
 """]
 
 
