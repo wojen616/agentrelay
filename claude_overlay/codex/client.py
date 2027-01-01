@@ -71,7 +71,8 @@ class AppServer:
                 raise CodexError(type(exc).__name__, "start") from exc
             self._spawn(self._read(self.process))
             try:
-                await self._call("initialize", {"clientInfo": {"name": "claude_overlay", "title": "Claude Overlay", "version": __version__}})
+                await self._call("initialize", {"clientInfo": {"name": "claude_overlay", "title": "Claude Overlay", "version": __version__},
+                                                "capabilities": {"experimentalApi": True}})  # m.in. kończenie poleceń po FORCE
                 await self._write({"method": "initialized", "params": {}})
             except BaseException:
                 await self._end(self.process)

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import paths
 from ..i18n import tr
+from ..providers.base import FORCE_NOTE
 from . import context, isolation, permissions, usage
 from .client import CodexError
 from .provider import attachment_items
@@ -52,6 +53,7 @@ class Tasks:
         self.full: set[str] = set()  # zadania z pełną zgodą na wszystko; też tylko do zamknięcia aplikacji
         self.wakes: dict[str, asyncio.Event] = {}  # działające zadania; sygnał o nowej instrukcji
         self.sealed: set[str] = set()  # zadania domykające wynik: instrukcji już nie przyjmą
+        self.forcing: set[str] = set()  # FORCE jeszcze niewykonany
         self._asking: dict[str, asyncio.Lock] = {}  # jedno pytanie o zgodę naraz w każdym zadaniu
         self._waiters: dict[str, list[asyncio.Event]] = {}
         self._watch: Any = None
@@ -227,12 +229,31 @@ class Tasks:
             return item
         return asyncio.run_coroutine_threadsafe(add(), self.loop).result(10)
 
+    def force(self, tid: str) -> bool:
+        """Przerywa bieżącą turę zadania, żeby instrukcje weszły od razu; sesja, pliki i polecenia sprzed przerwy zostają."""
+        async def run() -> bool:
+            task = self.db.task(tid)
+            fresh = [i for i in task["instructions"] if i["status"] in ("waiting", "sent") and not i.get("forced")]
+            if not fresh or tid not in self.wakes or tid in self.sealed:
+                return False
+            ids = {i["id"] for i in fresh}
+            self.db.update_task(tid, instructions=[{**i, "forced": True} if i["id"] in ids else i for i in task["instructions"]])
+            self.forcing.add(tid)
+            self.wakes[tid].set()
+            self._changed(tid)
+            return True
+        return asyncio.run_coroutine_threadsafe(run(), self.loop).result(10)
+
+    def _unseen(self, tid: str) -> bool:
+        return any(i["status"] in ("waiting", "sent") for i in self.db.task(tid)["instructions"])
+
     def _waiting(self, tid: str) -> list[dict]:
         return [i for i in self.db.task(tid)["instructions"] if i["status"] == "waiting"]
 
     def _mark(self, tid: str, ids: set[str], status: str) -> None:
         items = self.db.task(tid)["instructions"]
-        self.db.update_task(tid, instructions=[{**i, "status": status} if i["id"] in ids else i for i in items])
+        keep = lambda i: i["status"] == "seen" and status == "sent"  # uwzględnionej nie cofamy do „przekazanej”
+        self.db.update_task(tid, instructions=[{**i, "status": status} if i["id"] in ids and not keep(i) else i for i in items])
         self._changed(tid)
 
     async def _steer(self, tid: str, state: State, wake: asyncio.Event, over: asyncio.Event) -> None:
@@ -243,11 +264,14 @@ class Tasks:
                 for item in self._waiting(tid):
                     try:
                         await self.service.client.request("turn/steer", {"threadId": state.thread_id, "expectedTurnId": state.turn_id,
-                                                                         "input": [instructed([item])]})
+                                                                         "clientUserMessageId": item["id"], "input": [instructed([item])]})
                     except CodexError as exc:
                         log.info("Codex nie przyjął instrukcji (%s)", exc.kind)
                         break
                     self._mark(tid, {item["id"]}, "sent")
+                if tid in self.forcing and not state.interrupted and not over.is_set():
+                    await self.service.runner.interrupt(state)
+                    self._drop_ask(tid)  # pytanie z przerwanej tury jest nieaktualne
             try:
                 await asyncio.wait_for(wake.wait(), 1)
             except asyncio.TimeoutError:
@@ -373,7 +397,11 @@ class Tasks:
             carried: set[str] = set()  # instrukcje w treści rozpoczynanej tury
 
             def changed(s: State) -> None:
+                if s.considered:
+                    self._mark(tid, set(s.considered), "seen")
+                    s.considered.clear()
                 if carried and s.turn_id:
+                    s.taken.update(carried)
                     self._mark(tid, set(carried), "sent")
                     carried.clear()
                 stage = s.stage
@@ -390,7 +418,7 @@ class Tasks:
                 await self.service.runner.run(state, items, policy, changed)
 
             async def turn(items: list[dict], instructions: list[dict]) -> None:
-                state.turn_id, state.status, state.error, state.stage = "", "streaming", None, "wait"
+                state.turn_id, state.status, state.error, state.stage, state.interrupted = "", "streaming", None, "wait", False
                 carried.clear()
                 carried.update(i["id"] for i in instructions)
                 over = asyncio.Event()
@@ -415,11 +443,14 @@ class Tasks:
                 await turn([*images, text_item(prompt), *map(text_item, files), *([instructed(extra)] if extra else [])], extra)
                 while True:
                     # Instrukcje, których trwająca tura nie zdążyła przyjąć, idą następną w tej samej sesji.
-                    while state.status == "done":
-                        finished_turns += 1
-                        if not (extra := self._waiting(tid)):
+                    while state.status == "done" or state.status == "stopped" and state.interrupted:
+                        finished_turns += 1  # po przerwanej turze też jest praca, której nie wolno wyrzucić
+                        forced = tid in self.forcing and (state.interrupted or self._unseen(tid))
+                        self.forcing.discard(tid)
+                        extra = self._waiting(tid)
+                        if not extra and not forced:
                             break
-                        await turn([instructed(extra)], extra)
+                        await turn([*([text_item(FORCE_NOTE)] if forced else []), *([instructed(extra)] if extra else [])], extra)
                     result = await asyncio.to_thread(self._collect, tid, state, note)
                     if state.status != "done" or not self._waiting(tid):
                         break
@@ -461,6 +492,7 @@ class Tasks:
             self._finish(tid, "failed", {"kind": "internal", "message": tr("common.internal_error")})
         finally:
             self.wakes.pop(tid, None)
+            self.forcing.discard(tid)
             self._drop_ask(tid)
 
     def _prepare(self, tid: str) -> tuple[str, list[str]]:

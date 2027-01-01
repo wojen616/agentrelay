@@ -15,14 +15,16 @@ import shutil
 import signal
 import subprocess
 import time
+import uuid
 from contextlib import aclosing
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .. import paths
 from ..i18n import tr
-from .base import Event, ModelInfo, Provider, ProviderError, Request
+from .base import FORCE_NOTE, Event, ModelInfo, Provider, ProviderError, Request
 
 log = logging.getLogger(__name__)
 
@@ -141,6 +143,15 @@ def parse_usage(data: dict) -> dict[str, Any]:
                       "limit": money(extra.get("monthly_limit")), "currency": extra.get("currency") or "USD"}}
 
 
+@dataclass
+class Live:
+    """Co dosłano działającemu programowi i na jakim to jest etapie."""
+    waiting: set[str] = field(default_factory=set)  # wysłane, jeszcze nieprzyjęte przez program
+    taken: set[str] = field(default_factory=set)  # przyjęte, model jeszcze nie odpowiada z nimi w kontekście
+    notes: set[str] = field(default_factory=set)  # dopiski FORCE (nie są wtrąceniami)
+    forced: bool = False
+
+
 class ClaudeCodeProvider(Provider):
     id = "plan"
     name = tr("plan.name")
@@ -210,6 +221,16 @@ class ClaudeCodeProvider(Provider):
         message = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None, "session_id": "", **extra}
         return json.dumps(message, ensure_ascii=False).encode() + b"\n"
 
+    def followup(self, text: str, uid: str, live: Live) -> bytes:
+        """`next`: program dołącza wiadomość przy najbliższej przerwie tury (po narzędziu), niczego nie przerywając."""
+        live.waiting.add(uid)
+        return self.user_line([{"type": "text", "text": text}], uuid=uid, priority="next")
+
+    def note(self, live: Live) -> bytes:
+        uid = str(uuid.uuid4())
+        live.notes.add(uid)
+        return self.followup(FORCE_NOTE, uid, live)
+
     async def stream(self, request: Request) -> AsyncIterator[Event]:
         program = executable()
         if not program:
@@ -230,23 +251,54 @@ class ClaudeCodeProvider(Provider):
                 # Wejście zostaje otwarte: tą drogą idą zgody i wtrącenia użytkownika.
                 while request.inbox is not None:
                     uid, text = await request.inbox.get()
-                    waiting.add(uid)
-                    process.stdin.write(self.user_line([{"type": "text", "text": text}], uuid=uid))
+                    if uid is None:
+                        # FORCE. Najpierw dopisek, potem przerwanie: wiadomości z kolejki programu ruszają razem w następnej turze,
+                        # w tym samym procesie, więc z całym dotychczasowym kontekstem.
+                        live.forced = True
+                        interrupt = {"type": "control_request", "request_id": str(uuid.uuid4()), "request": {"subtype": "interrupt"}}
+                        process.stdin.write(self.note(live) + json.dumps(interrupt).encode() + b"\n")
+                    else:
+                        process.stdin.write(self.followup(text, uid, live))
                     await process.stdin.drain()
             except (BrokenPipeError, ConnectionResetError):
                 pass  # przyczynę poda wynik programu
 
-        waiting: set[str] = set()  # wtrącenia wysłane, których program jeszcze nie przyjął
+        live = Live()
         feeder = asyncio.create_task(feed())
         try:
-            async with aclosing(self._read(process, request, waiting)) as events:
+            async with aclosing(self._read(process, request, live)) as events:
                 async for event in events:
                     yield event
         finally:
             feeder.cancel()
             await self._end(process)
 
-    async def _read(self, process: asyncio.subprocess.Process, request: Request, waiting: set[str]) -> AsyncIterator[Event]:
+    async def _read(self, process: asyncio.subprocess.Process, request: Request, live: Live) -> AsyncIterator[Event]:
+        # Prośby programu (zgody, narzędzia aplikacji) obsługujemy obok czytania: czekanie na użytkownika nie może wstrzymać
+        # strumienia, bo wtedy FORCE nie doczekałby się potwierdzenia przerwania.
+        answers: dict[str, asyncio.Task] = {}
+        turn = asyncio.Lock()  # jedno pytanie o zgodę naraz
+
+        async def answer(data: dict) -> None:
+            try:
+                async with turn:
+                    await self._answer(process, request, data)
+            except Exception:
+                log.exception("Nie odpowiedziano programowi")
+                process.stdin.write(json.dumps({"type": "control_response", "response": {
+                    "request_id": data["request_id"], "subtype": "error", "error": "Internal error"}}).encode() + b"\n")
+
+        try:
+            async with aclosing(self._events(process, request, live, answers, answer)) as events:
+                async for event in events:
+                    yield event
+        finally:
+            for task in answers.values():
+                task.cancel()
+            await asyncio.gather(*answers.values(), return_exceptions=True)
+
+    async def _events(self, process, request: Request, live: Live, answers: dict, answer) -> AsyncIterator[Event]:
+        armed: set[str] = set()  # wtrącenia, które są w kontekście właśnie zaczętej odpowiedzi modelu
         usage: dict[str, int] = {}
         text, model, reason, limit = [], request.model, None, None
         timeout = float(self.setting("claude.timeout"))
@@ -254,6 +306,8 @@ class ClaudeCodeProvider(Provider):
             try:
                 line = await asyncio.wait_for(process.stdout.readline(), timeout)
             except asyncio.TimeoutError:
+                if any(not task.done() for task in answers.values()):  # czekamy na użytkownika, nie na program
+                    continue
                 raise ProviderError("timeout", tr("plan.timeout"), retryable=True) from None
             if not line:
                 if limit and limit.get("status") == "rejected":
@@ -272,8 +326,12 @@ class ClaudeCodeProvider(Provider):
                 event = data["event"]
                 if event["type"] == "message_start":
                     model = event["message"].get("model") or model
+                    armed = set() if live.notes & live.waiting else set(live.taken)  # po FORCE liczy się dopiero tura z dopiskiem
                 elif event["type"] == "content_block_start":
                     block = event["content_block"]["type"]
+                    for uid in armed & live.taken:  # to jest sygnał „uwzględniono”: model odpowiada z wtrąceniem w kontekście
+                        live.taken.discard(uid)
+                        yield Event("considered", uid)
                     if block == "text" and text:  # tekst przed użyciem narzędzia i po nim to osobne akapity
                         text.append("\n\n")
                         yield Event("text", "\n\n")
@@ -291,23 +349,38 @@ class ClaudeCodeProvider(Provider):
                 for block in data["message"]["content"]:
                     if block["type"] == "tool_use":
                         yield Event("tool", label(block["name"], block["input"]))
-            elif kind == "user" and data.get("isReplay") and data.get("uuid") in waiting:
-                waiting.discard(data["uuid"])
-                yield Event("injected", data["uuid"])
+            elif (kind == "user" and data.get("isReplay") and data.get("uuid") in live.waiting
+                  or kind == "command_lifecycle" and data.get("state") == "started" and data.get("command_uuid") in live.waiting):
+                uid = data.get("command_uuid") or data["uuid"]
+                live.waiting.discard(uid)
+                if uid not in live.notes:
+                    live.taken.add(uid)
+                    yield Event("injected", uid)
             elif kind == "control_request":
-                await self._answer(process, request, data)
+                answers[data["request_id"]] = asyncio.create_task(answer(data))
+            elif kind == "control_cancel_request":
+                if task := answers.pop(data.get("request_id"), None):
+                    task.cancel()
             elif kind == "rate_limit_event":
                 limit = data.get("rate_limit_info") or {}
                 yield Event("limits", data={"plan": self.windows(limit)})
                 if limit.get("isUsingOverage"):
                     yield Event("notice", tr("plan.overage"))
             elif kind == "result":
-                if data.get("is_error"):
+                aborted = live.forced and str(data.get("terminal_reason") or "").startswith("aborted")  # przerwaliśmy sami
+                if data.get("is_error") and not aborted:
                     raise self.failure(data, limit)
                 for k, v in (data.get("usage") or {}).items():
                     if isinstance(v, int):
                         usage[k] = usage.get(k, 0) + v
-                if waiting:  # wtrącenie przyszło za późno na tę turę: program odpowie na nie w następnej
+                if aborted:
+                    for task in answers.values():
+                        task.cancel()
+                    if not live.waiting:  # dopisek wszedł jeszcze do przerwanej tury: bez drugiego praca by stanęła
+                        process.stdin.write(self.note(live))
+                        await process.stdin.drain()
+                    continue
+                if live.waiting:  # wtrącenie przyszło za późno na tę turę: program odpowie na nie w następnej
                     continue
                 yield Event("final", data={"blocks": [{"type": "text", "text": "".join(text)}], "stop_reason": reason or data.get("stop_reason") or "end_turn",
                                            "stop_details": None, "model": f"{self.id}:{model}", "usage": usage})

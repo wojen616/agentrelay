@@ -41,6 +41,8 @@ hr { width: 100%; margin: .25rem 0; border: 0; border-top: 1px solid rgb(var(--l
 .button.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
 .button.primary:hover { filter: brightness(1.08); }
 .button.danger { color: var(--danger); }
+.button.force, .send.force { background: var(--danger); border-color: transparent; color: #fff; font-weight: 700; }
+.send.force { width: auto; padding: 0 .8rem; border-radius: 9px; }
 .button.small { min-height: calc(var(--control) * .8); padding: 0 .65rem; font-size: .9em; }
 .button .icon { width: 1.05rem; height: 1.05rem; }
 .ghost { display: flex; align-items: center; gap: .6rem; min-height: var(--control); padding: 0 .6rem; border-radius: 8px; color: var(--soft); }

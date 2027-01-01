@@ -90,7 +90,10 @@ W oknie projektu możesz wskazać **folder z plikami**. W rozmowach i wątkach t
 Gdy Claude jeszcze odpowiada, możesz pisać dalej:
 
 - **Enter** („Do kolejki”): wiadomość pójdzie sama po zakończeniu odpowiedzi. Pozycje w kolejce można edytować i usuwać.
-- **Ctrl+Enter** („Wtrąć”): Claude dostaje tekst w trakcie pracy, zwykle zaraz po bieżącym działaniu. Tylko modele „plan” i tylko sam tekst.
+- **Ctrl+Enter** albo przycisk **Wtrąć**: agent dostaje tekst w trakcie pracy i pracuje dalej. Tylko sam tekst.
+- **FORCE** (ten sam przycisk, czerwony, dopóki agent nie uwzględni wtrącenia): przerywa bieżącą odpowiedź lub polecenie i w tej samej sesji zajmuje się wtrąceniem od razu. Historia i wykonane zmiany zostają, treść nie idzie drugi raz. Kolejne wtrącenie przy czerwonym przycisku wyślesz Ctrl+Enter. Tak samo działają instrukcje dla zadań Workera.
+
+Kiedy agent czyta zwykłe wtrącenie: Claude (plan) po bieżącym narzędziu, a gdy tylko pisze, dopiero po skończeniu odpowiedzi; Codex po około sekundzie podczas pisania, a podczas polecenia po jego zakończeniu. Claude przez płatne API nie przyjmuje niczego w trakcie: wtrącenie czeka na koniec odpowiedzi, a FORCE zatrzymuje ją i wysyła od razu. Przerwane polecenie mogło się nie dokończyć, więc agent może je sprawdzić i uruchomić ponownie.
 
 Po zatrzymaniu lub błędzie kolejka czeka na „Wyślij”. Kolejka znika po zamknięciu aplikacji.
 

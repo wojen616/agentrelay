@@ -106,7 +106,10 @@ A reply that hits your plan limit waits until the limit resets and then resumes 
 You can keep typing while Claude is still answering:
 
 - **Enter** (queue): the message is sent when the reply finishes. Queued messages can be edited or removed.
-- **Ctrl+Enter** (interject): Claude receives the text while working, usually right after the current action. Plan models only, text only.
+- **Ctrl+Enter** or the **Interject** button: the agent receives the text while it works and carries on. Text only.
+- **FORCE** (the same button, red until the agent has taken the interjection into account): stops the current reply or command and deals with the interjection at once, in the same session. History and changes made so far stay, and the text is not sent twice. While the button is red, send another interjection with Ctrl+Enter. Instructions to Worker tasks work the same way.
+
+When an agent reads a plain interjection: Claude (plan) after the current tool, or only after the reply ends if it is just writing; Codex after about a second while writing, or after the current command finishes. Claude through the paid API accepts nothing mid-reply: the interjection waits for the end, and FORCE stops the reply and sends it at once. An interrupted command may be unfinished, so the agent may check it and run it again.
 
 After a stop or an error the queue waits for you. It is not kept after the app quits.
 

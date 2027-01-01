@@ -146,6 +146,7 @@ def turn(thread, tid, params):
     note("item/reasoning/summaryTextDelta", **base, itemId="r1", summaryIndex=0, delta="Myślę.")
     if "BLOK" in text:
         return block_turn(thread, tid, params, text)
+    begin = lambda name: note("item/started", **base, item={"id": name, "type": "agentMessage", "text": ""})
     words = []
     command = lambda name: ask("item/commandExecution/requestApproval", {**base, "itemId": name, "command": name, "cwd": params["cwd"]})
     if "ZGODA" in text:
@@ -155,6 +156,16 @@ def turn(thread, tid, params):
     if "ROWNOLEGLE" in text:
         for reply in [command("pierwsze"), command("drugie")]:
             words.append(f"rownolegle={json.loads(reply()).get('decision')} ")
+    for name in re.findall(r"POLECENIE:([\w.-]+)", text):  # długie polecenie: trwa, aż pojawi się plik albo przerwanie
+        run = {"id": "cmd", "type": "commandExecution", "command": "sleep 99", "status": "inProgress"}
+        note("item/started", **base, item=run)
+        for _ in range(600):
+            if tid in interrupted or os.path.exists(os.path.join(here, name)):
+                break
+            time.sleep(.02)
+        if tid in interrupted:
+            return done("interrupted")
+        note("item/completed", **base, item={**run, "status": "completed", "exitCode": 0})
     for name in re.findall(r"CZEKAJ:([\w.-]+)", text):
         for _ in range(600):
             if tid in interrupted or os.path.exists(os.path.join(here, name)):
@@ -168,6 +179,7 @@ def turn(thread, tid, params):
         item = {"id": f"f-{name}", "type": "fileChange", "changes": [{"path": path, "diff": "+zmiana Codexa"}], "status": "completed"}
         note("item/started", **base, item={**item, "status": "inProgress"})
         note("item/completed", **base, item=item)
+    begin("m1")
     words += [f"codex{i} " for i in range(300 if "WOLNO" in text else 3)]
     for word in words:
         if tid in interrupted:
@@ -175,6 +187,8 @@ def turn(thread, tid, params):
         note("item/agentMessage/delta", **base, itemId="m1", delta=word)
         time.sleep(.05 if "WOLNO" in text else .01)
     closed_to_steer.add(tid)
+    if steered.get(tid):
+        begin("m2")  # następne zapytanie do modelu: ma już wtrącenia w historii
     words += [f"ster={line} " for line in steered.get(tid, [])]
     for line in steered.get(tid, []):
         note("item/agentMessage/delta", **base, itemId="m1", delta=f"ster={line} ")
@@ -229,8 +243,10 @@ def handle(method, params):
             raise KeyError("no active turn to steer")
         said = params["input"][0]["text"].split("\n\n", 1)[-1]
         steered[tid].append(said)
+        note("item/started", threadId=params["threadId"], turnId=tid,  # Codex od razu zapisuje ją w historii tury
+             item={"id": f"um-{said}", "type": "userMessage", "clientId": params.get("clientUserMessageId"), "content": params["input"]})
         return {"turnId": tid}
-    if method in ("thread/unsubscribe", "thread/revert"):
+    if method in ("thread/unsubscribe", "thread/revert", "thread/backgroundTerminals/clean"):
         return {}
     if method == "thread/list":
         return {"data": [{"id": "cli-1", "name": "Sesja z terminala", "cwd": "/tmp", "updatedAt": 1798000000, "ephemeral": False}]}

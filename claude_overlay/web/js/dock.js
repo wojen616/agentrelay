@@ -43,7 +43,6 @@ class PanelComposer extends Composer {
 
   meter() { return null; }
   effort() { return this.pane.params().effort || setting("codex.effort") || this.pane.modelInfo().default_effort; }
-  canInterject() { return true; }
 
   add(attachments) {
     if (attachments.some((a) => a.kind === "pdf")) toast(tr("codex.no_pdf"), "error");

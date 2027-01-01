@@ -126,17 +126,10 @@ class CodexEngine(Engine):
 
     def interject(self, cid: str, text: str) -> bool:
         def put() -> bool:
-            if not text.strip():
-                return False
-            if self._redo(cid, text, []):
+            if text.strip() and self._redo(cid, text, []):
                 return True
-            with self._lock:
-                inbox = self.inboxes.get(cid)
-            if inbox is None:
+            if not Engine.interject(self, cid, text):
                 return False
-            uid = str(uuid.uuid4())
-            self.undelivered.setdefault(cid, {})[uid] = text
-            inbox.put_nowait((uid, text))
             if mid := self.generating.get(cid):
                 self.heard.setdefault(mid, []).append({"text": text, "attachments": []})
             return True
@@ -144,6 +137,7 @@ class CodexEngine(Engine):
 
     def stop(self, cid: str) -> None:
         def halt() -> None:
+            self.rushed.discard(cid)
             said = self.replacing.pop(self.generating.get(cid, ""), None)
             if said is None:
                 if task := self.tasks.get(cid):
@@ -156,18 +150,6 @@ class CodexEngine(Engine):
         self.loop.call_soon_threadsafe(halt)
 
     # ---- wiadomość w trakcie generowania promptu -----------------------------------
-    def _on_loop(self, fn):
-        try:
-            running = asyncio.get_running_loop()
-        except RuntimeError:
-            running = None
-        if running is self.loop:
-            return fn()
-
-        async def call():
-            return fn()
-        return self.submit(call()).result(30)
-
     def _launch(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
         self.written[mid] = self.store.message(mid)["text"] if held else ""
         self.generating[cid] = mid

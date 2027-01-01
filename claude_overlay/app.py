@@ -39,7 +39,7 @@ from .services.engine import Engine
 log = logging.getLogger(__name__)
 CLAUDE_ONLY = ("models", "key", "limits", "eye", "thread_note")
 # Zdarzenia rozmów Codexa, które widzi też panel „Ask Codex” w oknie Claude (pod nazwą z przedrostkiem „codex:”).
-PANEL_EVENTS = ("delta", "phase", "generation", "ask", "queue", "conversation", "deleted", "thread", "notice", "lists", "eye")
+PANEL_EVENTS = ("delta", "phase", "generation", "ask", "queue", "interject", "conversation", "deleted", "thread", "notice", "lists", "eye")
 
 
 class App(QObject):

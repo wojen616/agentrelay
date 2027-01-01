@@ -313,7 +313,9 @@ def worker_takes_instructions_and_full_access():
                                "t.dispatchEvent(new Event('input')); })()")
     for number, text in enumerate(("pierwsza uwaga", "druga uwaga"), 1):
         write(text)
-        codex("document.querySelector('.task-composer .send').click()")
+        # Po pierwszej instrukcji przycisk jest przyciskiem FORCE, więc następną wysyła się skrótem.
+        codex("document.querySelector('.task-composer .send').click()" if number == 1 else
+              "document.querySelector('.task-composer textarea').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true}))")
         tell(f"document.querySelectorAll('.task-view .instructions li.sent').length === {number}", "instrukcja przekazana")
     tell("document.querySelector('.task-composer textarea').value === ''", "puste pole po wysłaniu")
     h.picture("codex-worker-instrukcje")

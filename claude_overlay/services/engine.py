@@ -74,6 +74,9 @@ class Engine:
         self.queue: dict[str, list[dict]] = {}  # wiadomości czekające na koniec odpowiedzi; żyją do zamknięcia aplikacji
         self.inboxes: dict[str, asyncio.Queue] = {}  # rozmowy, do których można się teraz wtrącić
         self.undelivered: dict[str, dict[str, str]] = {}  # wtrącenia jeszcze nieprzyjęte przez model
+        # Wtrącenia, których model jeszcze nie uwzględnił: dopóki tu są, przycisk wtrącenia jest przyciskiem FORCE.
+        self.interjected: dict[str, dict[str, dict]] = {}  # rozmowa → numer → {text, stage: sent|accepted|queued, forced}
+        self.rushed: set[str] = set()  # zatrzymane przyciskiem FORCE: kolejka rusza od razu po zwolnieniu rozmowy
         self.delegations: dict[str, list[tuple[str, str]]] = {}  # zadania z odpowiedzi, jeszcze bez wątków
         self.asked: set[str] = set()  # odpowiedzi w wątkach, w których model sam powiedział, że czeka na użytkownika
         self.reports: dict[str, list[tuple[str, str, str]]] = {}  # (wątek, treść, rodzaj) czekające, aż główny czat skończy
@@ -133,6 +136,19 @@ class Engine:
     def submit(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.loop)
 
+    def _on_loop(self, fn):
+        """Wykonuje `fn` w pętli silnika i zwraca wynik; tam zmienia się stan trwających odpowiedzi."""
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self.loop:
+            return fn()
+
+        async def call():
+            return fn()
+        return self.submit(call()).result(30)
+
     def active(self) -> list[str]:
         with self._lock:
             return list(self._reserved)
@@ -146,6 +162,9 @@ class Engine:
 
     def _launch(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
         def launch() -> None:
+            # Skrzynka powstaje razem z odpowiedzią: wtrącenie wysłane, zanim zapytanie jest gotowe, poczeka w niej, a nie w kolejce.
+            if self.provider_id(model) in ("plan", "codex"):
+                self.inboxes[cid] = asyncio.Queue()
             task = self.tasks[cid] = self.loop.create_task(self._generate(cid, parent, mid, model, held, auto))
             task.add_done_callback(lambda _: self._release(cid, mid))
         self.loop.call_soon_threadsafe(launch)
@@ -328,25 +347,65 @@ class Engine:
             found = next((i for i in items if i["id"] == item), None)
             if found:
                 items.remove(found)
+        if found and self.interjected.get(cid, {}).pop(item, None):
+            self._interjections_changed(cid)
         self._queue_changed(cid)
         return found
 
-    def interject(self, cid: str, text: str) -> bool:
-        """Podaje tekst modelowi w trakcie odpowiedzi. False: ta rozmowa teraz tego nie przyjmie."""
-        with self._lock:
-            inbox = self.inboxes.get(cid)
-        if inbox is None or not text.strip():
-            return False
+    # ---- wtrącenia i FORCE -------------------------------------------------------
+    def interjections(self, cid: str) -> list[dict]:
+        return [{"id": uid, **item} for uid, item in list(self.interjected.get(cid, {}).items())]
 
-        def put() -> None:
-            if self.inboxes.get(cid) is inbox:
-                uid = str(uuid.uuid4())
+    def _interjections_changed(self, cid: str) -> None:
+        self.emit("interject", {"conversation": cid, "items": self.interjections(cid)})
+
+    def _remember(self, cid: str, uid: str, text: str, stage: str) -> None:
+        self.interjected.setdefault(cid, {})[uid] = {"text": text, "stage": stage, "forced": False}
+        self._interjections_changed(cid)
+
+    def interject(self, cid: str, text: str) -> bool:
+        """Podaje tekst modelowi w trakcie odpowiedzi. False: ta rozmowa niczego teraz nie generuje."""
+        def put() -> bool:
+            if not text.strip():
+                return False
+            uid = str(uuid.uuid4())
+            if (inbox := self.inboxes.get(cid)) is not None:
                 self.undelivered.setdefault(cid, {})[uid] = text
                 inbox.put_nowait((uid, text))
-            else:  # odpowiedź skończyła się w międzyczasie
-                self.enqueue(cid, text, [])
-        self.loop.call_soon_threadsafe(put)
-        return True
+                self._remember(cid, uid, text, "sent")
+                return True
+            if cid not in self._reserved:
+                return False
+            # Ta droga (płatne API) nie przyjmie niczego w trakcie: wiadomość czeka na koniec odpowiedzi albo na FORCE.
+            with self._lock:
+                self.queue.setdefault(cid, []).append({"id": uid, "text": text, "attachments": []})
+            self._remember(cid, uid, text, "queued")
+            self._queue_changed(cid)
+            return True
+        return self._on_loop(put)
+
+    def force(self, cid: str) -> bool:
+        """Przerywa bieżącą pracę, żeby model zajął się wtrąceniami od razu. Treści nie wysyła drugi raz."""
+        def put() -> bool:
+            waiting = self.interjected.get(cid, {})
+            fresh = [uid for uid, item in waiting.items() if not item["forced"]]
+            if not fresh or cid not in self._reserved:
+                return False
+            for uid in fresh:
+                waiting[uid]["forced"] = True
+            if (inbox := self.inboxes.get(cid)) is not None:
+                inbox.put_nowait((None, None))  # po wtrąceniach, więc dostawca zobaczy je najpierw
+            else:
+                with self._lock:
+                    queue = self.queue.get(cid, [])
+                    queue.sort(key=lambda item: item["id"] not in waiting)
+                self.rushed.add(cid)
+                self._queue_changed(cid)
+                if task := self.tasks.get(cid):
+                    task.cancel()
+            self._interjections_changed(cid)
+            return True
+        return self._on_loop(put)
 
     def _own(self, cid: str, mid: str, role: str) -> dict:
         m = self.store.message(mid)
@@ -356,6 +415,7 @@ class Engine:
 
     def stop(self, cid: str) -> None:
         def cancel() -> None:
+            self.rushed.discard(cid)
             if task := self.tasks.get(cid):
                 task.cancel()
         self.loop.call_soon_threadsafe(cancel)
@@ -452,6 +512,10 @@ class Engine:
             self.store.update_message(mid, status="interrupted" if self.closing else "stopped")
             if not self.closing:
                 self.store.drop_wait(cid)
+        if self.interjected.pop(cid, None):
+            self._interjections_changed(cid)
+        rushed = cid in self.rushed
+        self.rushed.discard(cid)
         if self._replace(cid, mid):
             return
         reply = self.store.message(mid)
@@ -476,7 +540,7 @@ class Engine:
             self._delegate(cid, mid, tasks)
             self._report(cid, reply)
         self._post_reports(cid)
-        if reply["status"] == "done" and not reply["error"]:
+        if reply["status"] == "done" and not reply["error"] or rushed and not self.closing:
             self.dispatch(cid)
 
     # ---- zadania w wątkach -----------------------------------------------------
@@ -637,11 +701,11 @@ class Engine:
                 if pid == "plan" and self.app_tools:
                     request.mcp = self.app_tools(cid, lambda tool, detail, always=None: self._ask(cid, mid, tool, detail, always))
                 if pid in ("plan", "codex"):  # tym drogom można się wtrącić w trakcie odpowiedzi
-                    request.inbox = asyncio.Queue()
-                    for item in self.undelivered.get(cid, {}).items():  # po ponowieniu z powodu zrzutu ekranu
-                        request.inbox.put_nowait(item)
-                    with self._lock:
-                        self.inboxes[cid] = request.inbox
+                    if attempt or cid not in self.inboxes:  # po ponowieniu z powodu zrzutu ekranu: nowy program nie zna wtrąceń
+                        self.inboxes[cid] = asyncio.Queue()
+                        for uid, item in self.interjected.get(cid, {}).items():
+                            self.inboxes[cid].put_nowait((uid, item["text"]))
+                    request.inbox = self.inboxes[cid]
                 # Znacznik wyłapujemy także za drugim razem, żeby nigdy nie trafił do rozmowy.
                 watcher = look.Watcher() if look.PROMPT in request.system else None
                 delegating, in_thread = self.delegation_prompt() in request.system, bool(self.store.conversation(cid)["thread_of"])
@@ -673,6 +737,12 @@ class Engine:
                                 quoted = said.strip().replace("\n", "\n> ")
                                 add("text", f"\n\n> {tr('engine.interjection')} {quoted}\n\n")
                                 flush()
+                            if item := self.interjected.get(cid, {}).get(event.text):
+                                item["stage"] = "accepted"
+                                self._interjections_changed(cid)
+                        elif event.type == "considered":  # model odpowiada już z tym wtrąceniem w kontekście
+                            if self.interjected.get(cid, {}).pop(event.text, None):
+                                self._interjections_changed(cid)
                         elif event.type == "start":
                             result["prefix_hash"] = event.data["prefix_hash"]
                             if event.data["limits"]:

@@ -146,7 +146,8 @@ def chat_open(s: Scope, id: str) -> dict:
     live, active = dict(s.engine.live), id in s.engine.active()
     messages = [{**m, **live[m["id"]]} if m["status"] == "streaming" and m["id"] in live else m for m in store.thread(id)]
     return {"conversation": store.conversation(id), "messages": messages, "active": active, "draft": store.draft(id), "usage": store.usage_total(id),
-            "ask": s.engine.pending(id), "wait": s.engine.waiting(id), "queue": s.engine.queued(id), "threads": threads(s, id)}
+            "ask": s.engine.pending(id), "wait": s.engine.waiting(id), "queue": s.engine.queued(id), "threads": threads(s, id),
+            "interjections": s.engine.interjections(id)}
 
 
 def threads(s: Scope, cid: str) -> list[dict]:
@@ -345,6 +346,11 @@ def chat_interject(s: Scope, id: str, text: str) -> None:
     if not s.engine.interject(id, text):
         s.engine.enqueue(id, text, [])
     s.store.save_draft(id, "", [])
+
+
+@shared("chat.force")
+def chat_force(s: Scope, id: str) -> bool:
+    return s.engine.force(id)  # False: model zdążył już uwzględnić wtrącenie albo skończył
 
 
 @shared("chat.unqueue")

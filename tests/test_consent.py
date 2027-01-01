@@ -178,7 +178,7 @@ def test_refused_instruction_continues_the_same_session(codex, tmp_path):  # noq
     assert statuses(codex, tid) == ["waiting"]
     (codex.bin / "dalej").write_text("")
     task = codex.finished(tid)
-    assert task["status"] == "completed" and statuses(codex, tid) == ["sent"]
+    assert task["status"] == "completed" and statuses(codex, tid) == ["seen"]
     assert task["result"]["files_changed"] == ["a.md", "b.md"] and task["integration"] == "pending"  # postęp został
     assert len(turns(codex)) == 2 and len(codex.calls("thread/start")) == 1
     assert turns(codex)[0]["threadId"] == turns(codex)[1]["threadId"] and "dopisz" in turns(codex)[1]["input"][0]["text"]
@@ -204,7 +204,7 @@ def test_instruction_during_approval_and_at_the_very_end(codex, tmp_path, monkey
     before = len(turns(codex))
     tid = start_task(codex, "krótkie", tmp_path)
     codex.finished(tid)
-    assert statuses(codex, tid) == ["sent"] and len(turns(codex)) == before + 2
+    assert statuses(codex, tid) == ["seen"] and len(turns(codex)) == before + 2
     with pytest.raises(ValueError, match="nie przekazano"):
         service.tasks.interject(tid, "za późno")
 
@@ -217,7 +217,7 @@ def test_instructions_wait_for_start_and_are_marked_when_stopped(codex, tmp_path
     assert statuses(codex, tid) == ["waiting"]
     service.tasks.pause(False)
     codex.finished(tid)
-    assert statuses(codex, tid) == ["sent"] and "od początku" in turns(codex)[0]["input"][1]["text"]
+    assert statuses(codex, tid) == ["seen"] and "od początku" in turns(codex)[0]["input"][1]["text"]
 
     tid = start_task(codex, "BEZSTERU CZEKAJ:nigdy", tmp_path)
     until(lambda: len(codex.calls("turn/start")) == 2, "tura")

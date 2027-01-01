@@ -21,7 +21,7 @@ export class Composer {
     this.modelButton = h("button.model", { type: "button", title: tr("composer.model_effort"), onclick: (e) => this.modelMenu(e.currentTarget) });
     this.eye = iconButton("eye", "", act(async () => { await this.pane.call("screen.eye", { on: !this.pane.looks() }); this.focus(); }), "eye");
     this.queueButton = h("button.button.small", { type: "button", title: tr("composer.queue_hint"), onclick: act(() => this.submit()) }, tr("composer.queue"));
-    this.nowButton = h("button.button.small", { type: "button", title: tr("composer.now_hint"), onclick: act(() => this.submit(true)) }, tr("composer.now"));
+    this.nowButton = h("button.button.small", { type: "button", title: tr("composer.now_hint"), onclick: act(() => this.now()) }, tr("composer.now"));
     this.waiting = h("div.queue", { hidden: true, "aria-label": tr("composer.queue_label") });
     this.el = h("form.composer", { onsubmit: (e) => e.preventDefault() }, this.waiting, this.banner, this.tray, this.input,
       h("div.composer-bar",
@@ -46,6 +46,7 @@ export class Composer {
     pane.on("chat", () => this.drawQueue());
     pane.on("moved", () => act(() => this.move())());
     pane.on("queue-ready", () => this.drawQueue());
+    pane.on("interject-ready", () => { this.drawQueue(); this.drawButtons(); });
     on("activity", () => { this.drawButtons(); this.drawQueue(); });
     pane.on("options", () => this.drawButtons());
     on("settings-ready", () => this.drawButtons());
@@ -160,13 +161,19 @@ export class Composer {
   drawQueue() {
     const id = this.pane.id, running = this.pane.busy();
     const button = (label, run) => h("button.button.small", { type: "button", onclick: act(run) }, label);
-    this.waiting.replaceChildren(...this.pane.queue.map((item, i) => h("div.queued",
+    // Wtrącenia, które agent już dostał, ale jeszcze ich nie uwzględnił; czekające w kolejce widać niżej jako kolejkę.
+    const open = running ? this.pane.interjections : [];
+    const said = open.filter((item) => item.stage !== "queued" || item.forced).map((item) => h("div.queued.interjection",
+      h("span.grow", { title: item.text }, `✎ ${item.text}`),
+      h("small", { role: "status" }, tr(item.forced ? "composer.stage_forced" : `composer.stage_${item.stage}`))));
+    const marked = new Set(open.map((item) => item.id));
+    this.waiting.replaceChildren(...said, ...this.pane.queue.map((item, i) => h("div.queued",
       h("span.grow", { title: item.text }, `${item.attachments.length ? `📎${item.attachments.length} ` : ""}${item.text}`),
-      running && this.canInterject() && !item.attachments.length && button(tr("composer.now"), () => this.pane.call("chat.interject_queued", { id, item: item.id })),
+      running && !marked.has(item.id) && !item.attachments.length && button(tr("composer.now"), () => this.pane.call("chat.interject_queued", { id, item: item.id })),
       !running && !i && button(tr("composer.send"), () => this.pane.call("chat.resume_queue", { id })),
       button(tr("common.edit"), () => this.takeBack(id, item.id)),
       iconButton("close", tr("composer.unqueue"), act(() => this.pane.call("chat.unqueue", { id, item: item.id }))))));
-    this.waiting.hidden = !this.pane.queue.length;
+    this.waiting.hidden = !this.waiting.childElementCount;
     emit("resized");
   }
 
@@ -179,7 +186,22 @@ export class Composer {
     this.focus();
   }
 
-  canInterject() { return this.pane.model().startsWith("plan:"); }
+  // ---- wtrącenie i FORCE ------------------------------------------------------
+  /** Co robi przycisk wtrącenia: "force" (czeka wtrącenie), "forcing" (przerwanie w toku) albo "" (zwykły). */
+  forceState() {
+    if (!this.pane.busy()) return "";
+    if (this.inflight?.id === this.pane.id) return "force"; // od pierwszego kliknięcia, bez czekania na odpowiedź
+    const open = this.pane.interjections;
+    return open.some((item) => !item.forced) ? "force" : open.length ? "forcing" : "";
+  }
+
+  async now() {
+    if (this.forceState() !== "force") return this.submit(true);
+    const id = this.pane.id;
+    await this.inflight?.sent; // FORCE nie może wyprzedzić wiadomości, której dotyczy
+    await this.pane.call("chat.force", { id });
+    this.focus();
+  }
 
   // ---- wysyłanie -------------------------------------------------------------
   async submit(now = false) {
@@ -208,7 +230,7 @@ export class Composer {
     const id = this.pane.id, text = this.input.value, attachments = this.attachments;
     if (!text.trim() && !attachments.length) return;
     if (this.editing) return toast(tr("composer.edit_waits"));
-    const direct = now && this.canInterject() && !attachments.length;
+    const direct = now && !attachments.length;
     this.sending = true;
     this.saveDraft.flush();
     const ids = attachments.map((a) => a.id);
@@ -217,12 +239,17 @@ export class Composer {
       if (this.pane.id !== id) throw new Error(tr("composer.moved"));
       this.fill("", []);
       try {
-        const restarted = await (direct ? this.pane.call("chat.interject", { id, text }) : this.pane.call("chat.queue", { id, text, attachments: ids }));
+        const sent = direct ? this.pane.call("chat.interject", { id, text }) : this.pane.call("chat.queue", { id, text, attachments: ids });
+        if (direct) {
+          this.inflight = { id, sent: sent.catch(() => {}) };
+          this.drawButtons();
+        }
+        const restarted = await sent;
         // Przy generowaniu promptu wiadomość z załącznikami nie czeka w kolejce, więc o kolejce mówimy dopiero teraz.
-        if (now && !direct && !restarted) toast(attachments.length ? tr("composer.attachments_queued") : tr("composer.model_queued"));
+        if (now && !direct && !restarted) toast(tr("composer.attachments_queued"));
       }
       catch (error) { this.fill(text, attachments); throw error; }
-    } finally { this.sending = false; this.drawButtons(); }
+    } finally { this.sending = false; this.inflight = null; this.drawButtons(); }
     this.focus();
   }
 
@@ -257,7 +284,12 @@ export class Composer {
     this.eye.classList.toggle("on", looks);
     const written = !!(this.input.value.trim() || this.attachments.length);
     this.queueButton.hidden = !(running && written);
-    this.nowButton.hidden = !(running && written && this.canInterject() && !this.attachments.length);
+    const force = this.forceState();
+    this.nowButton.hidden = !(force || running && written && !this.attachments.length);
+    this.nowButton.textContent = tr(force ? "composer.force" : "composer.now");
+    this.nowButton.title = tr(force ? "composer.force_hint" : "composer.now_hint");
+    this.nowButton.classList.toggle("force", !!force);
+    this.nowButton.disabled = force === "forcing";
     this.sendButton.classList.toggle("stop", running);
     this.sendButton.disabled = !running && (this.sending || this.loading > 0 || (!this.input.value.trim() && !this.attachments.length));
     const project = state.lists.projects.find((p) => p.id === this.pane.projectId());

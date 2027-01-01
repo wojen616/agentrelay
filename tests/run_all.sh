@@ -36,6 +36,7 @@ jobs=(
   "one tryb-gry '-t 30' tests/e2e_manage.py game_mode"
   "one plan '-t 40' tests/e2e_plan.py"
   "one kolejka '-t 90' tests/e2e_queue.py"
+  "one force '-t 120' tests/e2e_force.py"
   "one watki '-t 90' tests/e2e_threads.py"
   "restart zakres-watkow '-t 90' tests/e2e_thread_scope.py"
   "one wskazniki '-t 90' tests/e2e_activity.py"

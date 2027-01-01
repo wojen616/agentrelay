@@ -47,7 +47,7 @@ def interject_and_queue():
     wait("document.querySelector('.message.assistant blockquote')?.textContent.includes('zmien kierunek')", "wtrącenie w odpowiedzi")
     write("potem to")
     click("Do kolejki")
-    wait("document.querySelector('.queued')?.textContent.includes('potem to')", "pozycja w kolejce")
+    wait("document.querySelector('.queued:not(.interjection)')?.textContent.includes('potem to')", "pozycja w kolejce")
     h.picture("kolejka")
     wait("document.querySelectorAll('.message.user').length === 2 && !document.querySelector('.queued')", "kolejka wysłana", 30)
     h.until(lambda: not h.app.engine.active(), "koniec", 20)

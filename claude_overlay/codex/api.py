@@ -308,6 +308,11 @@ def task_interject(app: App, id: str, text: str) -> None:
     app.codex.tasks.interject(id, text)
 
 
+@rpc("codex.task_force")
+def task_force(app: App, id: str) -> bool:
+    return app.codex.tasks.force(id)
+
+
 @rpc("codex.task_cancel")
 def task_cancel(app: App, id: str) -> None:
     app.codex.tasks.cancel(id)

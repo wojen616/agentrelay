@@ -6,6 +6,13 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 
+# Dopisek wysyłany po przyciśnięciu FORCE. Samej treści wtrącenia nie powtarza: agent już ją ma albo dostaje ją obok, raz.
+FORCE_NOTE = ("[FORCE] Użytkownik przerwał Twoje bieżące działanie, żebyś od razu uwzględnił jego wtrącenie (jest w tej rozmowie, w tej "
+              "wiadomości lub tuż przed nią). Traktuj je jako instrukcję o najwyższym priorytecie. To nie jest odmowa ani koniec zadania: "
+              "pracuj dalej w zmienionym kształcie i nie powtarzaj tego, co już zrobione. Przerwane działanie mogło się nie dokończyć, "
+              "więc sprawdź stan, zanim je powtórzysz.")
+
+
 @dataclass
 class ModelInfo:
     id: str
@@ -39,14 +46,14 @@ class Request:
     show_thinking: bool = True
     fallback: bool = True
     approve: Callable[[str, dict], Awaitable[bool]] | None = None  # zgoda użytkownika na użycie narzędzia
-    inbox: Any = None  # asyncio.Queue z wtrąceniami (uuid, tekst); obsługuje je tylko plan
+    inbox: Any = None  # asyncio.Queue: wtrącenia (uuid, tekst) i FORCE (None, None); plan i Codex
     folder: str = ""  # folder projektu; pusty = folder roboczy z ustawień
     mcp: Any = None  # narzędzia aplikacji dla modelu (serwer MCP `sdk`): `name` i `handle(wiadomość)`; obsługuje je tylko plan
 
 
 @dataclass
 class Event:
-    """type: start | text | thinking | phase | tool | limits | notice | final"""
+    """type: start | text | thinking | phase | tool | limits | notice | injected | considered | final"""
     type: str
     text: str = ""
     data: dict[str, Any] = field(default_factory=dict)

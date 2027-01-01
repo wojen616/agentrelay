@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, AsyncIterator
 
 from ..i18n import tr
-from ..providers.base import Event, ModelInfo, Provider, ProviderError, Request
+from ..providers.base import FORCE_NOTE, Event, ModelInfo, Provider, ProviderError, Request
 from . import context, usage
 from .client import CodexError
 from .runner import Policy, State, failure
@@ -32,6 +32,14 @@ class CodexRequest(Request):
     prior: dict | None = None  # ostatnia odpowiedź z sesją przed bieżącą wiadomością
     history: list[dict] = field(default_factory=list)  # wiadomości po `prior`, których sesja nie zna
     earlier: list[dict] = field(default_factory=list)  # cała rozmowa przed bieżącą wiadomością, gdy sesji nie da się użyć
+
+
+@dataclass
+class Steering:
+    """Wtrącenia jednej odpowiedzi: przekazywane trwającej turze i przenoszone do następnej po FORCE."""
+    open: set[str] = field(default_factory=set)  # odebrane od silnika, jeszcze nieuwzględnione
+    held: list[tuple[str, str]] = field(default_factory=list)  # Codex ich nie przyjął
+    force: bool = False
 
 
 def usage_of(last: dict | None) -> dict | None:
@@ -119,38 +127,69 @@ class CodexProvider(Provider):
         updates: asyncio.Queue = asyncio.Queue()
         sent = {"text": "", "thinking": ""}
         seen_ops: set[str] = set()
-        stage, turn_saved, steering = "", "", None
+        stage, turn_saved = "", ""
+        steering, over, ctl = None, None, Steering()
+        carried: list[str] = []  # wtrącenia w treści rozpoczynanej tury
         task = None
         try:
             state.thread_id, fresh = await self._open(request)
             items = await asyncio.to_thread(self.items, request, fresh)
             yield Event("start", data={"prefix_hash": None, "limits": {}})
-            task = asyncio.create_task(self.service.runner.run(state, items, request.policy, lambda s: updates.put_nowait(True)))
-            task.add_done_callback(lambda _: updates.put_nowait(False))
-            running = True
-            while running:
-                running = await updates.get()
-                if state.turn_id and state.turn_id != turn_saved:  # od razu na dysk: po awarii wiemy, co wznowić
-                    turn_saved = state.turn_id
-                    self.engine.store.update_message(request.mid, session=state.thread_id, turn_id=state.turn_id)
-                    if request.inbox is not None:
-                        steering = asyncio.create_task(self._steer(state, request.inbox, updates))
-                while state.injected:
-                    yield Event("injected", state.injected.pop(0))
-                for key, kind in (("thinking", "thinking"), ("text", "text")):
-                    now = getattr(state, key)
-                    if len(now) > len(sent[key]) and now.startswith(sent[key]):
-                        yield Event(kind, now[len(sent[key]):])
-                        sent[key] = now
-                for oid, op in list(state.ops.items()):
-                    if oid not in seen_ops:
-                        seen_ops.add(oid)
-                        yield Event("tool", " ".join(op["label"].split())[:200] or op["type"])
-                if state.stage != stage:
-                    stage = state.stage
-                    if stage == "thinking":
-                        yield Event("phase", "thinking")
-            await task  # błąd spoza protokołu nie może zniknąć
+            while True:  # po FORCE kolejna tura w tej samej sesji
+                task = asyncio.create_task(self.service.runner.run(state, items, request.policy, lambda s: updates.put_nowait(True)))
+                task.add_done_callback(lambda _: updates.put_nowait(False))
+                running = True
+                while running:
+                    running = await updates.get()
+                    if state.turn_id and state.turn_id != turn_saved:  # od razu na dysk: po awarii wiemy, co wznowić
+                        turn_saved = state.turn_id
+                        self.engine.store.update_message(request.mid, session=state.thread_id, turn_id=state.turn_id)
+                        state.injected += carried
+                        state.taken.update(carried)
+                        carried = []
+                        if request.inbox is not None:
+                            over = asyncio.Event()
+                            steering = asyncio.create_task(self._steer(state, request.inbox, ctl, updates, over))
+                    while state.injected:
+                        yield Event("injected", state.injected.pop(0))
+                    while state.considered:
+                        uid = state.considered.pop(0)
+                        ctl.open.discard(uid)
+                        yield Event("considered", uid)
+                    for key, kind in (("thinking", "thinking"), ("text", "text")):
+                        now = getattr(state, key)
+                        if len(now) > len(sent[key]) and now.startswith(sent[key]):
+                            yield Event(kind, now[len(sent[key]):])
+                            sent[key] = now
+                    for oid, op in list(state.ops.items()):
+                        if oid not in seen_ops:
+                            seen_ops.add(oid)
+                            yield Event("tool", " ".join(op["label"].split())[:200] or op["type"])
+                    if state.stage != stage:
+                        stage = state.stage
+                        if stage == "thinking":
+                            yield Event("phase", "thinking")
+                await task  # błąd spoza protokołu nie może zniknąć
+                if steering:
+                    over.set()
+                    await steering  # wysłane właśnie wtrącenie musi dostać odpowiedź, inaczej poszłoby drugi raz
+                    steering = None
+                    while state.injected:
+                        yield Event("injected", state.injected.pop(0))
+                while request.inbox is not None and not request.inbox.empty():  # przyszło w chwili, gdy tura się kończyła
+                    uid, text = request.inbox.get_nowait()
+                    if uid is None:
+                        ctl.force = True
+                    else:
+                        ctl.open.add(uid)
+                        ctl.held.append((uid, text))
+                resume = state.status == "stopped" and state.interrupted or state.status == "done" and ctl.force and bool(ctl.open)
+                if not resume:
+                    break
+                carried = [uid for uid, _ in ctl.held]
+                items = [{"type": "text", "text": t, "text_elements": []} for t in (FORCE_NOTE, *(text for _, text in ctl.held))]
+                ctl.held, ctl.force = [], False
+                state.turn_id, state.status, state.error, state.stage, state.interrupted = "", "streaming", None, "wait", False
         except CodexError as exc:
             state.status, state.error = "error", failure(exc)
         finally:
@@ -171,15 +210,32 @@ class CodexProvider(Provider):
                 resets = usage.resets_at(self.service.usage_data)
             raise ProviderError(error["kind"], error["message"], retryable=bool(error.get("retryable")), resets=resets)
 
-    async def _steer(self, state: State, inbox: asyncio.Queue, updates: asyncio.Queue) -> None:
-        """Wtrącenia trafiają do trwającej tury; czego Codex nie przyjmie, silnik wyśle po odpowiedzi."""
+    async def _steer(self, state: State, inbox: asyncio.Queue, ctl: Steering, updates: asyncio.Queue, over: asyncio.Event) -> None:
+        """Wtrącenia trafiają do trwającej tury (`turn/steer`), a FORCE ją przerywa. Czego Codex nie przyjmie,
+        pójdzie następną turą po FORCE albo silnik wyśle to po odpowiedzi."""
         while True:
-            uid, text = await inbox.get()
+            get, stop = asyncio.ensure_future(inbox.get()), asyncio.ensure_future(over.wait())
             try:
-                await self.service.client.request("turn/steer", {"threadId": state.thread_id, "expectedTurnId": state.turn_id,
+                await asyncio.wait((get, stop), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                stop.cancel()
+                if not get.done():
+                    get.cancel()  # wiadomość, której nie odebraliśmy, zostaje w skrzynce
+            if not get.done() or get.cancelled():
+                return
+            uid, text = get.result()
+            if uid is None:
+                ctl.force = True
+                if not over.is_set():
+                    await self.service.runner.interrupt(state)
+                continue
+            ctl.open.add(uid)
+            try:
+                await self.service.client.request("turn/steer", {"threadId": state.thread_id, "expectedTurnId": state.turn_id, "clientUserMessageId": uid,
                                                                  "input": [{"type": "text", "text": text, "text_elements": []}]})
             except CodexError as exc:
                 log.info("Codex nie przyjął wtrącenia (%s)", exc.kind)
+                ctl.held.append((uid, text))
                 continue
             state.injected.append(uid)
             updates.put_nowait(True)

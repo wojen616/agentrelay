@@ -18,7 +18,7 @@ export class Pane {
   }
 
   blank(pending = {}) {
-    return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, wait: null, queue: [], threads: [],
+    return { id: null, conversation: null, messages: [], usage: null, draft: null, ask: null, wait: null, queue: [], interjections: [], threads: [],
       // ustawienia rozmowy, której jeszcze nie ma w bazie
       pending: { model: null, project_id: null, params: {}, ...(this.isCodex && { mode: this.panel ? setting("codex.claude_panel")?.mode ?? "chat" : this.main && setting("codex.mode") === "workshop" ? "workshop" : "chat" }), ...pending } };
   }
@@ -52,7 +52,7 @@ export class Pane {
     const changed = this.id !== id;
     data.messages.forEach(merge);
     data.active ? state.active.add(id) : state.active.delete(id);
-    Object.assign(this, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask, wait: data.wait, queue: data.queue, threads: data.threads });
+    Object.assign(this, { id, conversation: data.conversation, messages: data.messages, usage: data.usage, ask: data.ask, wait: data.wait, queue: data.queue, interjections: data.interjections, threads: data.threads });
     if (changed) { this.draft = data.draft; if (this.main) call("app.set_current", { id }); }
     this.emit("chat", { changed });
   }
@@ -154,6 +154,7 @@ export function attach(pane) {
   on("codex:thread", ({ conversation }) => { if (conversation === pane.target) pane.reload(); });
   on("codex:ask", ({ conversation }) => { if (conversation === pane.target) pane.reload(); });
   on("codex:queue", ({ conversation, items }) => { if (conversation === pane.id) { pane.queue = items; pane.emit("queue-ready"); } });
+  on("codex:interject", ({ conversation, items }) => { if (conversation === pane.id) { pane.interjections = items; pane.emit("interject-ready"); } });
   on("codex:generation", ({ conversation, message, state: phase }) => {
     phase === "started" ? state.active.add(conversation) : state.active.delete(conversation);
     if (phase === "finished") tails.delete(message);
@@ -187,6 +188,7 @@ on("thread", ({ conversation }) => {
 });
 on("ask", ({ conversation }) => { if (family(conversation)) reload(); });
 on("queue", ({ conversation, items }) => { for (const p of panes) if (conversation === p.id) { p.queue = items; p.emit("queue-ready"); } });
+on("interject", ({ conversation, items }) => { for (const p of panes) if (conversation === p.id) { p.interjections = items; p.emit("interject-ready"); } });
 on("generation", ({ conversation, message, state: phase }) => {
   phase === "started" ? state.active.add(conversation) : state.active.delete(conversation);
   if (phase === "finished") tails.delete(message);

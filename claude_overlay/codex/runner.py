@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -20,6 +21,7 @@ ALWAYS_OFF = ("multi_agent", "multi_agent_v2", "apps", "plugins", "hooks", "comp
 NO_COMMANDS = ("shell_tool", "unified_exec", "shell_snapshot")
 LIMIT_ERRORS = ("usageLimitExceeded", "rateLimitExceeded")
 FLUSH = 0.06
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -72,6 +74,9 @@ class State:
     status: str = "streaming"
     error: dict | None = None
     injected: list[str] = field(default_factory=list)  # wtrącenia przyjęte przez Codexa, jeszcze nie pokazane
+    taken: set[str] = field(default_factory=set)  # zapisane w historii sesji, model jeszcze nie odpowiada z nimi w kontekście
+    considered: list[str] = field(default_factory=list)  # model zaczął kolejny element już z nimi; jeszcze nie odebrane
+    interrupted: bool = False  # turę przerwał FORCE, więc po niej rusza następna
     asking: int = 0  # prośby o zgodę w toku; Codex potrafi wysłać kilka naraz
     before_asking: str = ""
 
@@ -166,6 +171,20 @@ class Runner:
         self.loaded[thread_id] = policy.signature()
         return thread_id, True
 
+    async def interrupt(self, state: State) -> None:
+        """FORCE: kończy trwającą turę; historia sesji, także przyjęte wtrącenia i zmiany w plikach, zostaje."""
+        state.interrupted = True  # przed prośbą: koniec tury może przyjść przed odpowiedzią na nią
+        try:
+            await self.client.request("turn/interrupt", {"threadId": state.thread_id, "turnId": state.turn_id})
+        except CodexError as exc:
+            state.interrupted = False  # tura skończyła się sama
+            log.info("Codex nie przerwał tury (%s)", exc.kind)
+            return
+        try:  # samo przerwanie tury zostawia działające polecenie przy życiu; kończymy procesy tej sesji
+            await self.client.request("thread/backgroundTerminals/clean", {"threadId": state.thread_id})
+        except CodexError as exc:
+            log.warning("Codex nie zakończył poleceń po FORCE (%s)", exc.kind)
+
     async def run(self, state: State, items: list[dict], policy: Policy, changed: Callable[[State], None]) -> State:
         """Prowadzi turę do końca. Anulowanie zadania asyncio przerywa ją po stronie Codexa."""
         queue = self.client.subscribe(state.thread_id, lambda method, params: self._ask(state, policy, changed, method, params))
@@ -234,6 +253,14 @@ class Runner:
             state.thoughts[key] = state.thoughts.get(key, "") + data["delta"]
         elif method in ("item/started", "item/completed"):
             item = data.get("item") or {}
+            # Wtrącenie (`userMessage` z naszym numerem) trafia do historii przed następnym zapytaniem do modelu, więc pierwszy
+            # element, który model zaczyna po nim, powstaje już z nim w kontekście.
+            if item.get("type") == "userMessage":
+                if method == "item/started" and item.get("clientId"):
+                    state.taken.add(item["clientId"])
+            elif method == "item/started" and state.taken:
+                state.considered += state.taken
+                state.taken.clear()
             if op := operation_of(item):
                 state.ops[item["id"]] = op
                 state.stage = f"op:{op['label'][:160]}" if method == "item/started" else "wait"

@@ -57,8 +57,6 @@ export class CodexComposer extends Composer {
     return this.pane.params().effort || setting("codex.effort") || this.pane.modelInfo().default_effort;
   }
 
-  canInterject() { return true; } // App Server przyjmuje wtrącenia w każdym modelu (turn/steer)
-
   async setMode(mode) {
     this.worker = mode === "worker";
     if (!this.worker && this.pane.mode() !== mode) await this.pane.change({ mode });

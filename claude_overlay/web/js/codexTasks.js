@@ -78,18 +78,38 @@ export function taskInput(t, place, onnew) {
     const note = h("p.muted", { hidden: true }, tr("codex.task_over"));
     const send = h("button.send", { type: "button", title: tr("codex.instruction_send"), "aria-label": tr("codex.instruction_send") }, icon("send"));
     const stop = h("button.button.small.danger.stop-task", { type: "button", onclick: act(() => call("codex.task_cancel", { id: t.id })) }, icon("stop"), h("span", tr("codex.stop_task")));
-    const draw = () => { send.disabled = box.sending || box.over || !input.value.trim(); };
+    // Ten sam przycisk: wysyła instrukcję, a gdy zadanie jeszcze jej nie uwzględniło, jest czerwonym FORCE.
+    const forceState = () => {
+      if (box.over || !["running", "approval"].includes(box.task.status)) return "";
+      if (box.inflight) return "force";
+      const open = (box.task.instructions ?? []).filter((i) => i.status === "waiting" || i.status === "sent");
+      return open.some((i) => !i.forced) ? "force" : open.length ? "forcing" : "";
+    };
+    const draw = () => {
+      const force = forceState();
+      send.replaceChildren(force ? h("b", tr("composer.force")) : icon("send"));
+      send.classList.toggle("force", !!force);
+      send.title = tr(force ? "composer.force_hint" : "codex.instruction_send");
+      send.setAttribute("aria-label", force ? tr("composer.force") : tr("codex.instruction_send"));
+      send.disabled = force ? force === "forcing" : box.sending || box.over || !input.value.trim();
+    };
+    const force = act(async () => {
+      await box.inflight;
+      await call("codex.task_force", { id: t.id });
+    });
     const submit = act(async () => {
       const text = input.value;
-      if (send.disabled) return;
+      if (box.sending || box.over || !text.trim()) return;
       box.sending = true;
+      const sent = call("codex.task_interject", { id: t.id, text });
+      box.inflight = sent.catch(() => {});
       draw();
       try {
-        await call("codex.task_interject", { id: t.id, text });
+        await sent;
         if (input.value === text) input.value = "";
-      } finally { box.sending = false; draw(); }
+      } finally { box.sending = false; box.inflight = null; draw(); }
     });
-    send.onclick = submit;
+    send.onclick = () => forceState() === "force" ? force() : submit();
     input.addEventListener("input", draw);
     input.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
@@ -100,6 +120,7 @@ export function taskInput(t, place, onnew) {
     Object.assign(box, { input, note, stop, draw, submit });
     inputs.set(key, box);
   }
+  box.task = t;
   box.over = !open;
   box.note.hidden = open;
   box.stop.hidden = !open;
