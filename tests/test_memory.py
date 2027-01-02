@@ -6,9 +6,9 @@ from test_core import env, xdg  # noqa: F401  (fixtury)
 from test_plan import plan  # noqa: F401  (fixtura)
 from test_review import work  # noqa: F401  (fixtura)
 
-from claude_overlay.codex import memory
-from claude_overlay.core.store import Store
-from claude_overlay.services import handoff
+from agentrelay.codex import memory
+from agentrelay.core.store import Store
+from agentrelay.services import handoff
 
 
 def setup(work):  # noqa: F811

@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parent)]
 from fakeinput import FakeInput  # noqa: E402
 
-from claude_overlay.core.secrets import Vault  # noqa: E402
+from agentrelay.core.secrets import Vault  # noqa: E402
 
 KEY = "sk-ant-test-" + "x" * 30
 out = Path(__import__("os").environ["XDG_DATA_HOME"]).parent
@@ -36,7 +36,7 @@ for i in range(7):  # kreator nowego portfela: puste hasło i potwierdzenia
     fake.key("enter")
 print("zapis:", result or "BŁĄD: czeka na okno")
 if result == ["ok"]:
-    code = "from claude_overlay.core.secrets import Vault; v = Vault(); print(v.get('anthropic')); v.delete('anthropic'); print(Vault().get('anthropic'))"
+    code = "from agentrelay.core.secrets import Vault; v = Vault(); print(v.get('anthropic')); v.delete('anthropic'); print(Vault().get('anthropic'))"
     got = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=20).stdout.split()
     print("odczyt i usunięcie w osobnym procesie:", "OK" if got == [KEY, "None"] else "BŁĄD")
     leaks = [p for p in out.rglob("*") if p.is_file() and p.stat().st_size < 5e7 and KEY.encode() in p.read_bytes()]

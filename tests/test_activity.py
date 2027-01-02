@@ -9,9 +9,9 @@ from test_codex import codex, until  # noqa: F401  (fixtura)
 from test_core import FakeVault, env, xdg  # noqa: F401  (fixtury)
 from test_plan import plan  # noqa: F401
 
-from claude_overlay.core.store import Store
-from claude_overlay.services import api
-from claude_overlay.services.engine import Engine
+from agentrelay.core.store import Store
+from agentrelay.services import api
+from agentrelay.services.engine import Engine
 
 
 def counts(working=0, asking=0, error=0, paused=0, unread=0):
@@ -125,6 +125,7 @@ def test_limit_is_on_hold_not_working(work):
 
 def test_worker_tasks_belong_to_the_chat_that_delegated_them(work):
     tasks = work.service.tasks
+    work.cfg.set("tasks.workers", 1)
     parent = work.chat()
     thread = work.chat(thread_of=parent)
     slow = tasks.create("wolne", {"goal": "WOLNO"}, "user", conversation_id=thread)
@@ -141,16 +142,16 @@ def test_worker_tasks_belong_to_the_chat_that_delegated_them(work):
 
 
 def test_worker_approval_and_failure(work):
-    work.cfg.set("codex.autonomy", "manual")
+    work.cfg.set("tasks.autonomy", "manual")
     tasks = work.service.tasks
     cid = work.chat()
     task = tasks.create("a", {"goal": "PADNIJ"}, "claude", conversation_id=cid)
     assert work.get()["chats"] == {cid: counts(asking=1)}
     tasks.approve(task["id"])
-    assert work.finished(task["id"])["status"] == "failed"
+    assert work.finished(task["id"])["status"] == "disconnected"
     until(lambda: work.get()["chats"] == {cid: counts(error=1)}, "błąd zadania na czacie")
     tasks.retry(task["id"])
-    assert work.finished(task["id"])["status"] == "failed"
+    assert work.finished(task["id"])["status"] == "disconnected"
     until(lambda: work.get()["chats"] == {cid: counts(error=1)}, "ponowny błąd")
     api.set_current(work.scope, cid)
     assert work.get()["chats"] == {}

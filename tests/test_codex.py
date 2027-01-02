@@ -11,10 +11,10 @@ from types import SimpleNamespace
 import pytest
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 
-from claude_overlay.codex import detect, isolation, permissions, usage
-from claude_overlay.codex.engine import extract_prompt
-from claude_overlay.codex.service import CodexService
-from claude_overlay.services.engine import Busy
+from agentrelay.codex import detect, isolation, permissions, usage
+from agentrelay.codex.engine import extract_prompt
+from agentrelay.codex.service import CodexService
+from agentrelay.services.engine import Busy
 
 
 def until(check, what, timeout=10):
@@ -31,7 +31,7 @@ def codex(env, tmp_path, monkeypatch):  # noqa: F811
     bin_dir.mkdir()
     program = bin_dir / "codex"
     shutil.copy(Path(__file__).with_name("fake_codex.py"), program)
-    monkeypatch.setenv("CLAUDE_OVERLAY_CODEX", str(program))
+    monkeypatch.setenv("AGENTRELAY_CODEX", str(program))
     monkeypatch.setenv("OPENAI_API_KEY", "sk-platny")
     notes = []
     app = SimpleNamespace(config=env.cfg, store=env.store, media=env.media, engine=env.engine,
@@ -66,7 +66,7 @@ def codex(env, tmp_path, monkeypatch):  # noqa: F811
         service.engine.send(cid, text, list(files))
         return cid, idle(cid)[-1]
 
-    def finished(tid, statuses=("completed", "failed", "cancelled", "blocked")):
+    def finished(tid, statuses=("completed", "failed", "cancelled", "blocked", "disconnected", "interrupted")):
         return until(lambda: (t := service.db.task(tid))["status"] in statuses and t, f"zadanie: {service.db.task(tid)}")
 
     env.__dict__.update(service=service, start=start, calls=calls, limits=limits, reply=chat_reply, finished=finished, chats=chats, idle=idle,
@@ -98,7 +98,7 @@ def test_detects_installation_and_hides_keys(codex):
 
 
 def test_missing_codex_leaves_the_app_alone(codex, monkeypatch):
-    monkeypatch.setenv("CLAUDE_OVERLAY_CODEX", "/brak")
+    monkeypatch.setenv("AGENTRELAY_CODEX", "/brak")
     service = codex.start()
     assert not service.info["installed"] and not service.active_module and service.claude_tools("x", None) is None
     with pytest.raises(ValueError, match="Nie znaleziono"):
@@ -116,7 +116,7 @@ def test_logged_out(codex):
 
 
 def test_finds_user_space_installs(tmp_path, monkeypatch):
-    monkeypatch.delenv("CLAUDE_OVERLAY_CODEX")
+    monkeypatch.delenv("AGENTRELAY_CODEX")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", "/usr/bin")
     for version in ("v18.1.0", "v22.3.0"):
@@ -258,7 +258,7 @@ def test_workshop_extracts_prompt_and_keeps_versions(codex):
 
 def test_import_cli_session_and_continue_it(codex):
     codex.start()
-    from claude_overlay.codex import api
+    from agentrelay.codex import api
     app = SimpleNamespace(codex=codex.service, engine=codex.engine, store=codex.store, emit=lambda *a: None)
     assert api.sessions(app)[0]["id"] == "cli-1"
     chat = api.import_session(app, "cli-1")
@@ -269,17 +269,17 @@ def test_import_cli_session_and_continue_it(codex):
 
 
 def test_shared_methods_exist_for_both_modules():
-    from claude_overlay.codex import api as _  # noqa: F401
-    from claude_overlay.services.api import METHODS
+    from agentrelay.codex import api as _  # noqa: F401
+    from agentrelay.services.api import METHODS
     for name in ("chat.open", "chat.send", "chat.search", "folder.save", "draft.save", "app.lists", "data.export", "shot.take", "screen.eye"):
         assert name in METHODS and f"codex.{name}" in METHODS
 
 
 def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
-    from claude_overlay.core import db
-    from claude_overlay.core.store import Store
+    from agentrelay.core import db
+    from agentrelay.core.store import Store
     every = db.MIGRATIONS
-    monkeypatch.setattr(db, "MIGRATIONS", every[:-5])  # bez przenosin do wspólnej historii i nowszych
+    monkeypatch.setattr(db, "MIGRATIONS", every[:-14])  # bez przenosin do wspólnej historii i nowszych
     old = Store(tmp_path)
     with old.tx() as con:
         con.execute("""INSERT INTO codex_chats(id,kind,title,thread_id,created_at,updated_at,prompt,draft,tokens)
@@ -361,7 +361,7 @@ def test_task_runs_with_structured_result(codex, tmp_path):
     done = codex.finished(task["id"])
     assert done["status"] == "completed", done["error"]
     assert done["result"]["summary"] == "Gotowe: atrapa." and done["result"]["findings"] == ["jedno"]
-    assert "Przejrzyj" in done["sent"] and "brak błędów" in done["sent"] and done["model"] == ""
+    assert "Przejrzyj" in done["sent"] and "brak błędów" in done["sent"] and done["model"]
     assert service.db.chat(done["chat_id"])["kind"] == "task" and not codex.chats().conversations()  # sesje robocze osobno
     assert codex.calls("turn/start")[0]["params"]["outputSchema"]
 
@@ -378,7 +378,7 @@ def test_permissions_by_autonomy(tmp_path):
 
 
 def test_manual_approval_and_rejection(codex):
-    codex.cfg.set("codex.autonomy", "manual")
+    codex.cfg.set("tasks.autonomy", "manual")
     service = codex.start()
     first = service.tasks.create("a", {"goal": "a"}, "claude")
     second = service.tasks.create("b", {"goal": "b"}, "claude")
@@ -390,15 +390,17 @@ def test_manual_approval_and_rejection(codex):
 
 def test_runtime_approval_needs_the_user(codex, tmp_path):
     service = codex.start()
-    task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "read"})
+    codex.cfg.set("tasks.isolation", "shared")
+    task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "write"})
     codex.finished(task["id"], ("approval",))
     assert service.tasks.asks[task["id"]][0]["detail"].endswith("make deploy")
-    service.tasks.reject(task["id"])
+    service.tasks.reject(task["id"], ask=service.tasks.asks[task["id"]][0]["id"])
     assert "decyzja=decline" in codex.finished(task["id"])["result"]["report"]
 
 
 def test_workers_priority_cancel_dependencies_and_chat(codex):
     service = codex.start()
+    codex.cfg.set("tasks.workers", 1)
     slow = service.tasks.create("wolne", {"goal": "WOLNO"})
     codex.finished(slow["id"], ("running",))
     low = service.tasks.create("niskie", {"goal": "niskie"}, priority=-1)
@@ -477,7 +479,7 @@ def test_running_task_reserves_files_for_claude(codex, tmp_path):
     until(lambda: service.db.task(task["id"])["worktree"], "brak drzewa")
     assert service.tasks.reserved(str(folder / "a.txt")) == "Rezerwacja" and service.tasks.reserved(str(folder / "inny")) == ""
     second = service.tasks.create("drugie", {"goal": "x", "cwd": str(folder), "operation": "write", "files": ["a.txt"]})
-    codex.cfg.set("codex.workers", 2)
+    codex.cfg.set("tasks.workers", 2)
     service.tasks.kick()
     until(lambda: service.db.task(second["id"])["stage"] == "files", "drugie zadanie nie czeka na pliki")
     service.tasks.cancel(task["id"])
@@ -489,8 +491,9 @@ def test_claude_delegates_through_mcp(codex, tmp_path, monkeypatch):
     claude = tmp_path / "claudebin" / "claude"
     claude.parent.mkdir()
     shutil.copy(Path(__file__).with_name("fake_claude.py"), claude)
-    monkeypatch.setenv("CLAUDE_OVERLAY_CLAUDE", str(claude))
+    monkeypatch.setenv("AGENTRELAY_CLAUDE", str(claude))
     codex.cfg.set("claude.model", "plan:claude-sonnet-5-6")
+    codex.cfg.set("tools.mode", "ask")  # rozmowa z plikami: odczyt można zlecić bez osobnej zgody
     service = codex.start()
     cid = codex.chat()
     spec = {"title": "Druga opinia", "goal": "oceń plan", "kind": "consult", "operation": "read"}
@@ -509,6 +512,7 @@ def test_claude_delegates_through_mcp(codex, tmp_path, monkeypatch):
 
 
 def test_bridge_limits_and_errors(codex):
+    codex.cfg.set("tools.mode", "ask")
     service = codex.start()
     cid = codex.chat()
     asked = []

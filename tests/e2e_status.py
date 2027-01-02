@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 tmp = Path(os.environ["XDG_DATA_HOME"]).parent
-for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OVERLAY_CODEX")):
+for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CODEX")):
     (tmp / f"bin-{name}").mkdir()
     program = tmp / f"bin-{name}" / name
     shutil.copy(Path(__file__).with_name(f"fake_{name}.py"), program)
@@ -14,7 +14,7 @@ for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OV
 binaries = tmp / "bin-codex"
 from harness import Harness  # noqa: E402
 
-from claude_overlay.desktop import links  # noqa: E402
+from agentrelay.desktop import links  # noqa: E402
 
 opened: list = []
 links._hand = lambda url: opened.append(("system", url.toString()))
@@ -31,7 +31,7 @@ for command in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "use
 subprocess.run(["git", "-C", folder, "add", "."], check=True)
 subprocess.run(["git", "-C", folder, "commit", "-qm", "start"], check=True)
 
-h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tools.mode": "ask"})
+h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tools.mode": "ask", "tasks.delegated": "threads"})
 HELPERS = ("js", "wait", "click")
 made: dict = {}
 
@@ -63,7 +63,7 @@ def badge(cid):
 
 def setup():
     h.ready("full")
-    h.until(lambda: h.window("Claude"), "okno")
+    h.until(lambda: h.window("AgentRelay"), "okno")
     h.until(lambda: h.app.codex.active_module, "Codex", 15)
     project = h.app.store.save_project({"name": "Projekt", "folder": str(folder)})
     for key, text in (("cid", "Popraw plik. ZMIEN:a.txt=zepsute"), ("other", "Inny czat")):

@@ -8,12 +8,12 @@ import pytest
 from test_core import FakeVault, env, xdg  # noqa: F401  (fixtury)
 from test_plan import ask, plan  # noqa: F401
 
-from claude_overlay.core import transfer
-from claude_overlay.core.store import Store
-from claude_overlay.providers import claude_code
-from claude_overlay.providers.base import ProviderError
-from claude_overlay.services import engine as engine_module
-from claude_overlay.services.engine import Engine
+from agentrelay.core import transfer
+from agentrelay.core.store import Store
+from agentrelay.providers import claude_code
+from agentrelay.providers.base import ProviderError
+from agentrelay.services import engine as engine_module
+from agentrelay.services.engine import Engine
 
 
 def block(e, resets=None, **spec):

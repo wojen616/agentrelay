@@ -8,7 +8,7 @@ from pathlib import Path
 LIVE = "live" in sys.argv
 if LIVE:
     sys.argv.remove("live")
-    os.environ["CLAUDE_OVERLAY_CLAUDE"] = str(Path.home() / ".local/bin/claude")
+    os.environ["AGENTRELAY_CLAUDE"] = str(Path.home() / ".local/bin/claude")
 from harness import Harness  # noqa: E402
 
 h = Harness("show", settings={"claude.model": "plan:claude-sonnet-5-6"} if LIVE else {})

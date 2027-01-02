@@ -4,14 +4,14 @@ import shutil
 from pathlib import Path
 
 tmp = Path(os.environ["XDG_DATA_HOME"]).parent
-for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OVERLAY_CODEX")):
+for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CODEX")):
     (tmp / f"bin-{name}").mkdir()
     program = tmp / f"bin-{name}" / name
     shutil.copy(Path(__file__).with_name(f"fake_{name}.py"), program)
     program.chmod(0o755)
     os.environ[variable] = str(program)
 from harness import Harness  # noqa: E402
-from claude_overlay.services import api  # noqa: E402
+from agentrelay.services import api  # noqa: E402
 
 h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tools.mode": "ask"})
 HELPERS = ("chat", "wait", "js", "marks", "send", "stop", "row", "click")
@@ -65,7 +65,7 @@ def click(selector, role="full"):
 
 def setup():
     h.ready("full")
-    h.until(lambda: h.window("Claude"), "okno")
+    h.until(lambda: h.window("AgentRelay"), "okno")
     made["project"] = h.app.store.save_project({"name": "Projekt"})["id"]
     made["idle"] = chat("spokojny czat")
     made["second"] = chat("drugi pracujący czat")

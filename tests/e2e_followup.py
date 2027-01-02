@@ -9,7 +9,7 @@ binaries.mkdir()
 program = binaries / "codex"
 shutil.copy(Path(__file__).with_name("fake_codex.py"), program)
 program.chmod(0o755)
-os.environ["CLAUDE_OVERLAY_CODEX"] = str(program)
+os.environ["AGENTRELAY_CODEX"] = str(program)
 from harness import Harness  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 
@@ -88,7 +88,7 @@ WINDOW = ("main > .chat", ".composer")
 
 def setup():
     h.ready("full")
-    h.until(lambda: h.window("Claude"), "okno")
+    h.until(lambda: h.window("AgentRelay"), "okno")
     h.until(lambda: h.app.codex.active_module, "Codex", 15)
     wait("document.querySelector('.dock') && !document.querySelector('.dock').hidden", "panel Ask Codex")
     js("document.querySelector('.dock-toggle').click()")

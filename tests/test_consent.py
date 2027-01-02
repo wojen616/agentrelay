@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import pytest
 from test_codex import codex, repo, until  # noqa: F401  (fixtura)
+from agentrelay.codex import isolation
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 
 
 
-def start_task(codex, goal, cwd, operation="read", **spec):  # noqa: F811
-    return codex.service.tasks.create("zadanie", {"goal": goal, "cwd": str(cwd), "operation": operation, **spec})["id"]
+def start_task(codex, goal, cwd, operation="write", conversation=None, **spec):  # noqa: F811
+    if not isolation.repo_of(str(cwd)):  # prośby o wyjście z piaskownicy zdarzają się tylko przy zapisie
+        codex.cfg.set("tasks.isolation", "shared")
+    return codex.service.tasks.create("zadanie", {"goal": goal, "cwd": str(cwd), "operation": operation, **spec},
+                                      conversation_id=conversation)["id"]
 
 
 def asking(codex, tid):  # noqa: F811
@@ -68,13 +72,13 @@ def test_single_consent_asks_again_and_reject_refuses(codex, tmp_path):  # noqa:
 
 def test_consent_belongs_to_one_task_and_can_be_revoked(codex, tmp_path):  # noqa: F811
     service = codex.start()
-    codex.cfg.set("codex.workers", 3)
-    one = start_task(codex, "BEZSTERU CZEKAJ:dalej", tmp_path, description="1")
+    codex.cfg.set("tasks.workers", 3)
+    one = start_task(codex, "BEZSTERU CZEKAJ:dalej", tmp_path, description="1", files=["a"])
     service.tasks.allow_all(one)
-    other = start_task(codex, "ZGODA", tmp_path, description="2")
-    asking(codex, other)  # zgoda pierwszego nie obejmuje drugiego
+    other = start_task(codex, "ZGODA", tmp_path, description="2", files=["b"])
+    wanted = asking(codex, other)  # zgoda pierwszego nie obejmuje drugiego
     assert not service.tasks.asks.get(one)
-    service.tasks.reject(other)
+    service.tasks.reject(other, ask=wanted["id"])
     assert "decyzja=decline" in report(codex, other)
     service.tasks.revoke(one)
     service.tasks.interject(one, "ZGODA")  # prośba po cofnięciu zgody
@@ -83,8 +87,8 @@ def test_consent_belongs_to_one_task_and_can_be_revoked(codex, tmp_path):  # noq
     service.tasks.approve(one, ask=ask["id"])
     assert "decyzja=accept" in report(codex, one)
     third = start_task(codex, "ZGODA", tmp_path, description="3")
-    asking(codex, third)  # nowe zlecenie zaczyna bez zgody
-    service.tasks.reject(third)
+    wanted = asking(codex, third)  # nowe zlecenie zaczyna bez zgody
+    service.tasks.reject(third, ask=wanted["id"])
     codex.finished(third)
 
 
@@ -105,8 +109,9 @@ def test_parallel_requests_of_one_task_do_not_hang(codex, tmp_path):  # noqa: F8
 
 def test_consent_given_before_start_and_dropped_on_retry(codex, tmp_path):  # noqa: F811
     service = codex.start()
-    codex.cfg.set("codex.autonomy", "manual")
-    task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "read"}, "claude")
+    codex.cfg.set("tasks.autonomy", "manual")
+    codex.cfg.set("tasks.isolation", "shared")
+    task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "write"}, "claude")
     assert task["status"] == "approval"
     service.tasks.approve(task["id"], everything=True)
     assert "decyzja=accept" in report(codex, task["id"])
@@ -132,11 +137,11 @@ def test_integration_follows_the_task_consent(codex, tmp_path, monkeypatch):  # 
         return True
     bridge = service.claude_tools(cid, ask)
     run = lambda name, **args: codex.engine.submit(bridge.call(name, args)).result(10)
-    tid = start_task(codex, "ZAPISZ:nowy.txt", folder, "write")
+    tid = start_task(codex, "ZAPISZ:nowy.txt", folder, "write", conversation=cid)
     codex.finished(tid)
     assert not run("codex_integrate_task", task_id=tid)["isError"]
     assert asked == ["codex_integrate"] and tid in service.tasks.full
-    other = start_task(codex, "ZAPISZ:drugi.txt", folder, "write")
+    other = start_task(codex, "ZAPISZ:drugi.txt", folder, "write", conversation=cid)
     codex.finished(other)
     assert other not in service.tasks.full
     service.tasks.allow_all(other)
@@ -231,19 +236,18 @@ def test_instructions_wait_for_start_and_are_marked_when_stopped(codex, tmp_path
 
 def test_parallel_tasks_keep_their_own_instructions_and_consent(codex, tmp_path):  # noqa: F811
     service = codex.start()
-    codex.cfg.set("codex.workers", 3)
-    ids = [start_task(codex, f"CZEKAJ:wszystkie ZGODA {n}", tmp_path, description=str(n)) for n in range(3)]
-    for tid in ids:
-        asking(codex, tid)
-    service.tasks.approve(ids[0], everything=True)
-    service.tasks.approve(ids[1])
-    service.tasks.reject(ids[2])
+    codex.cfg.set("tasks.workers", 3)
+    ids = [start_task(codex, f"CZEKAJ:wszystkie ZGODA {n}", tmp_path, description=str(n), files=[f"cz{n}"]) for n in range(3)]
+    wanted = [asking(codex, tid)["id"] for tid in ids]
+    service.tasks.approve(ids[0], everything=True, ask=wanted[0])
+    service.tasks.approve(ids[1], ask=wanted[1])
+    service.tasks.reject(ids[2], ask=wanted[2])
     for n, tid in enumerate(ids):
         service.tasks.interject(tid, f"dla-{n}")
     until(lambda: all(statuses(codex, t) == ["sent"] for t in ids), "przekazane")
     (codex.bin / "wszystkie").write_text("")
     said = [report(codex, t) for t in ids]
-    assert service.tasks.full == {ids[0]}
+    assert set(service.tasks.full) == {ids[0]}
     for n, text in enumerate(said):
         assert f"ster=dla-{n}" in text and text.count("ster=") == 1
     assert "decyzja=accept" in said[0] and "decyzja=decline" in said[2]

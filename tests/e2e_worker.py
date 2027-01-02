@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 tmp = Path(os.environ["XDG_DATA_HOME"]).parent
-for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OVERLAY_CODEX")):
+for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CODEX")):
     (tmp / f"bin-{name}").mkdir()
     program = tmp / f"bin-{name}" / name
     shutil.copy(Path(__file__).with_name(f"fake_{name}.py"), program)
@@ -20,7 +20,7 @@ QUESTION = "To zadanie wymaga trybu Worker. Czy chcesz się przełączyć?"
 h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
 HELPERS = ("js", "wait", "say", "click", "tab", "mode", "value", "store", "messages", "tasks", "choose", "new_chat", "clear", "work")
 REPO = tmp / "claude_ui"
-FOLDER = REPO / "claude_overlay"  # jak u użytkownika: podfolder repozytorium Git
+FOLDER = REPO / "agentrelay"  # jak u użytkownika: podfolder repozytorium Git
 choice = {"path": None, "asked": 0}
 
 
@@ -123,7 +123,7 @@ def proposal_and_refusal_change_nothing():
 def accept_in_existing_chat_keeps_text_files_and_folder():
     choice["path"] = str(FOLDER)
     click(".composer .folder")
-    wait("document.querySelector('.composer .folder').textContent.includes('claude_overlay')", "folder na przycisku")
+    wait("document.querySelector('.composer .folder').textContent.includes('agentrelay')", "folder na przycisku")
     image = QImage(64, 48, QImage.Format.Format_RGB32)
     image.fill(QColor("#22aa55"))
     QGuiApplication.clipboard().setImage(image)
@@ -139,7 +139,7 @@ def accept_in_existing_chat_keeps_text_files_and_folder():
     wait("document.querySelector('main .composer textarea').value.length > 0", "treść w edytorze")
     assert value() == TEXT, value()
     assert js("document.querySelectorAll('main .composer .attachment').length") == 1
-    assert js("document.querySelector('.composer .folder').textContent").strip() == "claude_overlay"
+    assert js("document.querySelector('.composer .folder').textContent").strip() == "agentrelay"
     assert js("document.querySelector('.worker-bar select:last-of-type').value") == "write"
     assert js("!document.querySelector('.worker-bar .carried').hidden && !document.querySelector('.worker-offer')")
     h.spin(1)
@@ -149,14 +149,14 @@ def accept_in_existing_chat_keeps_text_files_and_folder():
     h.until(lambda: tasks(), "zadanie")
     task = tasks()[0]
     assert task["spec"]["cwd"] == str(FOLDER) and task["spec"]["goal"] == TEXT and task["spec"]["operation"] == "write"
-    assert len(task["spec"]["attachments"]) == 1 and "Pracujemy nad overlayem" in task["spec"]["context"], task["spec"]
+    assert len(task["spec"]["attachments"]) == 1 and "Pracujemy nad overlayem" in task["spec"]["brief"], task["spec"]
     assert choice["asked"] == asked, "folder nie jest wymagany ponownie"
     h.until(lambda: h.app.codex.db.task(task["id"])["status"] == "completed", "zadanie skończone", 30)
     calls = [json.loads(x) for x in (tmp / "bin-codex" / "codex_calls.jsonl").read_text().splitlines()]
     start = [c for c in calls if c.get("method") == "thread/start" and c["params"].get("sandbox") == "workspace-write"][-1]
     row = h.app.codex.db.task(task["id"])
     tree = h.app.codex.worktrees_dir() / task["id"]
-    assert row["repo"] == str(REPO) and start["params"]["cwd"] == str(tree / "claude_overlay"), (row, start["params"])
+    assert row["repo"] == str(REPO) and start["params"]["cwd"] == str(tree / "agentrelay"), (row, start["params"])
 
 
 def manual_switching_keeps_the_text():
@@ -287,6 +287,63 @@ def task_view_leads_back_to_the_conversation():
     click(".task-next .discuss")
     wait("document.querySelector('.task-view').hidden && !document.querySelector('main .composer').hidden", "powrót")
     assert h.app.codex.current == cid and mode() == "Chat" and len(store().thread(cid)) == count
+
+
+def details_of_the_first_task_in_an_empty_chat_keep_it_in_the_chat():
+    tab("Chat")
+    new_chat()
+    clear()
+    tab("Worker")
+    assert h.app.codex.current is None
+    js("(document.querySelector('main .composer textarea').focus(), document.execCommand('insertText', false, 'zlecenie z formularza'))")
+    h.spin(.3)
+    click(".worker-bar .button:not(.carried)")
+    wait("document.querySelectorAll('.dialog select').length >= 4", "formularz")
+    js("[...document.querySelectorAll('.dialog button')].find(b => b.textContent === 'Zleć zadanie').click()")
+    wait("document.querySelector('main .task-card')", "karta w nowej rozmowie")
+    task = max(tasks(), key=lambda t: t["created_at"])
+    assert task["spec"]["goal"] == "zlecenie z formularza" and task["conversation_id"] == h.app.codex.current is not None
+    assert value() == ""
+
+
+def details_form_keeps_the_automatic_brief_apart_from_typed_context():
+    tab("Chat")
+    new_chat()
+    clear()
+    say("PRYWATNA HISTORIA")
+    tab("Worker")
+    js("(document.querySelector('main .composer textarea').focus(), document.execCommand('insertText', false, 'z dopiskiem'))")
+    h.spin(.3)
+    click(".worker-bar .button:not(.carried)")
+    wait("document.querySelector('.dialog .brief')?.textContent.includes('PRYWATNA HISTORIA')", "skrót osobno")
+    assert js("document.querySelectorAll('.dialog textarea')[1].value") == ""
+    count = len(tasks())
+    choice["path"] = str(FOLDER)
+    js("[...document.querySelectorAll('.dialog button')].find(b => b.textContent === 'Zleć zadanie').click()")
+    h.until(lambda: len(tasks()) == count + 1, "zadanie")
+    task = max(tasks(), key=lambda t: t["created_at"])
+    assert "PRYWATNA HISTORIA" in task["spec"]["brief"] and not task["spec"]["context"], task["spec"]
+
+
+def minimal_context_keeps_the_chat_out_of_the_worker():
+    h.app.config.set("tasks.context", "minimal")
+    h.app.emit("settings", h.app.config.all())
+    tab("Chat")
+    new_chat()
+    clear()
+    say("PRYWATNA NOTATKA")
+    say(TEXT)
+    click(".worker-offer .primary")
+    wait("document.querySelector('main .composer textarea').value.length > 0", "treść w edytorze")
+    assert js("document.querySelector('.worker-bar .carried').hidden")
+    count = len(tasks())
+    choice["path"] = str(FOLDER)
+    js("document.querySelector('main .composer .send').click()")
+    h.until(lambda: len(tasks()) == count + 1, "zadanie")
+    task = max(tasks(), key=lambda t: t["created_at"])
+    assert "PRYWATNA" not in json.dumps(task["spec"]) + task["sent"], task["spec"]
+    h.app.config.set("tasks.context", "project")
+    h.app.emit("settings", h.app.config.all())
 
 
 h.run(globals())

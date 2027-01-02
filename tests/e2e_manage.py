@@ -130,7 +130,7 @@ def api_key():
     vault.set = lambda p, v: vault._memory.update({p: v}) or True
     vault.delete = lambda p: vault._memory.update({p: None})
     click("Ustawienia", ".sidebar-bottom button")
-    click("Claude", ".settings-tabs .tab")
+    click("Dostawcy", ".settings-tabs .tab")
     fill(".settings input[type=password]", "sk-ant-wrong-000000000000000000")
     h.input.key("enter")
     h.wait_js("/klucz/i.test(document.querySelector('#toasts')?.textContent ?? '') && document.querySelector('#toasts .error')", "komunikat o złym kluczu")

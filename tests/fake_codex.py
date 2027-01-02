@@ -227,6 +227,9 @@ def turn(thread, tid, params):
         final += '\n\n<tryb_worker operacja="write"/>'
     if "PROMPT" in text:
         final += "\n\n```prompt\nZbuduj moduł X.\n```"
+    # Atrapa zlecenia: znacznik pisze sam „konsultant”, nie ma go w wiadomości użytkownika.
+    if found := re.search(r"ZLEC: ([^\n]+)", text.split("Bieżąca wiadomość:")[-1]):
+        final += f'\n\n<watek tytul="Liczenie">{found[1]}</watek>'
     if "NOTATKA" in text:
         final += '\n\n<pamiec>[{"id":"bez-ikon","typ":"decyzja","stan":"odrzucono","opis":"Bez ikon na liście"}]</pamiec>'
     if "ZAGNIEZDZONY" in text:
@@ -234,7 +237,8 @@ def turn(thread, tid, params):
     if "not_checked" in ((params.get("outputSchema") or {}).get("properties") or {}):  # code review
         return review_turn(thread, tid, text)
     if params.get("outputSchema"):
-        final = json.dumps({"summary": "Gotowe: atrapa.", "report": final, "findings": ["jedno"], "tests": [], "errors": [], "next_steps": []}, ensure_ascii=False)
+        final = json.dumps({"summary": "Gotowe: atrapa.", "report": final, "findings": ["jedno"], "tests": [], "errors": [], "next_steps": [],
+                            "outcome": "success", "question": "", "artifacts": []}, ensure_ascii=False)
     note("thread/tokenUsage/updated", **base, tokenUsage={"last": {"totalTokens": 120, "inputTokens": 100, "outputTokens": 20},
                                                           "total": {"totalTokens": 120, "inputTokens": 100, "outputTokens": 20}, "modelContextWindow": 1000})
     note("item/completed", **base, item={"id": "m1", "type": "agentMessage", "text": final})

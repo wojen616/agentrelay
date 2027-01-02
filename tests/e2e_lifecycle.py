@@ -13,20 +13,20 @@ sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parent)]
 from fakeinput import FakeInput  # noqa: E402
 from mock_api import serve  # noqa: E402
 
-from claude_overlay.desktop.dbus import Bus  # noqa: E402
+from agentrelay.desktop.dbus import Bus  # noqa: E402
 
 OUT = Path(os.environ["XDG_DATA_HOME"]).parent
-DB = OUT / "data/claude-overlay/history.sqlite3"
-APP = str(Path.home() / ".local/bin/claude-overlay")
+DB = OUT / "data/agentrelay/history.sqlite3"
+APP = str(Path.home() / ".local/bin/agentrelay")
 bus, fake, server, n = Bus(), FakeInput(), serve(), 0
-NAME = "org.claudeoverlay.Test"
+NAME = "org.agentrelay.Test"
 bus.own(NAME)
 bus.start()
 got = []
 bus.expose("TestReport", got.append)
-os.environ.setdefault("CLAUDE_OVERLAY_CLAUDE", "/brak")  # testy nie zużywają prawdziwego planu
+os.environ.setdefault("AGENTRELAY_CLAUDE", "/brak")  # testy nie zużywają prawdziwego planu
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-good-test-key"
-conf = OUT / "config/claude-overlay/settings.json"
+conf = OUT / "config/agentrelay/settings.json"
 conf.parent.mkdir(parents=True, exist_ok=True)
 values = json.loads(conf.read_text()) if conf.exists() else {}
 conf.write_text(json.dumps({**values, "claude.base_url": f"http://127.0.0.1:{server.server_port}"}))
@@ -37,7 +37,7 @@ def windows():
     n += 1
     got.clear()
     script = OUT / f"q{n}.js"
-    script.write_text(f"""callDBus("{NAME}", "/org/claudeoverlay/App", "{NAME}", "TestReport", JSON.stringify(workspace.stackingOrder.filter(w => w.normalWindow).map(w => (
+    script.write_text(f"""callDBus("{NAME}", "/org/agentrelay/App", "{NAME}", "TestReport", JSON.stringify(workspace.stackingOrder.filter(w => w.normalWindow).map(w => (
         {{c: String(w.caption), g: [w.frameGeometry.x, w.frameGeometry.y, w.frameGeometry.width, w.frameGeometry.height], above: w.keepAbove, active: w.active}}))));""")
     # Celowo bez wyładowania: obce skrypty w KWin nie mogą przeszkadzać aplikacji.
     bus.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", str(script), f"q{n}")
@@ -123,7 +123,7 @@ if sys.argv[1] == "pierwszy":
     values = json.loads(conf.read_text())
     conf.write_text(json.dumps({**values, "overlay.geometry": [120, 90, 500, 560]}))
 else:
-    entry = (Path.home() / ".config/autostart/claude-overlay.desktop").read_text()
+    entry = (Path.home() / ".config/autostart/agentrelay.desktop").read_text()
     command = shlex.split(next(line[5:] for line in entry.splitlines() if line.startswith("Exec=")))
     app = subprocess.Popen(command, start_new_session=True)
     w = toggle_until_visible()
@@ -136,7 +136,7 @@ else:
     app.send_signal(signal.SIGTERM)
     assert app.wait(10) == 0
     ok("czyste zamknięcie przy wylogowaniu (SIGTERM)")
-log = (OUT / "state/claude-overlay/claude-overlay.log").read_text()
+log = (OUT / "state/agentrelay/agentrelay.log").read_text()
 assert "sk-ant" not in log and "SLOW" not in log and "słowo" not in log
 print("log bez klucza i treści rozmów; ostrzeżenia:", [x for x in log.splitlines() if "WARNING" in x or "ERROR" in x][-4:])
 os._exit(0)

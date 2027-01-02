@@ -5,8 +5,8 @@ import pytest
 from test_codex import codex, until  # noqa: F401  (fixtury)
 from test_core import env, picture, xdg  # noqa: F401
 
-from claude_overlay.codex import prompts
-from claude_overlay.codex.engine import FOLLOWUP_NOTE
+from agentrelay.codex import prompts
+from agentrelay.codex.engine import FOLLOWUP_NOTE
 
 
 class Run:

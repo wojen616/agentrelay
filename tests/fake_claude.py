@@ -133,7 +133,7 @@ elif "PADNIJ" not in last:
         ev(type="content_block_delta", index=1, delta={"type": "text_delta", "text": answer["response"]["behavior"] + " "})
     if tools_offered and "NARZEDZIA:" in last:  # wywołania narzędzi aplikacji: NARZEDZIA:[["nazwa", {...}], ...]
         for n, (name, arguments) in enumerate(json.loads(last.split("NARZEDZIA:", 1)[1].split("\n")[0])):
-            out(type="control_request", request_id=f"m{n}", request={"subtype": "mcp_message", "server_name": "codex",
+            out(type="control_request", request_id=f"m{n}", request={"subtype": "mcp_message", "server_name": "agentrelay",
                 "message": {"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments}}})
             answer = json.loads(sys.stdin.readline())["response"]["response"]["mcp_response"]["result"]
             with open(os.path.join(here, "tools.jsonl"), "a") as f:

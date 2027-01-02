@@ -7,7 +7,7 @@ from pathlib import Path
 fake = Path(os.environ["XDG_DATA_HOME"]).parent / "claude"
 shutil.copy(Path(__file__).with_name("fake_claude.py"), fake)
 fake.chmod(0o755)
-os.environ["CLAUDE_OVERLAY_CLAUDE"] = str(fake)
+os.environ["AGENTRELAY_CLAUDE"] = str(fake)
 from harness import Harness  # noqa: E402
 
 h = Harness("show", settings={"claude.model": "plan:claude-sonnet-5-6"})

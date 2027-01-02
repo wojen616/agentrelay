@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 tmp = Path(os.environ["XDG_DATA_HOME"]).parent
-for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OVERLAY_CODEX")):
+for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CODEX")):
     (tmp / f"bin-{name}").mkdir()
     program = tmp / f"bin-{name}" / name
     shutil.copy(Path(__file__).with_name(f"fake_{name}.py"), program)
@@ -56,7 +56,7 @@ def show():
 
 def setup():
     h.ready("full")
-    h.until(lambda: h.window("Claude"), "okno")
+    h.until(lambda: h.window("AgentRelay"), "okno")
     h.until(lambda: h.app.codex.active_module, "Codex", 15)
     project = h.app.store.save_project({"name": "Projekt", "folder": str(folder)})
     made["cid"] = h.app.store.create_conversation(project["id"])["id"]
@@ -66,7 +66,7 @@ def setup():
 
 
 def button_appears_only_after_work_and_nothing_runs_by_itself():
-    wait("document.querySelector('.review-offer .review-start')?.textContent.includes('Review przez Codex')", "przycisk")
+    wait("document.querySelector('.review-offer .review-start')?.textContent.includes('Code review')", "przycisk")
     h.spin(1)
     assert not h.app.codex.reviews.running and not (binaries / "codex_calls.jsonl").read_text().count('"method": "turn/start"')
     h.picture("1-przycisk")
@@ -76,7 +76,7 @@ def running_review_can_be_cancelled_and_retried():
     (binaries / "review_hold").touch()
     click(".review-offer .review-start")
     wait("document.querySelector('.review[data-status=running] .review-cancel')", "postęp")
-    wait("document.querySelector('.review-progress').textContent.includes('Codex')", "etap")
+    wait("document.querySelector('.review-progress').textContent.includes('Recenzent')", "etap")
     h.picture("2-w-toku")
     click(".review-cancel")
     wait("document.querySelector('.review[data-status=cancelled] .review-again')", "anulowano")
@@ -127,10 +127,42 @@ def reports_stay_after_reload_and_in_the_narrow_overlay():
 
 
 def disabled_module_keeps_history_without_buttons():
+    h.app.roles.set("reviewer", {"provider": "codex"})  # wybrany recenzent niedostępny: bez cichej podmiany
     h.app.config.set("codex.enabled", False)
     h.app.codex.settings_changed({"codex.enabled"})
     h.app.emit("settings", h.app.config.all())
     wait("document.querySelectorAll('.review').length === 3 && !document.querySelector('.review-start')", "bez przycisków")
+
+
+def project_reviewer_beats_the_global_one():
+    """Codex wyłączony: o przycisku decyduje Recenzent projektu, nie ogólny."""
+    project = h.app.store.conversation(made["cid"])["project_id"]
+
+    def assign(general, own):
+        h.app.roles.set("reviewer", {"provider": general})
+        h.app.store.save_project_roles(project, {"reviewer": {"provider": own} if own else {}})
+        h.app.emit("settings", h.app.config.all())
+    assign("codex", "claude")
+    wait("document.querySelector('.review-start')?.title.startsWith('Claude')", "przycisk od Recenzenta projektu")
+    menu = "[...document.querySelectorAll('.message.assistant [aria-label=\"Więcej\"]')].at(-1)"
+    asks = "document.body.textContent.includes('Poproś recenzenta o review')"
+    click_js = lambda code: js(f"{code}.click()")
+    click_js(menu)
+    wait(asks, "druga prośba o review w menu, choć Codex jest wyłączony")
+    js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+    wait(f"!{asks}", "menu zamknięte")
+    assign("claude", "codex")
+    wait("!document.querySelector('.review-start')", "projekt wskazuje niedostępnego recenzenta")
+    assign("codex", "")
+
+
+def without_codex_the_automatic_reviewer_is_claude():
+    h.app.roles.set("reviewer", {"provider": ""})
+    h.app.emit("settings", h.app.config.all())
+    wait("document.querySelector('.review-start')?.title.startsWith('Claude')", "przycisk z Claude")
+    click(".review-start")
+    wait("document.querySelectorAll('.review[data-status=done]').length === 3", "review od Claude", 30)
+    h.picture("6-review-claude")
 
 
 h.run(globals())

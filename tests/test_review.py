@@ -9,7 +9,7 @@ from test_codex import codex, repo, until  # noqa: F401  (fixtura)
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 from test_plan import plan  # noqa: F401  (fixtura)
 
-from claude_overlay.codex import review, snapshots
+from agentrelay.codex import review, snapshots
 
 
 @pytest.fixture
@@ -107,7 +107,7 @@ def test_review_fix_and_second_review(work):
 
 
 def test_report_survives_restart(work):
-    from claude_overlay.core.store import Store
+    from agentrelay.core.store import Store
     cid, _ = work.claude("ZMIEN:a.txt=nowe")
     done = work.run(cid)
     again = Store(work.cfg.data_dir())
@@ -163,7 +163,7 @@ def test_exhausted_limit_and_timeout(work):
     assert failed["error"]["kind"] == "rate_limit" and not work.calls("turn/start")
     work.limits(5)
     (work.bin / "review_hold").touch()
-    work.cfg.set("codex.task_timeout", 60)
+    work.cfg.set("tasks.timeout", 60)
     original, review.asyncio.wait_for = review.asyncio.wait_for, lambda job, seconds: original(job, 1 if seconds == 60 else seconds)
     try:
         assert work.run(cid)["error"]["kind"] == "timeout"

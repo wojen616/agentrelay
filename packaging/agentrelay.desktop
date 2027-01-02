@@ -1,0 +1,41 @@
+[Desktop Entry]
+Type=Application
+Name=AgentRelay
+GenericName=AI agent command center
+GenericName[pl]=Centrum dowodzenia agentami AI
+Comment=Your AI Agent Command Center
+Comment[pl]=Your AI Agent Command Center
+Exec="@BIN@"
+Icon=agentrelay
+Terminal=false
+Categories=Utility;
+Keywords=agentrelay;ai;agents;claude;codex;chat;overlay;
+Keywords[pl]=agentrelay;ai;agenci;claude;codex;czat;nakładka;
+StartupNotify=true
+StartupWMClass=agentrelay
+Actions=toggle;new;look;screenshot;quit;
+
+[Desktop Action toggle]
+Name=Show or hide overlay
+Name[pl]=Pokaż lub ukryj nakładkę
+Exec="@BIN@" --toggle
+
+[Desktop Action new]
+Name=New chat
+Name[pl]=Nowa rozmowa
+Exec="@BIN@" --new
+
+[Desktop Action look]
+Name=Show the agent your screen
+Name[pl]=Pokaż ekran agentowi
+Exec="@BIN@" --look
+
+[Desktop Action screenshot]
+Name=Screenshot to chat
+Name[pl]=Screenshot do rozmowy
+Exec="@BIN@" --screenshot
+
+[Desktop Action quit]
+Name=Quit
+Name[pl]=Zakończ
+Exec="@BIN@" --quit

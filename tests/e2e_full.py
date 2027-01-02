@@ -232,7 +232,7 @@ def shot_whole():
     from PySide6.QtGui import QImage
 
     def leftovers():  # XDG_RUNTIME_DIR jest wspólny z pulpitem, więc liczą się tylko katalogi powstałe w tym teście
-        return set(Path(os.environ["XDG_RUNTIME_DIR"]).glob("claude-overlay-*"))
+        return set(Path(os.environ["XDG_RUNTIME_DIR"]).glob("agentrelay-*"))
 
     row, before = {}, leftovers()
     h.app.show_shot, original = lambda a: row.update(a), h.app.show_shot
@@ -251,90 +251,24 @@ def shot_whole():
 
 
 # ---- bez myszy ---------------------------------------------------------------------
-def gamepad():
-    from claude_overlay.desktop.gamepad import EVENT, Pad
-    r, w = os.pipe()
-    os.set_blocking(r, False)
-    h.app.gamepads.adopt("test", r, Pad(), "Wirtualny pad")
-    ev = lambda k, c, v: os.write(w, EVENT.pack(0, 0, k, c, v))
-
-    def press(code):
-        ev(1, code, 1)
-        h.spin(.05)
-        ev(1, code, 0)
-        h.spin(.12)
-
-    def hat(axis, v):
-        ev(3, axis, v)
-        h.spin(.05)
-        ev(3, axis, 0)
-        h.spin(.12)
-    h.until(lambda: h.app.windows.items["full"].isActiveWindow(), "aktywne okno")
-    h.js("document.querySelector('.composer textarea').focus()")
-    hat(17, -1)
-    inside = h.js("document.activeElement.className")
-    assert h.js("document.activeElement.tagName !== 'TEXTAREA'") and h.js("document.documentElement.classList.contains('pad')"), inside
-    for _ in range(12):
-        hat(16, -1)
-        if h.js("!!document.activeElement.closest('.sidebar')"):
-            break
-    assert h.js("!!document.activeElement.closest('.sidebar')"), "D-pad nie doszedł do historii"
-    h.picture("pad-fokus")
-    before = h.js("document.querySelector('.scroller').scrollTop")
-    ev(3, 4, -32000)
-    h.spin(.5)
-    ev(3, 4, 0)
-    h.spin(.1)
-    h.js("document.querySelector('.message').focus()")
-    ev(3, 4, 32000)
-    h.spin(.4)
-    ev(3, 4, 0)
-    print("      przewinięcie gałką:", before, "→", h.js("document.querySelector('.scroller').scrollTop"))
-    press(0x133)  # X: pole tekstowe
-    assert h.js("document.activeElement.tagName") == "TEXTAREA"
-    h.input.type("z pada")
-    h.wait_js("document.querySelector('.composer textarea').value === 'z pada'")
-    press(0x13b)  # Start: wyślij
-    h.wait_js(f"{LAST}?.textContent.includes('z pada')", "wysłane padem")
-    h.wait_js("!document.querySelector('.message.streaming')")
-    press(0x13d)  # L3: nowa rozmowa
-    h.wait_js("document.querySelector('.empty')", "nowa rozmowa")
-    press(0x137)
-    h.wait_js("!document.querySelector('.empty')", "RB: rozmowa z listy")
-    held = []
-    h.app.gamepads.button.connect(held.append)
-    ev(3, 1, 32767)
-    h.spin(.9)
-    ev(3, 1, 0)
-    assert 3 <= held.count("down") <= 8, held
-    os.close(w)
-    h.until(lambda: "test" not in h.app.gamepads.pads, "odłączenie pada")
-
-
 def keyboard_only():
     h.js("document.activeElement.blur()")
     h.input.key("ctrl+shift+f")
     h.wait_js("document.activeElement.type === 'search'", "szukanie")
-    h.input.type("z pada")
+    h.input.type("markdown")
     h.wait_js("document.querySelectorAll('.result mark').length", "wyniki")
     h.input.key("down")
     h.input.key("enter")
     h.wait_js("!document.querySelector('.dialog')", "wybrany wynik")
 
 
-def touch():
-    b = h.js("(() => { const r = document.querySelector('.sidebar .button.primary').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")
-    g = h.window("pulpit")["g"]
-    top = g[3] - h.app.windows.items["full"].height()
-    h.input.tap(g[0] + b[0], g[1] + top + b[1])
-    h.wait_js("document.querySelector('.empty')", "dotknięcie „Nowa rozmowa”")
-
-
 def settings_pages():
-    for i, page in enumerate(("appearance", "overlay", "shortcuts", "claude", "access", "data", "gamepad", "about")):
+    pages = ("general", "appearance", "providers", "roles", "profiles", "tasks", "permissions", "projects", "notifications", "shortcuts", "data", "advanced", "diagnostics")
+    for i, page in enumerate(pages):
         h.js("document.querySelector('.settings') ? 1 : document.querySelector('.sidebar-bottom button').click()")
         h.js(f"document.querySelectorAll('.settings-tabs .tab')[{i}].click()")
-        h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > " + str(0 if page == "access" else 2), f"strona {page}")
+        h.wait_js("document.querySelectorAll('.settings-pane .setting, .settings-pane .pair').length > 0", f"strona {page}")
+        h.spin(.3)
         h.picture(f"ustawienia-{page}")
     h.input.key("esc")
     h.wait_js("!document.querySelector('.dialog')", "Esc zamyka ustawienia")

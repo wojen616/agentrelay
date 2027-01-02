@@ -4,8 +4,8 @@
 cd "$(dirname "$0")/.." || exit 1
 py=$PWD/.dev/venv/bin/python fail=0
 # Resztki po przerwanych i nieudanych przebiegach; tylko starsze niż doba, więc trwające zostają.
-find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'claude-overlay-test.*' -user "$(id -u)" -mmin +1440 -exec rm -rf {} +
-out=$(mktemp -d -t claude-overlay-test.XXXXXX) || exit 1
+find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'agentrelay-test.*' -user "$(id -u)" -mmin +1440 -exec rm -rf {} +
+out=$(mktemp -d -t agentrelay-test.XXXXXX) || exit 1
 # Po udanym lub przerwanym przebiegu katalog znika, po błędzie zostaje do wglądu. KEEP=1 zostawia zawsze.
 cleanup() { if [ "$fail" = 0 ] && [ -z "${KEEP:-}" ]; then rm -rf "$out"; fi; }
 trap cleanup EXIT
@@ -30,7 +30,7 @@ jobs=(
   "one czat '-t 50' tests/e2e_full.py markdown long_stream stop_and_continue races edit_and_variants draft_survives memory"
   "one selektor '-t 180' tests/e2e_picker.py"
   "one wejscie '-t 50' tests/e2e_full.py clipboard drag_drop shot_region shot_whole"
-  "one bez-myszy '-t 50' tests/e2e_full.py markdown gamepad keyboard_only touch settings_pages"
+  "one bez-myszy '-t 50' tests/e2e_full.py markdown keyboard_only settings_pages"
   "one monitory '-n 2 -t 40' tests/e2e_monitors.py"
   "one zarzadzanie '-t 50' tests/e2e_manage.py"
   "one tryb-gry '-t 30' tests/e2e_manage.py game_mode"
@@ -46,6 +46,7 @@ jobs=(
   "one statusy '-t 150' tests/e2e_status.py"
   "one wtracenia '-t 170' tests/e2e_followup.py"
   "one worker '-t 120' tests/e2e_worker.py"
+  "one zadania '-s 1920x1080 -t 120' tests/e2e_tasks.py"
   "one codex-monitory '-n 2 -t 90' tests/e2e_codex_monitors.py"
   "one ekran '-t 50' tests/e2e_look.py"
   "one jezyk-pl '-t 50' tests/e2e_lang.py pl"

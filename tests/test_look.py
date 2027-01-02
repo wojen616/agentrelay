@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 
-from claude_overlay.services.look import MARK, PROMPT, Watcher
+from agentrelay.services.look import MARK, PROMPT, Watcher
 
 
 @pytest.mark.parametrize("size", [1, 3, 7, 100])

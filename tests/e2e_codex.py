@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 tmp = Path(os.environ["XDG_DATA_HOME"]).parent
-for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OVERLAY_CODEX")):
+for name, variable in (("claude", "AGENTRELAY_CLAUDE"), ("codex", "AGENTRELAY_CODEX")):
     (tmp / f"bin-{name}").mkdir()
     program = tmp / f"bin-{name}" / name
     shutil.copy(Path(__file__).with_name(f"fake_{name}.py"), program)
@@ -16,7 +16,7 @@ for name, variable in (("claude", "CLAUDE_OVERLAY_CLAUDE"), ("codex", "CLAUDE_OV
 from harness import Harness  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 
-h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6"})
+h = Harness("full", settings={"claude.model": "plan:claude-sonnet-5-6", "tools.mode": "ask"})
 HELPERS = ("claude", "codex", "say", "tell")
 
 
@@ -192,7 +192,7 @@ def claude_delegates_while_user_chats():
 def message_actions_in_claude():
     h.app.windows.show("full")
     claude("document.querySelector('.message.assistant [aria-label=\"Więcej\"]').click()")
-    h.wait_js("document.body.textContent.includes('Poproś Codexa o review') && document.body.textContent.includes('Zleć Codexowi')", "menu wiadomości", "full")
+    h.wait_js("document.body.textContent.includes('Poproś recenzenta o review') && document.body.textContent.includes('Zleć Codexowi')", "menu wiadomości", "full")
     h.picture("claude-menu")
     claude("[...document.querySelectorAll('button')].find(b => b.textContent.includes('Wyślij do Codexa')).click()")
     h.until(lambda: h.window("Codex"), "okno Codexa")
@@ -202,7 +202,7 @@ def message_actions_in_claude():
 
 def settings_page():
     h.app.windows.show("full")
-    h.app.send_to_claude({"settings": "codex"})
+    h.app.send_to_claude({"settings": "tasks"})
     h.wait_js("document.body.textContent.includes('Autonomia delegowania')", "ustawienia", "full")
     h.picture("ustawienia-codex")
     h.input.key("esc")
@@ -299,6 +299,11 @@ def approve_review_and_apply_in_the_dashboard():
 def worker_takes_instructions_and_full_access():
     h.app.show_codex()
     codex("[...document.querySelectorAll('.modes .tab')].find(t => t.textContent === 'Worker').click()")
+    # O wyjście poza piaskownicę wolno prosić tylko przy zapisie.
+    h.app.config.set("codex.workdir", str(tmp / "projekt"))
+    h.app.settings_changed({"codex.workdir"})
+    codex("(() => { const s = document.querySelector('.worker-bar select[aria-label=\"Uprawnienia\"]') ?? "
+          "document.querySelectorAll('.worker-bar select')[1]; s.value = 'write'; s.dispatchEvent(new Event('change')); })()")
     say("codex", "ZGODA CZEKAJ:dalej-e2e")
     tell("document.querySelectorAll('.task-card .approval button').length === 3", "widok zadania z pytaniem o zgodę")
     tell("[...document.querySelectorAll('.task-card .approval button')].map(b => b.textContent).join('|') === "

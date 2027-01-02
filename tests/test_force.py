@@ -12,7 +12,7 @@ from test_codex import codex, until  # noqa: F401  (fixtura)
 from test_core import env, picture, xdg  # noqa: F401  (fixtury)
 from test_plan import plan  # noqa: F401  (fixtura)
 
-from claude_overlay.providers.base import FORCE_NOTE
+from agentrelay.providers.base import FORCE_NOTE
 
 SAID = "zmien kierunek"
 
@@ -238,7 +238,8 @@ def test_task_force(codex, tmp_path, goal):  # noqa: F811
 
 def test_task_force_while_waiting_for_approval(codex, tmp_path):  # noqa: F811
     service = codex.start()
-    tid = service.tasks.create("praca", {"goal": "ZGODA", "cwd": str(tmp_path)})["id"]
+    codex.cfg.set("tasks.isolation", "shared")
+    tid = service.tasks.create("praca", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "write"})["id"]
     codex.finished(tid, ("approval",))
     service.tasks.interject(tid, SAID)
     assert service.tasks.force(tid)

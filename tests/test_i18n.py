@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_overlay import i18n
+from agentrelay import i18n
 
 ROOT = Path(__file__).parents[1]
 DIACRITICS = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
@@ -71,8 +71,8 @@ def test_plasma_settings(tmp_path):
 
 
 def test_override(tmp_path):
-    assert i18n.detect({"CLAUDE_OVERLAY_LANG": "pl", "LANG": "en_US.UTF-8"}, tmp_path) == "pl"
-    assert i18n.detect({"CLAUDE_OVERLAY_LANG": "en", "LANG": "pl_PL.UTF-8"}, tmp_path) == "en"
+    assert i18n.detect({"AGENTRELAY_LANG": "pl", "LANG": "en_US.UTF-8"}, tmp_path) == "pl"
+    assert i18n.detect({"AGENTRELAY_LANG": "en", "LANG": "pl_PL.UTF-8"}, tmp_path) == "en"
 
 
 def test_catalog_is_complete():
@@ -83,7 +83,7 @@ def test_catalog_is_complete():
 
 
 def test_used_keys_exist():
-    sources = [*(ROOT / "claude_overlay").rglob("*.py"), *(ROOT / "claude_overlay" / "web" / "js").glob("*.js"), *(ROOT / "packaging").glob("*.sh")]
+    sources = [*(ROOT / "agentrelay").rglob("*.py"), *(ROOT / "agentrelay" / "web" / "js").glob("*.js"), *(ROOT / "packaging").glob("*.sh")]
     for path in sources:
         text = path.read_text("utf-8")
         for key in re.findall(r"""\btr\(\s*\\?["']([a-z_]+\.\w+)\\?["']""", text) + re.findall(r"(?<![\w.])t (sh\.\w+)", text):
@@ -92,7 +92,7 @@ def test_used_keys_exist():
 
 def test_no_polish_literals_in_the_page():
     """Komentarze są po polsku, ale napisy na ekranie mogą pochodzić tylko z katalogu."""
-    for path in (ROOT / "claude_overlay" / "web" / "js").glob("*.js"):
+    for path in (ROOT / "agentrelay" / "web" / "js").glob("*.js"):
         for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
             code = re.sub(r"(^|\s)//.*$|/\*.*?\*/|^\s*\*.*$", "", line)
             assert not DIACRITICS.search(code), f"{path.name}:{number}"
@@ -103,12 +103,12 @@ def test_scripts_and_command_line_follow_the_system(tmp_path, lang, usage):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANG": lang, "PYTHONPATH": str(ROOT)}
     script = subprocess.run(["bash", str(ROOT / "packaging" / "uninstall.sh"), "--zle"], env=env, capture_output=True, text=True)
     assert script.returncode == 2 and script.stdout.startswith(usage)
-    program = subprocess.run([sys.executable, "-m", "claude_overlay", "--help"], env=env, capture_output=True, text=True)
+    program = subprocess.run([sys.executable, "-m", "agentrelay", "--help"], env=env, capture_output=True, text=True)
     assert ("nowa rozmowa" if lang.startswith("pl") else "new chat") in program.stdout
 
 
 def test_model_markers_follow_the_language(monkeypatch):
-    from claude_overlay.services import dispatch
+    from agentrelay.services import dispatch
     for lang, finished, result in (("pl", "Wątek … skończył", "Wynik:"), ("en", "Thread … finished", "Result:")):
         monkeypatch.setattr(dispatch, "language", lambda lang=lang: lang)
         assert finished in dispatch.prompt() and result in dispatch.task_note()
