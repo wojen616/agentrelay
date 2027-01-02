@@ -290,6 +290,9 @@ class Reviews:
             model = self.store.message(mid)["model"]
         else:
             model = next((m["model"] for m in reversed(self.store.thread(cid)) if m["role"] == "assistant" and m["kind"] == "normal" and m["model"]), "")
+        return self.author_for(model)
+
+    def author_for(self, model: str | None) -> str:
         adapters = getattr(self.service.app, "adapters", None)
         found = adapters.for_model(model) if adapters and model else None
         return found.id if found else "claude"
@@ -495,11 +498,12 @@ class Reviews:
         """
         segments = self._segments(cid)
         usable = [s for s in segments if s["before"]]
-        actions = [m for row in self.store._all("SELECT thinking FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at, rowid", cid)
-                   for m in WORKED.findall(row["thinking"])]
+        done = [(m, row["model"]) for row in self.store._all("SELECT thinking, model FROM messages WHERE conversation_id=? AND role='assistant' "
+                                                            "ORDER BY created_at, rowid", cid) for m in WORKED.findall(row["thinking"])]
+        actions = [m for m, _ in done]
         out: dict[str, Any] = {"root": "", "separable": "none", "reason": "", "files": [], "diff": "", "patch_file": "", "command": "",
                                "dirty_before": [], "between": [], "after_work": [], "overlap": False, "secret": [], "outside": [],
-                               "actions": actions[-80:], "now": "", "git": False}
+                               "actions": actions[-80:], "action_models": [m for _, m in done][-80:], "now": "", "git": False}
         shadow = None
         if usable:
             out["root"] = usable[-1]["root"]
@@ -601,8 +605,9 @@ class Reviews:
         replies = [m for m in branch if m["role"] == "assistant" and m["kind"] == "normal" and m["text"].strip()]
         last = replies[-1]["id"] if replies else None
         first = mine[0]["id"] if mine else None
+        named = lambda model: self.author_name(self.author_for(model))  # po zmianie konsultanta autorów jest kilku
         for m in [m for m in branch if m["id"] not in (first, last) and m["kind"] != "continue" and m["text"].strip()][-24:]:
-            speaker = "Użytkownik" if m["role"] == "user" else who
+            speaker = "Użytkownik" if m["role"] == "user" else "Wynik Workera" if m["kind"] == "task" else named(m["model"])
             talk.append(f"**{speaker}:** {clip(m['text'], 4000 if m['role'] == 'user' else 1500)}")
         if talk:
             parts.append("## Ustalenia z rozmowy (od najstarszych)\n" + clip("\n\n".join(talk), 40_000))
@@ -614,7 +619,8 @@ class Reviews:
         if replies:
             parts.append(f"## Podsumowanie pracy od {who} (ostatnia odpowiedź; to jego deklaracje, sprawdź je)\n{clip(replies[-1]['text'], 10_000)}")
         if found["actions"]:
-            parts.append(f"## Działania {who} (bez wyników)\n" + "\n".join(f"- {a}" for a in found["actions"]))
+            lines = (f"- [{named(model)}] {a}" for a, model in zip(found["actions"], found["action_models"]))
+            parts.append("## Działania asystentów (bez wyników; w nawiasie autor)\n" + "\n".join(lines))
         parts.append(self._changes_text(found, who))
         previous = self.store._all("SELECT id FROM reviews WHERE conversation_id=? AND status='done' AND id!=? ORDER BY created_at DESC LIMIT 1", cid, row["id"])
         if previous:

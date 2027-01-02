@@ -23,13 +23,14 @@ def row(app: App, task: dict) -> dict:
     if "spec" in task:
         spec, result = task["spec"], task["result"] or {}
         task = {**task, "project": spec.get("project"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"],
-                "session_provider": spec.get("session_provider"), "summary": (result.get("summary") or "")[:400]}
+                "session_provider": spec.get("session_provider"), "summary": (result.get("summary") or "")[:400],
+                "initiator": spec.get("by"), "ask_id": spec.get("ask_id")}
     asking = app.codex.tasks.asks.get(task["id"])
     session = app.codex.tasks.session_actions({**task, "spec": {"session_provider": task["session_provider"]}})
     return {**{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "provider", "role", "model", "outcome", "question", "heartbeat", "seen",
                                      "conversation_id", "group_id", "parent_id", "resume_at", "project", "operation", "kind", "cwd", "attempts")},
-            **session, "summary": task["summary"] or "", "ask": asking[0] if asking else None,
+            **session, "summary": task["summary"] or "", "initiator": task["initiator"] or "", "ask_id": task["ask_id"] or "", "ask": asking[0] if asking else None,
             "asks_each_command": app.codex.tasks.asks_each_command({"provider": task["provider"], "spec": {"operation": task["operation"]}}),
             "full_access": app.codex.tasks.has_full(task["id"])}
 
