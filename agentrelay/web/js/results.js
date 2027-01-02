@@ -94,7 +94,8 @@ export function chooseProvider(anchor, current, run) {
 
 export async function askFix(task) {
   const review = task.kind === "review" && task.parent_id;
-  const note = await ask(tr("result.fix_title"), { text: tr(review ? "result.fix_review_text" : "result.fix_text"), value: "", multiline: true, ok: tr("result.fix") });
+  const plan = await call("tasks.fix_preview", { id: task.id });
+  const note = await ask(tr("result.fix_title"), { text: `${tr(review ? "result.fix_review_text" : "result.fix_text")}\n\n${plan.text}`, value: "", multiline: true, ok: tr("result.fix") });
   if (note === null || !review && !note.trim()) return;
   await call("tasks.fix", { id: task.id, note, verify: !!review });
   toast(tr("codex.task_added"));
@@ -103,10 +104,7 @@ export async function askFix(task) {
 /** Przekazanie dopiero po pokazaniu, kto i jak będzie pracował oraz które niezastosowane zmiany przejmie. */
 export async function handoffTo(id, provider) {
   const plan = await call("tasks.handoff_preview", { id, provider });
-  const lines = [tr("handoff.who", { name: plan.provider, operation: tr(`operation.${plan.operation}`) }), tr(`handoff.${plan.isolation}`),
-    plan.count ? tr("handoff.takes", { count: plan.count, files: plan.files.join(", ") }) : tr("handoff.takes_none"),
-    plan.running ? tr("handoff.stops") : ""].filter(Boolean);
-  if (!await ask(tr("result.handoff"), { text: lines.join("\n"), ok: tr("result.handoff") })) return;
+  if (!await ask(tr("result.handoff"), { text: plan.text, ok: tr("result.handoff") })) return;
   await call("tasks.handoff", { id, provider });
   toast(tr("result.handed", { provider: plan.provider }));
 }

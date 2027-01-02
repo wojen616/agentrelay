@@ -89,17 +89,31 @@ class Collaboration:
         """Co się stanie przy przekazaniu: kto, w jakim trybie, gdzie i które niezastosowane zmiany przejmie."""
         task = self.db.task(tid)
         _, spec, provider = self._handoff_order(task, provider, "")
-        operation = spec["operation"]
+        return self._takeover(task, spec["operation"], provider, task["status"] in UNFINISHED)
+
+    def fix_preview(self, tid: str) -> dict:
+        """To samo dla „Popraw”: poprawki robi autor i to jego zmiany przejmują."""
+        author = self._fix_source(self.db.task(tid))[1]
+        return self._takeover(author, author["spec"]["operation"], author["provider"], False)
+
+    def _takeover(self, task: dict, operation: str, provider: str, running: bool) -> dict:
         provider = self.tasks.executor(task["role"], task["spec"].get("project"), provider, "", "", operation)[0]
         how = "read" if operation == "read" else "shared" if operation == "write" and self.isolation_of(task) == "shared" else "worktree"
         files = []
-        if task["worktree"] and operation == "write" and Path(task["worktree"]).is_dir():
+        # Drzewo działającego zadania będzie niezastosowane dopiero po zatrzymaniu.
+        if (running or task["integration"] == "pending") and task["worktree"] and operation == "write" and Path(task["worktree"]).is_dir():
             try:
                 files = [f["path"] for f in isolation.changes(task["worktree"], task["base"])["files"]]
             except (isolation.GitError, OSError):
                 files = ["?"]
-        return {"provider": self.tasks.adapter_for(provider).name, "operation": operation, "isolation": how, "files": files[:40],
-                "count": len(files), "running": task["status"] in UNFINISHED}
+        plan = {"provider": self.tasks.adapter_for(provider).name, "operation": operation, "isolation": how, "files": files[:40],
+                "count": len(files), "running": running}
+        lines = [tr("handoff.who", name=plan["provider"], operation=tr(f"operation.{operation}")), tr(f"handoff.{how}"),
+                 tr("handoff.takes", count=len(files), files=", ".join(files[:40])) if files else tr("handoff.takes_none"),
+                 tr("handoff.stops") if running else ""]
+        # Czy użytkownik ma to potwierdzić, gdy zleca ktoś w jego imieniu: są zmiany albo działające zadanie może je zaraz mieć.
+        return {**plan, "text": "\n".join(x for x in lines if x),
+                "confirm": bool(files) or running and operation == "write" and how == "worktree"}
 
     def handoff(self, tid: str, provider: str = "", note: str = "", model: str = "", source: str = "user",
                 limit: str | None = None) -> dict:
@@ -125,13 +139,17 @@ class Collaboration:
                              "previous": "" if depends else state_of(task), "depends": depends or []},
                             "reviewer", provider, model, source, limit)
 
+    def _fix_source(self, found: dict) -> tuple[dict | None, dict]:
+        """(przegląd, autor): poprawki z przeglądu robi autor przeglądanego zadania."""
+        review = found if found["spec"]["kind"] == "review" and found["parent_id"] else None
+        return review, self.db.task(review["parent_id"]) if review else found
+
     def fix(self, tid: str, note: str = "", verify: bool = False, source: str = "user", limit: str | None = None) -> dict:
         """Poprawki u autora. `tid` to przegląd (wtedy autorem jest jego rodzic) albo samo zadanie do poprawienia."""
         found = self.db.task(tid)
         if found["status"] in UNFINISHED:
             raise ValueError(tr("task.not_finished"))
-        review = found if found["spec"]["kind"] == "review" and found["parent_id"] else None
-        author = self.db.task(review["parent_id"]) if review else found
+        review, author = self._fix_source(found)
         previous = "\n\n".join(state_of(t) for t in ((author, review) if review else (author,)))
         goal = note.strip() or (tr("task.fix_goal") if review else "")
         if not goal:

@@ -86,6 +86,7 @@ class State:
     error: dict | None = None
     injected: list[str] = field(default_factory=list)  # wtrącenia przyjęte przez Codexa, jeszcze nie pokazane
     taken: set[str] = field(default_factory=set)  # zapisane w historii sesji, model jeszcze nie odpowiada z nimi w kontekście
+    recorded: set[str] = field(default_factory=set)  # numery wtrąceń, które Codex zapisał w turze
     considered: list[str] = field(default_factory=list)  # model zaczął kolejny element już z nimi; jeszcze nie odebrane
     interrupted: bool = False  # turę przerwał FORCE, więc po niej rusza następna
     compacted: bool = False  # Codex streścił historię sesji, więc szczegóły pamięci trzeba podać jeszcze raz
@@ -284,8 +285,10 @@ class Runner:
             # Wtrącenie (`userMessage` z naszym numerem) trafia do historii przed następnym zapytaniem do modelu, więc pierwszy
             # element, który model zaczyna po nim, powstaje już z nim w kontekście.
             if item.get("type") == "userMessage":
-                if method == "item/started" and item.get("clientId"):
-                    state.taken.add(item["clientId"])
+                if uid := item.get("clientId"):
+                    state.recorded.add(uid)
+                    if method == "item/started":
+                        state.taken.add(uid)
             elif method == "item/started" and state.taken:
                 state.considered += state.taken
                 state.taken.clear()

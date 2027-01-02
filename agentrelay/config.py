@@ -43,6 +43,10 @@ def _pending(v: Any) -> bool:
     return v is None or (isinstance(v, dict) and set(v) == {"project_id"} and isinstance(v["project_id"], (str, type(None))))
 
 
+def _names(v: Any) -> bool:
+    return isinstance(v, dict) and all(isinstance(k, str) and isinstance(x, str) for k, x in v.items())
+
+
 def _claude_panel(v: Any) -> bool:
     return isinstance(v, dict) and set(v) == {"open", "mode"} and isinstance(v["open"], bool) and v["mode"] in ("chat", "workshop")
 
@@ -103,6 +107,8 @@ SPEC: dict[str, tuple[Any, Callable[[Any], bool]]] = {
     "appearance.threads_scope": ("project", _choice("project", "all")),
     "appearance.history": ({"filter": "all", "project": None, "closed": []}, _history),
     "session.pending": (None, _pending),  # aktywna, niezapisana nowa rozmowa: jej projekt; ustawia aplikacja
+    "session.defaults": ({}, _names),  # projekt („” poza projektami) → ostatni domyślny model, którym dało się rozmawiać
+    "session.held": ({}, _names),  # projekt → tryb zachowany dla niezapisanej rozmowy po zmianie dostawcy
     "overlay.opacity": (0.96, _num(0.3, 1.0)),
     "overlay.always_on_top": (True, _bool),
     "overlay.frameless": (True, _bool),

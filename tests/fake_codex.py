@@ -4,7 +4,8 @@
 Zachowanie wybierają słowa w prompcie (WOLNO, PADNIJ, LIMIT, ZGODA, ZAPISZ:plik, PROMPT, ZAGNIEZDZONY) i pliki obok programu:
 `logged_out`, `limits.json`. Dla zgód i instrukcji: ZGODY (po kolei każdy rodzaj prośby), ROWNOLEGLE (dwie prośby naraz),
 NOTATKA (znacznik pamięci na końcu), CZEKAJ:plik (tura trwa, aż pojawi się plik obok programu), BLOK (blok prompt po kawałku: przed etapem 0, 1, 2 i 3 czeka na plik
-`blok<nr tury>-<etap>`), SPOZNIONE (po przerwaniu tura mimo to dosyła fragmenty i kończy się sukcesem), BEZSTERU (turn/steer jest odrzucane). Każde zapytanie trafia do `codex_calls.jsonl`.
+`blok<nr tury>-<etap>`), SPOZNIONE (po przerwaniu tura mimo to dosyła fragmenty i kończy się sukcesem), BEZSTERU (turn/steer jest odrzucane).
+Plik `wolny_ster`: turn/steer działa od razu, ale odpowiedź czeka na plik `odpowiedz_ster`; z plikiem `blad_steru` jest nią błąd. Każde zapytanie trafia do `codex_calls.jsonl`.
 """
 import json
 import os
@@ -300,6 +301,16 @@ def handle(method, params):
     raise KeyError(method)
 
 
+def late(reply):
+    for _ in range(1500):
+        if os.path.exists(os.path.join(here, "odpowiedz_ster")):
+            break
+        time.sleep(.02)
+    if os.path.exists(os.path.join(here, "blad_steru")):
+        reply = {"id": reply["id"], "error": {"code": -32600, "message": "spóźniony błąd"}}
+    send(reply)
+
+
 for line in sys.stdin:
     data = json.loads(line)
     method, params, number = data.get("method"), data.get("params") or {}, data.get("id")
@@ -320,6 +331,10 @@ for line in sys.stdin:
         threading.Thread(target=turn, args=(params["threadId"], tid, params), daemon=True).start()
     else:
         try:
-            send({"id": number, "result": handle(method, params)})
+            reply = {"id": number, "result": handle(method, params)}
         except KeyError as exc:
-            send({"id": number, "error": {"code": -32600, "message": str(exc)}})
+            reply = {"id": number, "error": {"code": -32600, "message": str(exc)}}
+        if method == "turn/steer" and os.path.exists(os.path.join(here, "wolny_ster")):
+            threading.Thread(target=late, args=(reply,), daemon=True).start()
+        else:
+            send(reply)

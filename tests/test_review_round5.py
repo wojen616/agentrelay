@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from agentrelay.codex import api as codex_api
+from agentrelay.app import App
 from agentrelay.codex import isolation
+from agentrelay.codex.bridge import Bridge
 from agentrelay.core import db, transfer
+from agentrelay.providers.adapter import Status
 from agentrelay.tasks import api as tasks_api
 from agentrelay.tasks.artifacts import COPY_LIMIT  # noqa: F401
 from fakes import FakeAdapter
@@ -440,3 +444,112 @@ def test_21_the_handoff_preview_names_what_is_taken_over(app, tmp_path):
     assert (plan["provider"], plan["operation"], plan["isolation"], plan["files"], plan["count"]) == \
         ("Fake", "write", "worktree", ["nowy.txt"], 1)
     assert app.db.task(source["id"])["integration"] == "pending" and len(app.db.tasks()) == 1
+
+
+# ---- szóste review: wykrycie dostawcy nie poszerza dostępu ------------------------------------------------------
+def detected(app, **claude):
+    """Konsultant na „Auto”: Claude jeszcze niezalogowany, więc rozmawia Codex. Zwraca (aplikacja, atrapa Claude)."""
+    window(app)
+    found = app.service.app
+    found.current = None
+    adapter = FakeAdapter("claude", ready=False)
+    found.adapters.register(adapter)
+    app.cfg.set("tools.mode", "full")
+    app.engine.provider_id = lambda model: "codex" if model.startswith("codex:") else "plan"
+    return found, adapter
+
+
+def models_event(app, found):
+    """Prawdziwy `App.emit`: tak aplikacja reaguje na wykrycie dostawców i odświeżenie planu."""
+    sent = []
+    stub = SimpleNamespace(_event=SimpleNamespace(emit=lambda name, payload, role: sent.append((name, payload))), engine=app.engine,
+                           current=None, roles=found.roles, consultants=dict)
+    App.emit(stub, "models", [])
+    return sent
+
+
+def test_22_detecting_claude_keeps_the_access_of_empty_and_unsaved_chats(app):
+    found, claude = detected(app)
+    models_event(app, found)
+    assert app.cfg["session.defaults"][""].startswith("codex:") and not app.cfg["session.held"]
+    cid = chat(app)
+    assert app.service.level(cid) == "chat"
+    claude.ready = True  # logowanie, odświeżony plan albo spóźnione wykrycie
+    models_event(app, found)
+    assert not app.engine.default_model(None).startswith("codex:")
+    assert app.store.conversation(cid)["params"]["access"] == "chat" and app.service.level(cid) == "chat"
+    assert app.cfg["session.held"] == {"": "chat"}  # niezapisana rozmowa: także po spóźnionym starcie okna
+    rpc("app.set_current", app, id=None)
+    assert app.cfg["session.held"] == {"": "chat"}, "ta sama niezapisana rozmowa zachowuje tryb"
+    rpc("app.set_current", app, id=cid)
+    assert not app.cfg["session.held"]
+
+
+def test_22_sending_checks_the_default_even_without_an_event(app):
+    found, claude = detected(app)
+    models_event(app, found)
+    cid = chat(app)
+    claude.ready = True
+    app.engine.sync_defaults(cid)
+    assert app.store.conversation(cid)["params"]["access"] == "chat"
+
+
+def test_22_nothing_is_recorded_before_detection_and_without_anyone_to_talk_to(app):
+    found, claude = detected(app)
+    claude.checked = lambda: False
+    models_event(app, found)
+    assert not app.cfg["session.defaults"]
+    claude.checked = lambda: True
+    for other in found.adapters:
+        other.status = lambda: Status(True, False, "1.0", "wyłączony")
+    models_event(app, found)
+    assert not app.cfg["session.defaults"] and not app.cfg["session.held"]
+
+
+# ---- szóste review: przejęcie zmian widać na każdej drodze przekazania -------------------------------------------
+@pytest.mark.parametrize("tool", ["task_handoff", "task_fix", "fix_of_review"])
+@pytest.mark.parametrize("agreed", [False, True])
+def test_23_the_consultant_cannot_pass_on_unapplied_changes_unnoticed(app, tmp_path, tool, agreed):
+    window(app)
+    folder = repo(tmp_path, "proj")
+    cid = chat(app)
+    app.fake.script = making("nowy.txt", "zmiana", outcome="partial")
+    source = app.tasks.create("zapis", {"goal": "zapisz", "operation": "write", "cwd": str(folder)}, conversation_id=cid)
+    app.finished(source["id"])
+    app.fake.script = outcome(outcome="success")
+    target = source["id"]
+    if tool == "fix_of_review":
+        target = app.service.collab.review(source["id"], "fake")["id"]
+        app.finished(target)
+    asked = []
+
+    async def ask(name, detail, always):
+        asked.append((name, detail))
+        return agreed
+    args = {"task_id": target, "provider": "fake"} if tool == "task_handoff" else {"task_id": target, "note": "popraw"}
+    before = len(app.db.tasks())
+    result = app.engine.submit(Bridge(app.service, cid, ask).call("task_handoff" if tool == "task_handoff" else "task_fix", args)).result(20)
+    assert [name for name, _ in asked] == ["task_takeover"] and "nowy.txt" in asked[0][1]
+    assert result["isError"] is not agreed and len(app.db.tasks()) == before + agreed
+
+
+def test_23_handoff_and_fix_preview_name_the_same_changes(app, tmp_path):
+    window(app)
+    folder = repo(tmp_path, "proj")
+    app.fake.script = making("nowy.txt", "zmiana", outcome="partial")
+    source = app.tasks.create("zapis", {"goal": "zapisz", "operation": "write", "cwd": str(folder)})
+    app.finished(source["id"])
+    app.fake.script = outcome(outcome="success")
+    review = app.service.collab.review(source["id"], "fake")
+    app.finished(review["id"])
+    plans = [tasks_api.tasks_handoff_preview(app.service.app, source["id"], "fake"),
+             tasks_api.tasks_fix_preview(app.service.app, source["id"]), tasks_api.tasks_fix_preview(app.service.app, review["id"])]
+    assert all(p["files"] == ["nowy.txt"] and p["confirm"] and "nowy.txt" in p["text"] for p in plans)
+    assert len(app.db.tasks()) == 2
+
+
+def test_23_nothing_to_take_over_needs_no_question(app):
+    window(app)
+    source = app.tasks.create("czytaj", {"goal": "czytaj", "operation": "read", "cwd": str(app.folder)})
+    app.finished(source["id"])
+    assert not tasks_api.tasks_fix_preview(app.service.app, source["id"])["confirm"]

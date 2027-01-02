@@ -22,7 +22,7 @@ import { chatMenu, Sidebar } from "./sidebar.js";
 import { SidePanel } from "./side.js";
 import { Start } from "./start.js";
 import { ThreadList } from "./threadlist.js";
-import { fresh, open, save, setting, side, state, navigation, ready } from "./state.js";
+import { fresh, open, save, setting, side, state, navigation, ready, holdAccess } from "./state.js";
 
 const view = new URLSearchParams(location.search).get("view");
 const app = document.getElementById("app");
@@ -218,6 +218,7 @@ view === "full" ? buildFull() : buildOverlay();
 applySettings();
 sidebar.draw();
 try { await (boot.current ? open(boot.current) : fresh(boot.unsent ?? {})); } catch { await fresh(); }
+holdAccess(boot.held); // zmiana dostawcy sprzed gotowości okna
 focusInput();
 act(() => dock.follow())();
 root.classList.add("ready");

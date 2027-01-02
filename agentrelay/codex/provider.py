@@ -12,9 +12,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, AsyncIterator
 
 from ..i18n import tr
-from ..providers.base import FORCE_NOTE, Event, ModelInfo, Provider, ProviderError, Request
+from ..providers.base import Event, ModelInfo, Provider, ProviderError, Request
 from . import context, memory, usage
 from .client import CodexError
+from .steering import Steering
 from .runner import Policy, State, failure
 
 if TYPE_CHECKING:
@@ -33,14 +34,6 @@ class CodexRequest(Request):
     history: list[dict] = field(default_factory=list)  # wiadomości po `prior`, których sesja nie zna
     earlier: list[dict] = field(default_factory=list)  # cała rozmowa przed bieżącą wiadomością, gdy sesji nie da się użyć
     entries: list[dict] = field(default_factory=list)  # pamięć wątku (memory.entries)
-
-
-@dataclass
-class Steering:
-    """Wtrącenia jednej odpowiedzi: przekazywane trwającej turze i przenoszone do następnej po FORCE."""
-    open: set[str] = field(default_factory=set)  # odebrane od silnika, jeszcze nieuwzględnione
-    held: list[tuple[str, str]] = field(default_factory=list)  # Codex ich nie przyjął
-    force: bool = False
 
 
 def usage_of(last: dict | None) -> dict | None:
@@ -137,8 +130,7 @@ class CodexProvider(Provider):
         sent = {"text": "", "thinking": ""}
         seen_ops: set[str] = set()
         stage, turn_saved = "", ""
-        steering, over, ctl = None, None, Steering()
-        carried: list[str] = []  # wtrącenia w treści rozpoczynanej tury
+        steering = Steering(self.service, state, request.inbox, lambda: updates.put_nowait(True))
         task = None
         try:
             state.thread_id, fresh = await self._open(request)
@@ -158,17 +150,12 @@ class CodexProvider(Provider):
                     if state.turn_id and state.turn_id != turn_saved:  # od razu na dysk: po awarii wiemy, co wznowić
                         turn_saved = state.turn_id
                         self.engine.store.update_message(request.mid, session=state.thread_id, turn_id=state.turn_id)
-                        state.injected += carried
-                        state.taken.update(carried)
-                        carried = []
-                        if request.inbox is not None:
-                            over = asyncio.Event()
-                            steering = asyncio.create_task(self._steer(state, request.inbox, ctl, updates, over))
+                        steering.begin()
                     while state.injected:
                         yield Event("injected", state.injected.pop(0))
                     while state.considered:
                         uid = state.considered.pop(0)
-                        ctl.open.discard(uid)
+                        steering.open.discard(uid)
                         yield Event("considered", uid)
                     for key, kind in (("thinking", "thinking"), ("text", "text")):
                         now = getattr(state, key)
@@ -184,33 +171,21 @@ class CodexProvider(Provider):
                         if stage == "thinking":
                             yield Event("phase", "thinking")
                 await task  # błąd spoza protokołu nie może zniknąć
-                if steering:
-                    over.set()
-                    await steering  # wysłane właśnie wtrącenie musi dostać odpowiedź, inaczej poszłoby drugi raz
-                    steering = None
-                    while state.injected:
-                        yield Event("injected", state.injected.pop(0))
-                while request.inbox is not None and not request.inbox.empty():  # przyszło w chwili, gdy tura się kończyła
-                    uid, text = request.inbox.get_nowait()
-                    if uid is None:
-                        ctl.force = True
-                    else:
-                        ctl.open.add(uid)
-                        ctl.held.append((uid, text))
-                resume = state.status == "stopped" and state.interrupted or state.status == "done" and ctl.force and bool(ctl.open)
-                if not resume:
+                await steering.end()  # wysłane właśnie wtrącenie musi dostać odpowiedź, inaczej poszłoby drugi raz
+                while state.injected:
+                    yield Event("injected", state.injected.pop(0))
+                while state.considered:
+                    yield Event("considered", state.considered.pop(0))
+                if (items := steering.resume()) is None:
                     break
-                carried = [uid for uid, _ in ctl.held]
-                items = [{"type": "text", "text": t, "text_elements": []} for t in (FORCE_NOTE, *(text for _, text in ctl.held))]
-                ctl.held, ctl.force = [], False
                 state.turn_id, state.status, state.error, state.stage, state.interrupted = "", "streaming", None, "wait", False
         except CodexError as exc:
             state.status, state.error = "error", failure(exc)
         finally:
-            for pending in (steering, task):
-                if pending and not pending.done():
-                    pending.cancel()  # runner przerywa turę po stronie Codexa
-                    await asyncio.gather(pending, return_exceptions=True)
+            await steering.cancel()
+            if task and not task.done():
+                task.cancel()  # runner przerywa turę po stronie Codexa
+                await asyncio.gather(task, return_exceptions=True)
         if state.compacted:
             self.engine.forget_sent(request.mid)
         if state.tokens:
@@ -225,33 +200,3 @@ class CodexProvider(Provider):
                 await self.service.refresh_usage()
                 resets = usage.resets_at(self.service.usage_data)
             raise ProviderError(error["kind"], error["message"], retryable=bool(error.get("retryable")), resets=resets)
-
-    async def _steer(self, state: State, inbox: asyncio.Queue, ctl: Steering, updates: asyncio.Queue, over: asyncio.Event) -> None:
-        """Wtrącenia trafiają do trwającej tury (`turn/steer`), a FORCE ją przerywa. Czego Codex nie przyjmie,
-        pójdzie następną turą po FORCE albo silnik wyśle to po odpowiedzi."""
-        while True:
-            get, stop = asyncio.ensure_future(inbox.get()), asyncio.ensure_future(over.wait())
-            try:
-                await asyncio.wait((get, stop), return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                stop.cancel()
-                if not get.done():
-                    get.cancel()  # wiadomość, której nie odebraliśmy, zostaje w skrzynce
-            if not get.done() or get.cancelled():
-                return
-            uid, text = get.result()
-            if uid is None:
-                ctl.force = True
-                if not over.is_set():
-                    await self.service.runner.interrupt(state)
-                continue
-            ctl.open.add(uid)
-            try:
-                await self.service.client.request("turn/steer", {"threadId": state.thread_id, "expectedTurnId": state.turn_id, "clientUserMessageId": uid,
-                                                                 "input": [{"type": "text", "text": text, "text_elements": []}]})
-            except CodexError as exc:
-                log.info("Codex nie przyjął wtrącenia (%s)", exc.kind)
-                ctl.held.append((uid, text))
-                continue
-            state.injected.append(uid)
-            updates.put_nowait(True)

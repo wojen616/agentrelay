@@ -161,3 +161,11 @@ Decyzje, które zmieniają zachowanie:
 - Artefakty każdego wykonania leżą w osobnym, niepowtarzalnym katalogu.
 - Przekazanie najpierw sprawdza następcę, potem zatrzymuje poprzednika, i pokazuje w oknie, co przejmie.
 - Baza: migracja dopisuje starszym zadaniom `spec.isolation = worktree`.
+
+## Szósty code review (6 uwag)
+
+Wszystkie potwierdzone i poprawione (dwie dotyczyły skryptów kopii i powrotu w `~/agentrelay-backup-2027-01-02`, poza repozytorium). Testy: `tests/test_force.py` (spóźniona odpowiedź `turn/steer`), `tests/test_review_round5.py` (testy 22 i 23), `tests/e2e_tasks.py` (okno „Popraw”).
+
+- Wtrącenia Codexa: `codex/steering.py`. FORCE przerywa turę bez czekania na odpowiedź `turn/steer`; wysłana wiadomość jest rozliczana przed końcem odpowiedzi.
+- Dostęp pustych i niezapisanych rozmów jest zachowywany także po wykryciu dostawcy lub zmianie planu (`session.defaults`, `session.held`).
+- „Przekaż”, „Popraw” i konsultant korzystają z jednego opisu przejmowanych zmian; konsultant pyta o zgodę, gdy jest co przejąć.

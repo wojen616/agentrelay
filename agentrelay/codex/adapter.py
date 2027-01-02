@@ -21,6 +21,7 @@ from . import context, isolation, usage
 from .client import CodexError
 from .provider import attachment_items, usage_of
 from .runner import Policy, State, failure
+from .steering import Steering, steer
 
 if TYPE_CHECKING:
     from .service import CodexService
@@ -167,25 +168,37 @@ class CodexAdapter(Adapter):
         return out
 
     async def _steer(self, job: Job, state: State, over: asyncio.Event) -> None:
-        """Podaje instrukcje trwającej turze. Odrzucone czekają: spróbujemy ponownie albo pójdą następną turą."""
-        while not over.is_set():
-            job.wake.clear()
-            if state.turn_id and state.status == "streaming":
-                for item in job.waiting():
-                    try:
-                        await self.service.client.request("turn/steer", {"threadId": state.thread_id, "expectedTurnId": state.turn_id,
-                                                                         "clientUserMessageId": item["id"], "input": [instructed([item])]})
-                    except CodexError as exc:
-                        log.info("Codex nie przyjął instrukcji (%s)", exc.kind)
-                        break
-                    job.mark({item["id"]}, "sent")
-                if job.forcing() and not state.interrupted and not over.is_set():
-                    await self.service.runner.interrupt(state)
-                    self.service.tasks.drop_ask(job.task_id)  # pytanie z przerwanej tury jest nieaktualne
-            try:
-                await asyncio.wait_for(job.wake.wait(), 1)
-            except asyncio.TimeoutError:
-                pass
+        """Podaje instrukcje trwającej turze. Odrzucone czekają: spróbujemy ponownie albo pójdą następną turą.
+        Wysyłka biegnie obok, więc czekanie na odpowiedź Codexa nie wstrzymuje FORCE."""
+        sending: asyncio.Task | None = None
+        try:
+            while not over.is_set():
+                job.wake.clear()
+                if state.turn_id and state.status == "streaming":
+                    if (sending is None or sending.done()) and job.waiting():
+                        sending = asyncio.create_task(self._deliver(job, state))
+                        await asyncio.sleep(0)  # to, co czekało przed FORCE, zdąży wyjść przed przerwaniem
+                    if job.forcing() and not state.interrupted and not over.is_set():
+                        await self.service.runner.interrupt(state)
+                        self.service.tasks.drop_ask(job.task_id)  # pytanie z przerwanej tury jest nieaktualne
+                try:
+                    await asyncio.wait_for(job.wake.wait(), 1)
+                except asyncio.TimeoutError:
+                    pass
+            if sending:
+                await sending
+        finally:
+            if sending and not sending.done():
+                sending.cancel()
+                await asyncio.gather(sending, return_exceptions=True)
+
+    async def _deliver(self, job: Job, state: State) -> None:
+        for item in job.waiting():
+            if state.interrupted or state.status != "streaming":  # reszta pójdzie w treści następnej tury
+                return
+            if not await steer(self.service, state, item["id"], instructed([item])):
+                return
+            job.mark({item["id"]}, "sent")
 
 
 class CodexChat(Provider):
@@ -274,26 +287,8 @@ class CodexChat(Provider):
         updates: asyncio.Queue = asyncio.Queue()
         sent = {"text": "", "thinking": ""}
         seen: set[str] = set()
-        held: list[tuple[str, str]] = []
-        force = False
-        task = reader = None
-
-        async def read() -> None:
-            nonlocal force
-            while True:
-                uid, text = await request.inbox.get()
-                if uid is None:
-                    force = True
-                    await s.runner.interrupt(state)
-                    continue
-                try:
-                    await s.client.request("turn/steer", {"threadId": state.thread_id, "expectedTurnId": state.turn_id, "clientUserMessageId": uid,
-                                                          "input": [text_item(text)]})
-                except CodexError:
-                    held.append((uid, text))
-                    continue
-                state.injected.append(uid)
-                updates.put_nowait(True)
+        steering = Steering(s, state, request.inbox, lambda: updates.put_nowait(True))
+        task = None
 
         try:
             items = await asyncio.to_thread(self.items, request)
@@ -305,12 +300,14 @@ class CodexChat(Provider):
                 running = True
                 while running:
                     running = await updates.get()
-                    if request.inbox is not None and state.turn_id and reader is None:
-                        reader = asyncio.create_task(read())
+                    if state.turn_id:
+                        steering.begin()
                     while state.injected:
                         yield Event("injected", state.injected.pop(0))
                     while state.considered:
-                        yield Event("considered", state.considered.pop(0))
+                        uid = state.considered.pop(0)
+                        steering.open.discard(uid)
+                        yield Event("considered", uid)
                     for key in ("thinking", "text"):
                         now = getattr(state, key)
                         if len(now) > len(sent[key]) and now.startswith(sent[key]):
@@ -321,21 +318,21 @@ class CodexChat(Provider):
                             seen.add(oid)
                             yield Event("tool", " ".join(op["label"].split())[:200] or op["type"])
                 await task
-                if not (state.status == "stopped" and state.interrupted or state.status == "done" and force and held):
+                await steering.end()  # wysłane właśnie wtrącenie musi dostać odpowiedź, inaczej poszłoby drugi raz
+                while state.injected:
+                    yield Event("injected", state.injected.pop(0))
+                while state.considered:
+                    yield Event("considered", state.considered.pop(0))
+                if (items := steering.resume()) is None:
                     break
-                items = [text_item(t) for t in (FORCE_NOTE, *(text for _, text in held))]
-                for uid, _ in held:
-                    state.injected.append(uid)
-                held.clear()
-                force = False
                 state.turn_id, state.status, state.error, state.stage, state.interrupted = "", "streaming", None, "wait", False
         except CodexError as exc:
             state.status, state.error = "error", failure(exc)
         finally:
-            for pending in (reader, task):
-                if pending and not pending.done():
-                    pending.cancel()
-                    await asyncio.gather(pending, return_exceptions=True)
+            await steering.cancel()
+            if task and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
             if copy:
                 await asyncio.shield(asyncio.to_thread(isolation.remove, *copy))
         if state.status == "done":

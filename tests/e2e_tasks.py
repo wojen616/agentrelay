@@ -369,6 +369,22 @@ def handoff_says_who_and_how_before_it_happens():
     js("document.querySelector('.task-center header .icon-button').click()")
 
 
+def fix_says_who_and_what_before_it_orders():
+    before = len(h.app.codex.db.tasks())
+    js("document.querySelector('.task-center') || [...document.querySelectorAll('.chip')].find(b => b.textContent === 'Task Center').click()")
+    wait("document.querySelector('.task-center .task-row.completed')", "skończone zadanie na liście")
+    js("document.querySelector('.task-center .task-row.completed').click()")
+    wait("document.querySelector('.task-center .task-detail button.fix')", "przycisk poprawek")
+    js("document.querySelector('.task-center .task-detail button.fix').click()")
+    wait("document.querySelector('.dialog .ask p')?.textContent.includes('Wykonawca:')", "kto poprawi i co przejmie")
+    assert "zmian do przejęcia" in js("document.querySelector('.dialog .ask p').textContent")
+    h.picture("poprawki-potwierdzenie")
+    js("document.querySelector('.dialog .ask button[type=button]').click()")
+    wait("!document.querySelector('.dialog')", "bez zlecenia")
+    assert len(h.app.codex.db.tasks()) == before
+    js("document.querySelector('.task-center header .icon-button').click()")
+
+
 def whole_window_fits_the_screen():
     h.app.windows.items["full"].showFullScreen()
     h.until(lambda: js("innerWidth") == 1920, "pełny ekran")

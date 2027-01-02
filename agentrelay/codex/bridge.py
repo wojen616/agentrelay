@@ -268,8 +268,14 @@ class Bridge:
             raise ValueError(tr("codex.per_reply", count=PER_REPLY))
         self.delegated += 1
 
+    async def _confirm_takeover(self, task: dict, plan: dict) -> None:
+        """Przekazanie i poprawki z rozmowy: przejęcie niezastosowanych zmian użytkownik widzi i potwierdza, zanim ruszy."""
+        if plan["confirm"] and not await self._consent("task_takeover", f"{task['title']}\n\n{plan['text']}", lambda: None):
+            raise ValueError(tr("task.takeover_rejected"))
+
     async def task_handoff(self, task_id: str, provider: str = "", note: str = "") -> dict:
-        self._task(task_id)
+        task = self._task(task_id)
+        await self._confirm_takeover(task, await asyncio.to_thread(self.service.collab.handoff_preview, task_id, provider))
         self._count()
         return brief(await asyncio.to_thread(self.service.collab.handoff, task_id, provider, note, "", "claude", self._level()))
 
@@ -279,7 +285,8 @@ class Bridge:
         return brief(self.service.collab.review(task_id, provider, source="claude", limit=self._level()))
 
     async def task_fix(self, task_id: str, note: str = "", verify: bool = False) -> dict:
-        self._task(task_id)
+        task = self._task(task_id)
+        await self._confirm_takeover(task, await asyncio.to_thread(self.service.collab.fix_preview, task_id))
         self._count()
         return brief(self.service.collab.fix(task_id, note, bool(verify), source="claude", limit=self._level()))
 

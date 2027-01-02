@@ -108,7 +108,7 @@ def shared(name: str, gui: bool = False):
 @rpc("app.boot")
 def boot(app: App, view: str) -> dict:
     return {"version": __version__, "view": view, "settings": app.config.all(), "models": app.models, "efforts": EFFORTS, "consultants": app.consultants(),
-            "unsent": pending_chat(app), "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
+            "unsent": pending_chat(app), "held": app.config["session.held"], "shortcuts": {k: {"label": v[1], "can_global": v[3]} for k, v in SHORTCUTS.items()}, "key": key_state(app), "active": app.engine.active(), "current": app.current, "limits": app.engine.limits,
             "game_mode": app.game_mode, "eye": app.eye, "lists": lists(Scope(app)), "codex": app.codex.state()}
 
 
@@ -271,6 +271,8 @@ def set_current(s: Scope, id: str | None, project: str | None = None) -> None:
         s.store.mark_opened(id)
         if s.store.clear_seen(id):
             s.emit("activity_changed", {})
+    if s.claude and (id or s.current):  # niezapisana rozmowa, której dotyczył zachowany tryb, została porzucona
+        s.app.config.set("session.held", {})
     s.current = id
     if s.claude:
         s.app.config.set("session.pending", None if id else {"project_id": project})
@@ -768,7 +770,7 @@ def window_action(app: App, view: str, action: str, value: Any = None) -> Any:
 @rpc("settings.set", gui=True)
 def settings_set(app: App, values: dict) -> dict:
     # Role i profile mają własne metody, które sprawdzają dostawców.
-    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir", "session.pending", "roles", "profiles")}
+    values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir", "session.pending", "session.defaults", "session.held", "roles", "profiles")}
 
     def save() -> None:
         app.config.update(values)

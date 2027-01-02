@@ -244,3 +244,86 @@ def test_task_force_while_waiting_for_approval(codex, tmp_path):  # noqa: F811
     service.tasks.interject(tid, SAID)
     assert service.tasks.force(tid)
     assert codex.finished(tid)["status"] == "completed" and not service.tasks.asks
+
+
+# ---- spóźniona odpowiedź na turn/steer -------------------------------------------
+def slow_steer(codex, *extra):  # noqa: F811
+    for name in ("wolny_ster", *extra):
+        (codex.bin / name).touch()
+
+
+def turn_running(codex, engine, cid):  # noqa: F811
+    until(lambda: engine.generating.get(cid) and codex.chats().message(engine.generating[cid])["turn_id"], "brak tury")
+
+
+def window_chat(codex, text):  # noqa: F811
+    """Rozmowa z Codexem w głównym oknie (`CodexChat`)."""
+    service = codex.start()
+    engine = service.app.engine
+    engine.provider_id = lambda model: "codex"
+    engine.providers["codex"] = service.adapter.provider()
+    cid = service.app.store.create_conversation(None)["id"]
+    service.app.store.update_conversation(cid, {"model": "codex:gpt-fake"})
+    engine.send(cid, text, [])
+    return service, engine, cid
+
+
+def start_chat(codex, where, text):  # noqa: F811
+    if where == "okno-codexa":
+        engine, cid = codex_running(codex, text)
+        return engine, cid, codex.chats()
+    service, engine, cid = window_chat(codex, text)
+    return engine, cid, service.app.store
+
+
+@pytest.mark.parametrize("where", ["okno-codexa", "glowne-okno"])
+def test_force_does_not_wait_for_a_late_steer_reply(codex, where):  # noqa: F811
+    slow_steer(codex)
+    engine, cid, store = start_chat(codex, where, "POLECENIE:brama")
+    until(lambda: codex.calls("turn/start"), "brak tury")
+    assert engine.interject(cid, SAID)
+    until(lambda: steers(codex), "nie wysłano turn/steer")
+    assert engine.force(cid)
+    until(lambda: codex.calls("turn/interrupt"), "FORCE czekał na odpowiedź turn/steer", 5)
+    assert len(codex.calls("turn/start")) == 1, "następna tura czeka na rozliczenie wysłanej wiadomości"
+    (codex.bin / "odpowiedz_ster").touch()
+    answer = reply(engine, cid, store)
+    assert answer["status"] == "done", answer["error"]
+    first, second = codex.calls("turn/start")
+    assert SAID not in "\n".join(i["text"] for i in second["params"]["input"]) and len(steers(codex)) == 1
+    assert answer["text"].count("**Wtrącenie:**") == 1 and not engine.queued(cid)
+
+
+@pytest.mark.parametrize("where", ["okno-codexa", "glowne-okno"])
+@pytest.mark.parametrize("error", [False, True])
+def test_turn_completed_before_the_steer_reply_delivers_once(codex, where, error):  # noqa: F811
+    slow_steer(codex, *(["blad_steru"] if error else []))
+    engine, cid, store = start_chat(codex, where, "CZEKAJ:brama")
+    until(lambda: codex.calls("turn/start"), "brak tury")
+    assert engine.interject(cid, SAID)
+    until(lambda: steers(codex), "nie wysłano turn/steer")
+    (codex.bin / "brama").touch()
+    time.sleep(1)  # tura się skończyła, odpowiedź na turn/steer jeszcze nie przyszła
+    assert engine.active(), "rozmowa zamknięta przed rozliczeniem wysłanej wiadomości"
+    (codex.bin / "odpowiedz_ster").touch()
+    answer = reply(engine, cid, store)
+    until(lambda: not engine.active() and not engine.queued(cid), "rozmowa nie skończyła")
+    assert answer["status"] == "done" and answer["text"].count("**Wtrącenie:**") == 1
+    assert len(codex.calls("turn/start")) == 1 and len(steers(codex)) == 1, "wiadomość poszła drugi raz"
+    assert [m["text"] for m in store.thread(cid) if m["role"] == "user"] == ["CZEKAJ:brama"]
+
+
+@pytest.mark.parametrize("error", [False, True])
+def test_task_force_does_not_wait_for_a_late_steer_reply(codex, tmp_path, error):  # noqa: F811
+    slow_steer(codex, *(["blad_steru"] if error else []))
+    service, tid = task_running(codex, tmp_path, "POLECENIE:brama")
+    service.tasks.interject(tid, SAID)
+    until(lambda: steers(codex), "nie wysłano turn/steer")
+    assert service.tasks.force(tid)
+    until(lambda: codex.calls("turn/interrupt"), "FORCE czekał na odpowiedź turn/steer", 5)
+    (codex.bin / "odpowiedz_ster").touch()
+    done = codex.finished(tid)
+    assert done["status"] == "completed", done["error"]
+    second = codex.calls("turn/start")[1]
+    assert SAID not in "\n".join(i["text"] for i in second["params"]["input"]) and len(steers(codex)) == 1
+    assert instruction(service, tid)["status"] == "seen"

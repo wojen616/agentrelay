@@ -118,6 +118,11 @@ def review(app: App, id: str, provider: str = "") -> dict:
     return row(app, app.codex.collab.review(id, provider))
 
 
+@rpc("tasks.fix_preview")
+def tasks_fix_preview(app: App, id: str) -> dict:
+    return app.codex.collab.fix_preview(id)
+
+
 @rpc("tasks.fix")
 def fix(app: App, id: str, note: str = "", verify: bool = True) -> dict:
     return row(app, app.codex.collab.fix(id, note, verify))

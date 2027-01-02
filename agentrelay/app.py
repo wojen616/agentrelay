@@ -258,6 +258,10 @@ class App(QObject):
         """Bezpieczne z każdego wątku."""
         self._event.emit(name, payload, role)
         if name in ("models", "roles", "settings") and hasattr(self, "roles"):  # od nich zależy wybór konsultanta
+            try:
+                self.engine.sync_defaults(getattr(self, "current", None))
+            except Exception:  # zdarzenie dla interfejsu musi dojść; przed wysłaniem silnik sprawdzi jeszcze raz
+                log.exception("Nie sprawdzono domyślnego modelu")
             self._event.emit("consultants", self.consultants(), "")
 
     def _deliver(self, name: str, payload: Any, role: str) -> None:

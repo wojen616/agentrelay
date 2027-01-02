@@ -82,6 +82,7 @@ class Engine:
         self.tasks: dict[str, asyncio.Task] = {}
         self._reserved: set[str] = set()
         self._lock = threading.Lock()
+        self._syncing = threading.RLock()
         self.live: dict[str, dict[str, str]] = {}  # treść już wysłana do okien; baza bywa o sekundę starsza
         self.asks: dict[str, tuple[dict, asyncio.Future]] = {}  # rozmowy czekające na zgodę użytkownika
         # „Zezwalaj w tej rozmowie” dotyczy dostawcy i trybu, przy których zapadło; celowo nie przeżywa zamknięcia aplikacji.
@@ -218,11 +219,36 @@ class Engine:
         return next((m["model"] for m in reversed(self.store.thread(cid))
                      if m["role"] == "assistant" and m["kind"] == "normal" and m["model"] and m["status"] != "streaming"), "")
 
-    def hold_defaults(self, before: dict, current: str | None = None) -> dict[str, str]:
+    def sync_defaults(self, current: str | None = None) -> None:
+        """Domyślny model zmienia się też bez udziału użytkownika (wykrycie dostawcy, logowanie, nowy plan). Porównujemy go
+        z ostatnio widzianym i zachowujemy dostęp tak jak przy zmianie roli. Przed wykryciem stanu niczego nie zapisujemy."""
+        if not self.roles or self.store.module != "claude":
+            return
+        own = self.roles.adapters["claude"] if "claude" in self.roles.adapters else None
+        if own and not getattr(own, "checked", lambda: True)():
+            return
+
+        def usable(model: str) -> bool:  # „nie ma kim rozmawiać” nie zastępuje ostatniego działającego
+            adapter = self.roles.adapters.for_model(model) if model else None
+            return bool(adapter and adapter.status().ready)
+        with self._syncing:
+            seen = dict(self.config["session.defaults"])
+            after = self.defaults()
+            now = {pid or "": model for pid, model in after.items() if usable(model)}
+            held = self.hold_defaults({pid or None: model for pid, model in seen.items()}, current,
+                                      {pid: model for pid, model in after.items() if (pid or "") in seen and (pid or "") in now})
+            if {**seen, **now} != seen:
+                self.config.set("session.defaults", {**seen, **now})
+            if held:
+                self.config.set("session.held", {**self.config["session.held"], **held})
+                self.emit("defaults", held)
+
+    def hold_defaults(self, before: dict, current: str | None = None, after: dict | None = None) -> dict[str, str]:
         """Po zmianie ról lub modelu domyślnego: rozmowy bez własnego modelu nie dostają przy tym szerszego dostępu.
         Dotyczy jeszcze pustych i otwartej (`current`); pozostałe pilnuje `_hold_access` przy wysyłaniu. Zwraca tryb
         dla rozmów jeszcze niezapisanych: {projekt albo "": tryb}."""
-        changed = {pid: model for pid, model in self.defaults().items() if model and model != before.get(pid)}
+        changed = {pid: model for pid, model in (self.defaults() if after is None else after).items()
+                   if model and model != before.get(pid)}
         if not changed:
             return {}
         rows = self.store._all("SELECT id, project_id FROM conversations c WHERE module=? AND coalesce(model,'')='' AND (id=? OR "
@@ -331,6 +357,7 @@ class Engine:
         """Rezerwuje rozmowę, zapisuje dane wejściowe i dopiero potem rusza z siecią."""
         self._reserve(cid)
         try:
+            self.sync_defaults(cid)
             with self._posting:
                 conv = self.store.conversation(cid)
                 model = conv["model"] or self.default_model(conv["project_id"])
@@ -687,7 +714,7 @@ class Engine:
             self.inboxes.pop(cid, None)
             # Nieprzyjęte wtrącenia wracają na początek kolejki, żeby nic nie przepadło.
             if left:
-                self.queue[cid] = [{"id": uuid.uuid4().hex, "text": t, "attachments": []} for t in left.values()] + self.queue.get(cid, [])
+                self.queue[cid] = [{"id": uid, "text": t, "attachments": []} for uid, t in left.items()] + self.queue.get(cid, [])
         tasks = self.delegations.pop(mid, [])
         asked = mid in self.asked
         self.asked.discard(mid)
