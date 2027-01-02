@@ -42,6 +42,7 @@ SUMMARY = ("id,title,status,stage,source,priority,integration,created_at,started
            "heartbeat,seen,conversation_id,group_id,parent_id,resume_at,chat_id,worktree,attempts,"
            f"{PROJECT} AS project,json_extract(spec,'$.operation') AS operation,json_extract(spec,'$.kind') AS kind,"
            "json_extract(spec,'$.cwd') AS cwd,json_extract(spec,'$.session_provider') AS session_provider,"
+           "json_extract(spec,'$.by') AS initiator,json_extract(spec,'$.ask_id') AS ask_id,"
            "substr(json_extract(result,'$.summary'),1,400) AS summary")
 
 
@@ -120,10 +121,10 @@ class TaskStore:
     def owns_tree(self, path: str) -> bool:
         return bool(self.store._one("SELECT 1 AS x FROM tasks WHERE worktree=? LIMIT 1", path))
 
-    def related(self, tid: str, repo: str, chat: str | None, takeover: str | None) -> list[dict]:
-        """Wcześniejsze kroki tej samej pracy w tym repozytorium: z tej rozmowy i przejmowane zadanie."""
-        rows = self.store._all("SELECT * FROM tasks WHERE id!=? AND repo=? AND (id=? OR json_extract(spec,'$.chat')=?) ORDER BY created_at DESC",
-                               tid, repo, takeover or "", chat or None)
+    def related(self, tid: str, repo: str, chat: str | None, takeover: str | None, project: str | None) -> list[dict]:
+        """Wcześniejsze kroki tej samej pracy w tym repozytorium i projekcie: z tej rozmowy i przejmowane zadanie."""
+        rows = self.store._all(f"SELECT * FROM tasks WHERE id!=? AND repo=? AND (id=? OR json_extract(spec,'$.chat')=?) AND {PROJECT} IS ? "
+                               "ORDER BY created_at DESC", tid, repo, takeover or "", chat or None, project)
         return [self._load(r) for r in rows]
 
     def stopped_by_user(self, spec: dict) -> bool:
@@ -149,7 +150,7 @@ class TaskStore:
                 args.append(value)
         rows = self.store._all(f"SELECT title, json_extract(result,'$.summary') AS summary FROM tasks WHERE {' AND '.join(parts)} "
                                "ORDER BY created_at DESC, rowid DESC LIMIT ?", *args, limit)
-        return [(r["title"], r["summary"]) for r in rows]
+        return [[r["title"], r["summary"]] for r in rows]
 
     # ---- historia prób ------------------------------------------------------------
     def record_attempt(self, task: dict, new_only: bool = False) -> None:

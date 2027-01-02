@@ -6,6 +6,7 @@ nigdy nie jest nadpisywany: wtedy integracja odmawia i niczego nie rusza.
 from __future__ import annotations
 
 import fnmatch
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -161,9 +162,29 @@ def within(path: str, scope: list[str]) -> bool:
     return any(path == s or path.startswith(s.rstrip("/") + "/") or fnmatch.fnmatch(path, s) for s in (x.removeprefix("./") for x in scope))
 
 
+GLOB = re.compile(r"[*?\[\]]")
+
+
+def _meet(a: str, b: str) -> bool:
+    """Czy dwa wpisy zakresu mogą dotyczyć tego samego pliku. Przy wzorcach ostrożnie: rozłączne są tylko te, których
+    stałe początki albo stałe końce się wykluczają."""
+    globs = [x for x in (a, b) if GLOB.search(x)]
+    if not globs:
+        return within(a, [b]) or within(b, [a])
+    head = lambda x: GLOB.split(x)[0]
+    if len(globs) == 2:
+        tail = lambda x: GLOB.split(x)[-1]
+        return ((head(a).startswith(head(b)) or head(b).startswith(head(a)))
+                and (tail(a).endswith(tail(b)) or tail(b).endswith(tail(a))))
+    pattern, plain = (a, b) if globs[0] == a else (b, a)
+    # Zwykła ścieżka obejmuje siebie i wszystko pod sobą.
+    return fnmatch.fnmatch(plain, pattern) or head(pattern).startswith(plain + "/") or (plain + "/").startswith(head(pattern))
+
+
 def overlaps(a: list[str], b: list[str]) -> bool:
     """Czy dwa zakresy plików mogą się nakładać. Pusty zakres oznacza całe repozytorium."""
-    return not a or not b or any(within(x.rstrip("/"), b) for x in a) or any(within(x.rstrip("/"), a) for x in b)
+    clean = lambda scope: [x.removeprefix("./").rstrip("/") for x in scope]
+    return not a or not b or any(_meet(x, y) for x in clean(a) for y in clean(b))
 
 
 def review(repo: str, tree: str, base: str, scope: list[str]) -> dict:

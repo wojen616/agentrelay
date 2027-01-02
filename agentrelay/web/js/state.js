@@ -185,6 +185,13 @@ on("models", (m) => { state.models = m; options(); });
 on("key", (k) => { state.key = k; emit("key-ready"); });
 on("eye", ({ on }) => { state.eye = on; options(); });
 on("limits", (l) => { state.limits = l; });
+// Po zmianie ról niezapisana rozmowa, która szła za domyślnym modelem, nie dostaje przy tym szerszego dostępu.
+on("defaults", (held) => {
+  const access = !state.isCodex && !state.id && !state.pending.model && held[state.pending.project_id ?? ""];
+  if (!access || state.pending.params?.access) return;
+  state.pending.params = { ...state.pending.params, access };
+  state.emit("options");
+});
 on("conversation", (c) => { for (const p of panes) if (c.id === p.id) { p.conversation = c; p.emit("options"); } });
 on("deleted", ({ id }) => {
   if (id === side.id || id === side.parentId) emit("close-thread"); // wątki znikają razem ze swoim czatem

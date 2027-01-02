@@ -58,7 +58,8 @@ def test_only_files_that_exist_and_were_made_now_become_artifacts(results, tmp_p
         (Path(job.cwd) / "raport.md").write_text("# Raport")
         return await outcome(artifacts=["wykres.png", "raport.md", "stary.png", "nie-ma.pdf", "link.txt", "../sekret.txt"])(job)
     results.fake.script = make
-    task = results.create()
+    results.cfg.set("tasks.isolation", "shared")  # pliki powstają tylko przy zapisie; odczyt niczego nie tworzy
+    task = results.create(operation="write")
     results.finished(task["id"])
     rows = results.tasks.artifacts.list(task["id"])
     assert sorted((r["name"], r["kind"]) for r in rows) == [("raport.md", "document"), ("wykres.png", "image")]
@@ -156,7 +157,8 @@ def test_muted_notification_types_stay_silent(results):
         (Path(job.cwd) / "plik.md").write_text("x")
         return await outcome(artifacts=["plik.md"])(job)
     results.fake.script = make
-    results.finished(results.create("z plikiem")["id"])
+    results.cfg.set("tasks.isolation", "shared")
+    results.finished(results.create("z plikiem", operation="write")["id"])
     until(lambda: len(results.notes) == before + 1, "nowy plik nie jest wyciszony")
     results.cfg.set("notify.muted", [])
     with pytest.raises(ValueError):

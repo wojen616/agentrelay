@@ -16,6 +16,7 @@ from ..core.secrets import hint
 from ..desktop import links
 from ..i18n import tr
 from ..providers import claude_code
+from ..tasks.store import UNFINISHED
 
 if TYPE_CHECKING:
     from ..app import App
@@ -138,15 +139,45 @@ def _roles_changed(app: App) -> dict:
     return state
 
 
+def _changing_roles(app: App, change: Callable[[], None], chat: str | None = None, follow: bool = False) -> dict:
+    """Zmiana ról razem z zachowaniem dostępu, w jednej operacji. `chat`: otwarta rozmowa; `follow`: przechodzi ona od
+    razu na nowego konsultanta."""
+    row = chat and app.store._one("SELECT module FROM conversations WHERE id=?", chat)
+    if row and row["module"] != "claude":
+        raise ValueError(tr("api.other_module"))
+    before = app.engine.defaults()
+    change()
+    held = app.engine.hold_defaults(before, chat)
+    if held:
+        app.emit("defaults", held)
+    if row and follow:
+        _follow_consultant(app, chat, before)
+    return {**_roles_changed(app), "held": held}
+
+
+def _follow_consultant(app: App, cid: str, before: dict) -> None:
+    conv = app.store.conversation(cid)
+    try:
+        model = app.engine.default_model(conv["project_id"])
+    except ValueError:
+        return
+    params = {**conv["params"]}
+    previous = conv["model"] or app.engine.last_model(cid) or before.get(conv["project_id"]) or ""
+    if access := app.engine.kept_access(previous, model, params.get("access", "")):
+        params["access"] = access
+    if effort := app.engine.effort_for({"params": {}, "project_id": conv["project_id"]}, model):
+        params["effort"] = effort
+    else:
+        params.pop("effort", None)
+    app.emit("conversation", app.store.update_conversation(cid, {"model": model, "params": params}))
+
+
 @rpc("roles.set")
-def roles_set(app: App, role: str, values: dict, project_id: str | None = None) -> dict:
+def roles_set(app: App, role: str, values: dict, project_id: str | None = None, chat: str | None = None, follow: bool = False) -> dict:
     if not set(values) <= {"provider", "model", "effort", "instructions"}:
         raise ValueError(tr("api.bad_args"))
-    if project_id:
-        _set_project_role(app, project_id, role, values)
-    else:
-        app.roles.set(role, values)
-    return _roles_changed(app)
+    change = (lambda: _set_project_role(app, project_id, role, values)) if project_id else (lambda: app.roles.set(role, values))
+    return _changing_roles(app, change, chat, follow and role == "consultant")
 
 
 def _set_project_role(app: App, project_id: str, role: str, values: dict) -> None:
@@ -160,14 +191,15 @@ def _set_project_role(app: App, project_id: str, role: str, values: dict) -> Non
 
 
 @rpc("roles.swap")
-def roles_swap(app: App, first: str = "consultant", second: str = "worker", project_id: str | None = None) -> dict:
+def roles_swap(app: App, first: str = "consultant", second: str = "worker", project_id: str | None = None,
+               chat: str | None = None, follow: bool = False) -> dict:
     """W projekcie zamiana dotyczy tylko jego przypisań."""
-    if project_id:
+    def change() -> None:
+        if not project_id:
+            return app.roles.swap(first, second)
         for role, values in app.roles.swapped(first, second, project_id).items():
             _set_project_role(app, project_id, role, values)
-    else:
-        app.roles.swap(first, second)
-    return _roles_changed(app)
+    return _changing_roles(app, change, chat, follow and "consultant" in (first, second))
 
 
 @rpc("roles.consultant")
@@ -179,8 +211,7 @@ def roles_consultant(app: App, project_id: str | None = None) -> dict:
 
 @rpc("roles.assign_all")
 def roles_assign_all(app: App, provider: str) -> dict:
-    app.roles.assign_all(provider)
-    return _roles_changed(app)
+    return _changing_roles(app, lambda: app.roles.assign_all(provider))
 
 
 @rpc("roles.add")
@@ -203,8 +234,7 @@ def profiles_save(app: App, name: str) -> dict:
 
 @rpc("profiles.load")
 def profiles_load(app: App, name: str) -> dict:
-    app.roles.load_profile(name)
-    return _roles_changed(app)
+    return _changing_roles(app, lambda: app.roles.load_profile(name))
 
 
 @rpc("profiles.delete")
@@ -363,6 +393,13 @@ def _require_still(s: Scope, ids: list[str]) -> None:
     active = set(s.engine.active())
     if any(cid in active or s.store.wait(cid) or s.engine.queued(cid) for cid in ids):
         raise ValueError(tr("api.move_busy"))
+    # Zadanie w tle jeszcze odda tu swój wynik, więc rozmowa musi na niego poczekać w swoim projekcie.
+    marks, unfinished = ",".join("?" * len(ids)), ",".join("?" * len(UNFINISHED))
+    if ids and s.app.store._one(
+            f"SELECT 1 AS x FROM tasks WHERE status IN ({unfinished}) AND (conversation_id IN ({marks}) "
+            f"OR json_extract(spec,'$.chat') IN ({marks}) OR id IN (SELECT ref FROM messages WHERE kind='task' AND conversation_id IN ({marks}))) "
+            f"UNION ALL SELECT 1 FROM outbox WHERE conversation_id IN ({marks}) LIMIT 1", *UNFINISHED, *ids, *ids, *ids, *ids):
+        raise ValueError(tr("api.move_tasks"))
 
 
 def _keep_access(s: Scope, before: dict, changes: dict) -> dict:
@@ -732,8 +769,14 @@ def window_action(app: App, view: str, action: str, value: Any = None) -> Any:
 def settings_set(app: App, values: dict) -> dict:
     # Role i profile mają własne metody, które sprawdzają dostawców.
     values = {k: v for k, v in values.items() if k not in ("data.dir", "tools.folder", "codex.path", "codex.workdir", "session.pending", "roles", "profiles")}
-    app.config.update(values)
-    app.settings_changed(set(values))
+
+    def save() -> None:
+        app.config.update(values)
+        app.settings_changed(set(values))
+    if "claude.model" in values:  # domyślny model to też zmiana konsultanta: dostęp rozmów się nie poszerza
+        _changing_roles(app, save)
+    else:
+        save()
     return app.config.all()
 
 

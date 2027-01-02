@@ -5,7 +5,7 @@ import { render } from "./markdown.js";
 import { call, on } from "./rpc.js";
 import { openUsage, tightest, windowName } from "./codexUsage.js";
 import { matches } from "./keys.js";
-import { directory, loadDirectory, workers } from "./providers.js";
+import { directory, loadDirectory, providerName, workers } from "./providers.js";
 import { setting } from "./state.js";
 import { codex } from "./flavor.js";
 
@@ -33,10 +33,13 @@ export const statusLine = (t) => [tr(`status.${t.status}`), stageText(t.stage), 
   t.status === "rate_limited" && t.resume_at ? tr("codex.until", { when: clock(t.resume_at) }) : "", t.integration ? tr(`integration.${t.integration}`) : ""]
   .filter(Boolean).join(" · ");
 
+/** Kto zlecił i kto wykonuje: prawdziwi dostawcy, nie domyślna para. */
+const route = (t) => t.initiator ? `${providerName(t.initiator)} → ${providerName(t.provider)}` : providerName(t.provider);
+
 export function taskRow(t, onclick, current = false) {
   return h("button.task-row", { type: "button", class: `${t.status}${current ? " current" : ""}`, onclick },
     h("span.name", t.title),
-    h("span.meta", h("span.status-dot"), h("span", `${t.source === "claude" ? "Claude → Codex" : "Codex"} · ${tr(`operation.${t.operation}`)}`)),
+    h("span.meta", h("span.status-dot"), h("span", `${route(t)} · ${tr(`operation.${t.operation}`)}`)),
     h("span.meta", h("span.grow", statusLine(t))),
     t.full_access && h("span.meta.consent-mark", icon("shield"), h("span", tr("codex.full_access"))),
     t.cwd && h("span.meta.path", t.cwd),
@@ -47,7 +50,8 @@ export function taskRow(t, onclick, current = false) {
 /** `shown`: widok pokazuje też treść zlecenia, więc zgoda dotyczy dokładnie jej. */
 export function approval(t, { shown = false } = {}) {
   if (t.status !== "approval") return null;
-  const answer = (method, extra = {}) => () => call(method, { id: t.id, ...(t.ask && { ask: t.ask.id }), ...extra });
+  // Każda prośba ma numer: powtórzone albo spóźnione kliknięcie nie zatwierdzi następnej.
+  const answer = (method, extra = {}) => () => call(method, { id: t.id, ask: t.ask ? t.ask.id : t.ask_id, ...extra });
   const seen = shown && !t.ask && t.context_seen ? { context_seen: t.context_seen } : {};
   // Test bez piaskownicy: pełna zgoda nie obejmie poleceń, więc jej nie proponujemy.
   return h("div.approval", { role: "alert" },
@@ -174,7 +178,7 @@ export function taskDetail(t, handoff, input = null) {
   const section = (title, body, open = false) => h("details.thinking", { open }, h("summary", title), body);
   return h("div.task-detail", { "data-task": t.id },
     h("h2", t.title),
-    h("p.muted", `${t.source === "claude" ? tr("codex.from_claude_task") : tr("codex.from_you")} · ${tr(`kind.${t.kind}`)} · ${tr(`operation.${t.operation}`)} · ID ${t.id}`),
+    h("p.muted", `${t.source === "user" ? tr("codex.from_you") : tr("codex.from_agent", { name: t.initiator ? providerName(t.initiator) : tr("roles.consultant_short") })} · ${tr(`kind.${t.kind}`)} · ${tr(`operation.${t.operation}`)} · ID ${t.id}`),
     h("p", statusLine(t)),
     t.cwd && h("p.muted", t.worktree ? tr("codex.worktree_at", { path: t.cwd, branch: t.branch }) : t.cwd),
     t.files.length > 0 && h("p.muted", tr("codex.scope", { files: t.files.join(", ") })),
@@ -211,6 +215,10 @@ export function taskForm(defaults = {}) {
   const title = h("input", { type: "text", value: defaults.title ?? "", "aria-label": tr("codex.task_title_label") });
   const goal = h("textarea", { rows: 4, value: defaults.goal ?? "", "aria-label": tr("codex.goal") });
   const context = h("textarea", { rows: 4, value: defaults.context ?? "", "aria-label": tr("codex.context_label") });
+  // Automatyczny skrót jest osobno: przy polityce „tylko treść zadania” nie trafia do wykonawcy.
+  let brief = defaults.brief ?? "";
+  const carried = brief && h("details.thinking.brief", h("summary", tr("codex.with_context")), h("pre.sent", { tabindex: 0 }, brief),
+    button(tr("codex.drop_context"), () => { brief = ""; carried.remove(); preview.hidden = true; contextSeen = ""; }));
   const criteria = h("textarea", { rows: 2, "aria-label": tr("codex.criteria") });
   const files = h("input", { type: "text", "aria-label": tr("codex.files"), placeholder: "src/, tests/test_x.py" });
   const operation = h("select", { "aria-label": tr("codex.operation") }, OPERATIONS.map((o) => h("option", { value: o }, tr(`operation.${o}`))));
@@ -231,10 +239,10 @@ export function taskForm(defaults = {}) {
   const where = h("span.muted", defaults.folder || (defaults.project_id ? tr("codex.project_folder") : tr("codex.default_folder")));
   const preview = h("pre.sent", { hidden: true, tabindex: 0 });
   let contextSeen = ""; // odcisk tego, co jest w podglądzie
-  const spec = () => ({ goal: goal.value, context: context.value, criteria: criteria.value, operation: operation.value, kind: kind.value,
+  const spec = () => ({ goal: goal.value, context: context.value, brief, criteria: criteria.value, operation: operation.value, kind: kind.value,
     files: files.value.split(",").map((f) => f.trim()).filter(Boolean), attachments: defaults.attachments ?? [] });
   const field = (label, el) => h("label.field", h("span", label), el);
-  d.body.append(field(tr("codex.task_title_label"), title), field(tr("codex.goal"), goal), field(tr("codex.context_label"), context),
+  d.body.append(field(tr("codex.task_title_label"), title), field(tr("codex.goal"), goal), field(tr("codex.context_label"), context), ...(carried ? [carried] : []),
     field(tr("codex.criteria"), criteria), field(tr("codex.files"), files),
     h("div.inline-form", field(tr("codex.kind"), kind), field(tr("codex.operation"), operation)),
     h("div.inline-form", field(tr("roles.role"), role), field(tr("center.provider"), provider), field(tr("roles.model"), model)),
@@ -315,7 +323,7 @@ export function openDashboard(openTask) {
         data.active && button(tr("codex.new_task"), () => taskForm())),
       h("h3", tr("codex.claude_now")),
       ...(data.claude.length ? data.claude.map((c) => h("div.task-row.running", h("span.name", c.title || tr("common.new_chat")),
-        h("span.meta", h("span.status-dot"), h("span", [c.thread_of ? tr("common.thread") : "Claude", c.asking ? tr("thread.asking") : stageText(c.stage), duration(c.since)].filter(Boolean).join(" · ")))))
+        h("span.meta", h("span.status-dot"), h("span", [c.thread_of ? tr("common.thread") : providerName(c.provider), c.asking ? tr("thread.asking") : stageText(c.stage), duration(c.since)].filter(Boolean).join(" · ")))))
         : [h("p.muted", tr("codex.claude_idle"))]),
       ...group(tr("codex.waiting_approval"), ["approval", "input"]),
       ...group(tr("codex.running"), ["starting", "running"]),

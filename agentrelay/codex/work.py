@@ -74,6 +74,12 @@ class Work:
     def cards(self, tid: str) -> list[dict]:
         return self.store._all("SELECT id,conversation_id FROM messages WHERE kind='task' AND ref=?", tid)
 
+    def foreign(self, cid: str, task: dict) -> bool:
+        """Czy rozmowa należy do innego projektu niż zadanie; wtedy jego treść do niej nie trafia."""
+        project = task["spec"].get("project")
+        row = project and self.store._one("SELECT project_id FROM conversations WHERE id=?", cid)
+        return bool(row) and row["project_id"] != project
+
     def has_card(self, cid: str, tid: str) -> bool:
         with self._lock:
             if any(t == tid for t, _, _ in self._waiting.get(cid, [])):
@@ -114,8 +120,12 @@ class Work:
             asked = next((m for m in reversed(chain) if m["role"] == "user"), None)
             if ask and not (answer_to and asked and asked["id"] == answer_to and asked["text"].strip() == spec["goal"]):
                 leaf = store.add_message(cid, "user", spec["goal"], leaf, spec.get("attachments") or [], kind="work")["id"]
-            store.add_message(cid, "assistant", report(task, self.service.tasks.history(task)), leaf, kind="task", ref=task["id"])
-            self._delivered(task)
+            text = report(task, self.service.tasks.history(task))
+            if text and self.foreign(cid, task):
+                text = tr("task.report_elsewhere", title=task["title"], id=task["id"])
+            store.add_message(cid, "assistant", text, leaf, kind="task", ref=task["id"])
+            if cid == task["conversation_id"]:
+                self._delivered(task)
 
     def _placed(self, tid: str) -> None:
         spec = self.service.db.task(tid)["spec"]
@@ -129,10 +139,14 @@ class Work:
         changed = []
         with self.store.tx():
             for card in cards:
-                if self.store.message(card["id"])["text"] != text:
-                    self.store.update_message(card["id"], text=text)
+                old, new = self.store.message(card["id"])["text"], text
+                if new and self.foreign(card["conversation_id"], task):  # to, co już tu było, zostaje
+                    new = old or tr("task.report_elsewhere", title=task["title"], id=tid)
+                if old != new:
+                    self.store.update_message(card["id"], text=new)
                     changed.append(card["conversation_id"])
-            if cards:
+            # Dostarczone dopiero, gdy kartę ma rozmowa, z której zlecono zadanie: karta gdzie indziej tego nie załatwia.
+            if any(c["conversation_id"] == task["conversation_id"] for c in cards):
                 self._delivered(task)
         for cid in changed:
             self.service.emit("thread", {"conversation": cid}, "codex" if self.conversation(cid) else "")
@@ -155,7 +169,8 @@ class Work:
             self.link(card["conversation"], row["id"], card["answer_to"], card["ask"])
         # To samo dla zadań z rozmów z Codexem, które nie mają nawet zapisanego zamiaru.
         for row in self.store._all("""SELECT t.id, t.conversation_id FROM tasks t JOIN conversations c ON c.id=t.conversation_id
-                WHERE c.module='codex' AND t.delivered=0 AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.kind='task' AND m.ref=t.id)"""):
+                WHERE c.module='codex' AND t.delivered=0 AND NOT EXISTS(
+                  SELECT 1 FROM messages m WHERE m.kind='task' AND m.ref=t.id AND m.conversation_id=t.conversation_id)"""):
             self.link(row["conversation_id"], row["id"])
 
     def adopt(self, tid: str) -> str:

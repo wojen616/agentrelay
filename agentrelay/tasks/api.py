@@ -102,6 +102,11 @@ def reassign(app: App, id: str, provider: str, model: str = "") -> None:
     app.codex.tasks.reassign(id, provider, model)
 
 
+@rpc("tasks.handoff_preview")
+def tasks_handoff_preview(app: App, id: str, provider: str = "") -> dict:
+    return app.codex.collab.handoff_preview(id, provider)
+
+
 @rpc("tasks.handoff")
 def handoff(app: App, id: str, provider: str = "", note: str = "") -> dict:
     return row(app, app.codex.collab.handoff(id, provider, note))

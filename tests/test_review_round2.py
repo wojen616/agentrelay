@@ -54,7 +54,8 @@ def test_01_refused_rerun_keeps_the_result_and_its_files(app):
     app.cfg.set("codex.workdir", str(app.folder))
     app.cfg.set("tasks.autonomy", "manual")
     app.fake.script = making("raport.txt", "pierwsza próba", outcome="partial", summary="Połowa.")
-    task = app.create("raport")
+    app.cfg.set("tasks.isolation", "shared")
+    task = app.create("raport", "write")
     first = app.finished(task["id"])
     kept = app.tasks.artifacts.list(task["id"])
     assert first["outcome"] == "partial" and [a["name"] for a in kept] == ["raport.txt"]

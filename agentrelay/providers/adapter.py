@@ -125,6 +125,11 @@ class Adapter(ABC):
         """Identyfikator aplikacji → nazwa u dostawcy."""
         return model.partition(":")[2] if ":" in model else model
 
+    def resolve(self, model: str, effort: str) -> tuple[str, str]:
+        """Model i wysiłek, z którymi zadanie naprawdę ruszy. Puste wartości zastępują domyślne dostawcy, zanim
+        użytkownik zobaczy podgląd: późniejsza zmiana ustawienia nie podmieni wykonania."""
+        return model, effort
+
     def provider(self) -> "Provider | None":
         """Obiekt `Provider` dla rozmów, gdy ten adapter dostarcza go sam."""
         return None

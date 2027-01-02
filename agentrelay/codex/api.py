@@ -207,7 +207,8 @@ def _summary(app: App, task: dict) -> dict:
             **{k: task[k] for k in ("id", "title", "status", "stage", "source", "priority", "integration", "created_at", "started_at",
                                      "finished_at", "error", "model", "conversation_id", "chat_id", "resume_at", "provider", "role", "effort",
                                      "outcome", "question", "heartbeat", "seen", "group_id", "parent_id")},
-            "full_access": app.codex.tasks.has_full(task["id"]), "asks_each_command": app.codex.tasks.asks_each_command(task), "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"]}
+            "full_access": app.codex.tasks.has_full(task["id"]), "asks_each_command": app.codex.tasks.asks_each_command(task), "project": spec.get("project"), "chat": spec.get("chat"), "operation": spec["operation"], "kind": spec["kind"], "cwd": spec["cwd"], "files": spec["files"], "depends": spec["depends"],
+            "initiator": spec.get("by") or "", "ask_id": spec.get("ask_id") or ""}
 
 
 @rpc("codex.tasks")
@@ -220,7 +221,10 @@ def tasks(app: App) -> dict:
         except KeyError:
             continue
         asking = app.engine.pending(cid)
-        claude.append({"id": cid, "title": conv["title"], "thread_of": conv["thread_of"], "stage": app.engine.stages.get(cid, ""),
+        reply = app.store._one("SELECT model FROM messages WHERE conversation_id=? AND role='assistant' AND status='streaming' "
+                               "ORDER BY created_at DESC, rowid DESC LIMIT 1", cid)
+        adapter = app.adapters.for_model(reply["model"] if reply else conv["model"] or "")
+        claude.append({"id": cid, "provider": adapter.id if adapter else "claude", "title": conv["title"], "thread_of": conv["thread_of"], "stage": app.engine.stages.get(cid, ""),
                        "asking": bool(asking), "since": app.engine.started.get(cid)})
     asks = {tid: entry[0] for tid, entry in s.tasks.asks.items()}
     return {"tasks": [{**_summary(app, t), "ask": asks.get(t["id"])} for t in s.db.tasks(limit=100)], "claude": claude, "paused": s.tasks.paused,
@@ -274,10 +278,7 @@ def task_folder(app: App) -> dict | None:
 
 
 def _attachments(app: App, ids: list) -> list[dict]:
-    rows = [app.store.attachment(str(a)) for a in ids]
-    if any(a["kind"] == "pdf" for a in rows):
-        raise ValueError(tr("codex.no_pdf"))
-    return rows
+    return [app.store.attachment(str(a)) for a in ids]  # czy wykonawca przyjmie PDF, sprawdza menedżer zadań
 
 
 @rpc("codex.handover_context")
@@ -285,7 +286,8 @@ def handover_context(app: App, id: str, message: str = "") -> str:
     """Rozmowa dla nowego zadania Workera: cała albo sprzed wiadomości przenoszonej z Chat. Trafia do pola kontekstu
     zadania, więc widać ją w podglądzie."""
     store = scope(app).store
-    store.conversation(id)
+    if not app.codex.work.conversation(id):  # historii głównego okna ta metoda nie czyta
+        raise ValueError(tr("api.other_module"))
     if message and store.message(message)["conversation_id"] != id:
         raise ValueError(tr("common.bad_message"))
     if app.config["tasks.context"] == "minimal":  # „tylko treść zadania”: rozmowa nie wychodzi poza okno
@@ -316,6 +318,8 @@ def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder
         # Rozmowa powstaje z tym, co wybrano w edytorze, tak samo jak przy pierwszej wiadomości.
         # Konsultacja i szkic panelu przechodzą do rozmowy dopiero, gdy zadanie naprawdę powstało.
         new = conversation_id = new_conversation(Scope(app, module), {**(options or {}), "project_id": project_id}, adopt=False)["id"]
+        if module == "codex":  # jak przy każdym kolejnym zadaniu tej rozmowy: kolejność i przejmowanie zmian
+            spec["chat"] = new
     try:
         row = app.codex.tasks.create(title, spec, "user", priority, conversation_id, project_id=project_id, role=role,
                                      provider=provider, model=model, effort=effort, answer_to=answer_to, card=True if from_chat else None,
@@ -369,12 +373,12 @@ def _order(app: App, spec: dict, source_chat: str | None, conversation_id: str |
 @rpc("codex.task_approve")
 def task_approve(app: App, id: str, remember: bool = False, everything: bool = False, ask: str | None = None,
                  context_seen: str = "") -> None:
-    app.codex.tasks.approve(id, remember, everything, ask, context_seen)
+    app.codex.tasks.approve(id, remember, everything, ask or "", context_seen)
 
 
 @rpc("codex.task_reject")
 def task_reject(app: App, id: str, ask: str | None = None) -> None:
-    app.codex.tasks.reject(id, ask)
+    app.codex.tasks.reject(id, ask or "")
 
 
 @rpc("codex.task_revoke")

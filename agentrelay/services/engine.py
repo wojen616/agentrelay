@@ -193,8 +193,7 @@ class Engine:
         """Model mógł się zmienić bez udziału rozmowy (role, domyślny): porównujemy z ostatnią odpowiedzią."""
         conv = self.store.conversation(cid)
         params = conv["params"]
-        previous = next((m["model"] for m in reversed(self.store.thread(cid))
-                         if m["role"] == "assistant" and m["kind"] == "normal" and m["model"] and m["status"] != "streaming"), "")
+        previous = self.last_model(cid)
         try:
             if not previous or params.get("access_for") == self.provider_id(model):
                 return
@@ -204,6 +203,41 @@ class Engine:
         if access != params.get("access", ""):
             self.store.update_conversation(cid, {"params": {**params, "access": access}})
             self.emit("conversation", self.store.conversation(cid))
+
+    def defaults(self) -> dict[str | None, str]:
+        """Domyślny model konsultanta poza projektami i w każdym projekcie; "": nie ma kim rozmawiać."""
+        found: dict[str | None, str] = {}
+        for pid in (None, *(p["id"] for p in self.store.projects())):
+            try:
+                found[pid] = self.default_model(pid)
+            except ValueError:
+                found[pid] = ""
+        return found
+
+    def last_model(self, cid: str) -> str:
+        return next((m["model"] for m in reversed(self.store.thread(cid))
+                     if m["role"] == "assistant" and m["kind"] == "normal" and m["model"] and m["status"] != "streaming"), "")
+
+    def hold_defaults(self, before: dict, current: str | None = None) -> dict[str, str]:
+        """Po zmianie ról lub modelu domyślnego: rozmowy bez własnego modelu nie dostają przy tym szerszego dostępu.
+        Dotyczy jeszcze pustych i otwartej (`current`); pozostałe pilnuje `_hold_access` przy wysyłaniu. Zwraca tryb
+        dla rozmów jeszcze niezapisanych: {projekt albo "": tryb}."""
+        changed = {pid: model for pid, model in self.defaults().items() if model and model != before.get(pid)}
+        if not changed:
+            return {}
+        rows = self.store._all("SELECT id, project_id FROM conversations c WHERE module=? AND coalesce(model,'')='' AND (id=? OR "
+                               "NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.role='assistant'))",
+                               self.store.module, current or "")
+        for row in rows:
+            if model := changed.get(row["project_id"]):
+                params = self.store.conversation(row["id"])["params"]
+                previous = self.last_model(row["id"]) or before.get(row["project_id"]) or ""
+                access = self.kept_access(previous, model, params.get("access", ""))
+                if access != params.get("access", ""):
+                    self.store.update_conversation(row["id"], {"params": {**params, "access": access}})
+                    self.emit("conversation", self.store.conversation(row["id"]))
+        held = {pid or "": self.kept_access(before.get(pid) or "", model, "") for pid, model in changed.items()}
+        return {pid: access for pid, access in held.items() if access}
 
     def effort_for(self, conv: dict, model: str) -> str:
         """Rozmowa, potem rola w projekcie, rola ogólna, na końcu ustawienie dostawcy."""
@@ -720,10 +754,11 @@ class Engine:
         for title, body, *level in tasks[:dispatch.LIMIT]:
             try:
                 title = title or tr("engine.task_title")
-                if self.task_dispatch and self.task_dispatch(chat, conv, title, body, level[0] if level else None):
+                limit = level[0] if level else None
+                if self.task_dispatch and self.task_dispatch(chat, conv, title, body, limit):
                     continue
                 anchor = self.store.conversation(chat)["leaf_id"] if conv["thread_of"] else mid
-                thread = self.store.create_conversation(conv["project_id"], conv["model"], params=conv["params"], thread_of=chat,
+                thread = self.store.create_conversation(conv["project_id"], conv["model"], params=self._thread_params(conv, limit), thread_of=chat,
                                                         anchor_id=anchor, task=2 if conv["thread_of"] else 1)
                 self.store.update_conversation(thread["id"], {"title": title})
                 self.send(thread["id"], body, [])
@@ -735,6 +770,19 @@ class Engine:
                 log.exception("Nie otwarto wątku z zadaniem")
         self._post_reports(chat)
         self.emit("thread", {"conversation": chat})
+
+    def _thread_params(self, conv: dict, limit: str | None) -> dict:
+        """Wątek otwarty przez konsultanta nie może więcej niż on na początku swojej odpowiedzi ani niż teraz."""
+        params = conv["params"]
+        if limit is None:
+            return params
+        try:
+            provider = self.provider_id(conv["model"] or self.default_model(conv["project_id"]))
+        except ValueError:
+            return {**params, "access": "chat"}
+        if not permissions.exceeds(permissions.reach(provider, params.get("access"), self.config["tools.mode"]), limit):
+            return params
+        return {**params, "access": limit, "access_for": provider}
 
     def _report(self, cid: str, reply: dict) -> None:
         """Pierwsza udana odpowiedź w zleconym wątku trafia skrótem do głównego czatu."""

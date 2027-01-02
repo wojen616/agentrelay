@@ -68,6 +68,7 @@ input[type=checkbox] { width: 1.15rem; height: 1.15rem; }
 .dialog h2 { flex: 1; font-size: 1.08rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dialog-body { display: grid; gap: .8rem; padding: .3rem 1.1rem 1.1rem; overflow: auto; }
 .ask { display: grid; gap: .9rem; }
+.ask p { white-space: pre-line; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
 .form { display: grid; gap: .9rem; }
 .field { display: grid; gap: .3rem; }

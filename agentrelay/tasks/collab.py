@@ -72,19 +72,46 @@ class Collaboration:
         return self.tasks.create(title, spec, source, task["priority"], task["conversation_id"], project_id=task["spec"].get("project"),
                                  role=role, provider=provider, model=model, parent_id=task["id"], limit=limit,
                                  # Następca pracuje tak jak poprzednik: zmiana ustawienia nie zdejmuje mu izolacji.
-                                 isolation_mode=task["spec"].get("isolation", ""))
+                                 isolation_mode=self.isolation_of(task))
+
+    def isolation_of(self, task: dict) -> str:
+        """Sposób pracy następcy. Dopóki są niezastosowane zmiany w drzewie, zostaje przy kopii."""
+        kept = task["worktree"] and task["integration"] == "pending"
+        return "shared" if self.tasks.shared(task["spec"]) and not kept else "worktree"
+
+    def _handoff_order(self, task: dict, provider: str, note: str) -> tuple[str, dict, str]:
+        goal = "\n\n".join(p for p in (task["spec"]["goal"], note.strip()) if p)
+        provider = provider or self._other(task["provider"], task["role"], task["spec"].get("project"))
+        spec = {"goal": goal, "operation": task["spec"]["operation"], "kind": task["spec"]["kind"], "takeover": task["id"]}
+        return tr("task.title_handoff", title=task["title"]), spec, provider
+
+    def handoff_preview(self, tid: str, provider: str = "") -> dict:
+        """Co się stanie przy przekazaniu: kto, w jakim trybie, gdzie i które niezastosowane zmiany przejmie."""
+        task = self.db.task(tid)
+        _, spec, provider = self._handoff_order(task, provider, "")
+        operation = spec["operation"]
+        provider = self.tasks.executor(task["role"], task["spec"].get("project"), provider, "", "", operation)[0]
+        how = "read" if operation == "read" else "shared" if operation == "write" and self.isolation_of(task) == "shared" else "worktree"
+        files = []
+        if task["worktree"] and operation == "write" and Path(task["worktree"]).is_dir():
+            try:
+                files = [f["path"] for f in isolation.changes(task["worktree"], task["base"])["files"]]
+            except (isolation.GitError, OSError):
+                files = ["?"]
+        return {"provider": self.tasks.adapter_for(provider).name, "operation": operation, "isolation": how, "files": files[:40],
+                "count": len(files), "running": task["status"] in UNFINISHED}
 
     def handoff(self, tid: str, provider: str = "", note: str = "", model: str = "", source: str = "user",
                 limit: str | None = None) -> dict:
         task = self.db.task(tid)
         if len(self.tasks.chain(tid)) >= self.tasks.max_chain:  # sprawdzone przed zatrzymaniem pracy
             raise ValueError(tr("task.chain_too_long", count=self.tasks.max_chain))
+        title, spec, provider = self._handoff_order(task, provider, note)
+        # Następca musi dać się zlecić, zanim zatrzymamy poprzednika: rzuca na złą specyfikację lub wykonawcę.
+        self.tasks.draft(title, {"cwd": task["spec"]["cwd"], "files": task["spec"]["files"], **spec}, task["spec"].get("project"),
+                         task["conversation_id"], task["role"], provider, model)
         task = self._settle_source(tid, source)
-        goal = "\n\n".join(p for p in (task["spec"]["goal"], note.strip()) if p)
-        provider = provider or self._other(task["provider"], task["role"], task["spec"].get("project"))
-        return self._follow(task, tr("task.title_handoff", title=task["title"]),
-                            {"goal": goal, "operation": task["spec"]["operation"], "kind": task["spec"]["kind"],
-                             "previous": state_of(task), "takeover": tid}, task["role"], provider, model, source, limit)
+        return self._follow(task, title, {**spec, "previous": state_of(task)}, task["role"], provider, model, source, limit)
 
     def review(self, tid: str, provider: str = "", model: str = "", source: str = "user", depends: list[str] | None = None,
                limit: str | None = None) -> dict:

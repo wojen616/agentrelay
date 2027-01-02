@@ -29,7 +29,7 @@ export class CodexComposer extends Composer {
       onclick: act(async () => {
         const key = this.key;
         // Zlecenie z edytora także z formularza: powstaje w rozmowie (w razie potrzeby nowej) i tam wraca wynik.
-        taskForm({ goal: this.input.value, context: await this.context(), operation: this.operation.value, kind: this.kind.value,
+        taskForm({ goal: this.input.value, brief: await this.context(), operation: this.operation.value, kind: this.kind.value,
           project_id: this.pane.projectId(), source_chat: this.pane.id, folder: this.folder(), attachments: this.attachments.map((a) => a.id),
           from_chat: true, options: this.pane.id ? null : this.pane.pending, answer_to: this.answers.get(key) ?? null,
           done: async (task) => { this.forget(key); await this.delegated(task); emit("show-card", task.id); } });
@@ -140,6 +140,8 @@ export class CodexComposer extends Composer {
   }
 
   add(attachments) {
+    // Rozmowa z Codexem nie czyta PDF; zadanie może, bo wykonawcę (i to, co przyjmuje) sprawdza aplikacja.
+    if (this.worker) return super.add(attachments);
     if (attachments.some((a) => a.kind === "pdf")) toast(tr("codex.no_pdf"), "error");
     super.add(attachments.filter((a) => a.kind !== "pdf"));
   }

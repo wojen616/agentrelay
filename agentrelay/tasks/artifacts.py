@@ -92,6 +92,7 @@ def _keep_big(source: Path, copy: Path) -> None:
 class Artifacts:
     def __init__(self, store):
         self._store = store  # funkcja zwracająca bazę
+        self._made: set[Path] = set()  # katalogi utworzone przez tę instancję; tylko te wolno jej usuwać
 
     @property
     def folder(self) -> Path:
@@ -102,10 +103,14 @@ class Artifacts:
         pliki z niego trafiają do danych aplikacji niezależnie od rozmiaru. Duży plik z folderu użytkownika zostaje
         na miejscu, bez trwałej kopii."""
         with self._store().tx() as con:
+            old = con.execute("SELECT path FROM artifacts WHERE task_id=? AND attempt=?", (task_id, attempt)).fetchall()
             con.execute("DELETE FROM artifacts WHERE task_id=? AND attempt=?", (task_id, attempt))
-        target, rows = self.folder / task_id / str(attempt), []
-        shutil.rmtree(target, ignore_errors=True)
-        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for folder in {self.path(dict(row)).parent for row in old} & self._made:  # poprzedni zapis tej samej próby
+            shutil.rmtree(folder, ignore_errors=True)
+        # Nazwa niepowtarzalna: po przywróceniu kopii bazy numery prób wracają, a pliki na dysku zostają.
+        target, rows = self.folder / task_id / f"{attempt}-{new_id()[:8]}", []
+        target.mkdir(parents=True, mode=0o700)
+        self._made.add(target)
         root = Path(transient).resolve() if transient else None
         for number, source in enumerate(files):
             try:
@@ -128,7 +133,7 @@ class Artifacts:
         if diff.strip():
             data = diff.encode("utf-8", "replace")
             (target / "zmiany.patch").write_bytes(data)
-            rows.append(("diff", "zmiany.patch", f"artifacts/{task_id}/{attempt}/zmiany.patch", "", len(data)))
+            rows.append(("diff", "zmiany.patch", (target / "zmiany.patch").relative_to(self._store().directory).as_posix(), "", len(data)))
         with self._store().tx() as con:
             con.executemany("INSERT INTO artifacts(id,task_id,attempt,kind,name,path,source,size,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                             [(new_id()[:12], task_id, attempt, *row, time.time()) for row in rows])

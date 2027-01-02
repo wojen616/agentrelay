@@ -585,7 +585,8 @@ def test_21_big_file_in_the_users_folder_is_marked_as_not_copied(app):
             handle.truncate(artifacts.COPY_LIMIT + 1)
         return await outcome(artifacts=["wielki.zip"])(job)
     app.fake.script = build
-    task = app.finished(app.create("build")["id"])
+    app.cfg.set("tasks.isolation", "shared")
+    task = app.finished(app.create("build", "write")["id"])
     [row] = app.tasks.artifacts.list(task["id"])
     assert not row["durable"] and row["file"] == str(app.folder / "wielki.zip")
 

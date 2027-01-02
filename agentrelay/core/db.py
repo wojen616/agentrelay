@@ -271,6 +271,9 @@ UPDATE conversations SET project_id=(SELECT p.project_id FROM conversations p WH
 -- Raporty czekające, aż rozmowa skończy odpowiadać: przeżywają zamknięcie i kolejne próby zadania.
 CREATE TABLE outbox(key TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                     task_id TEXT NOT NULL, body TEXT NOT NULL, at REAL NOT NULL);
+""", """
+-- Sposób izolacji jest częścią zlecenia. Starsze zadania powstały, gdy zapis zawsze szedł do osobnej kopii.
+UPDATE tasks SET spec=json_set(spec,'$.isolation','worktree') WHERE json_extract(spec,'$.isolation') IS NULL;
 """
 ]
 

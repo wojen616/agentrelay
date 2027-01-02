@@ -76,9 +76,9 @@ def test_consent_belongs_to_one_task_and_can_be_revoked(codex, tmp_path):  # noq
     one = start_task(codex, "BEZSTERU CZEKAJ:dalej", tmp_path, description="1", files=["a"])
     service.tasks.allow_all(one)
     other = start_task(codex, "ZGODA", tmp_path, description="2", files=["b"])
-    asking(codex, other)  # zgoda pierwszego nie obejmuje drugiego
+    wanted = asking(codex, other)  # zgoda pierwszego nie obejmuje drugiego
     assert not service.tasks.asks.get(one)
-    service.tasks.reject(other)
+    service.tasks.reject(other, ask=wanted["id"])
     assert "decyzja=decline" in report(codex, other)
     service.tasks.revoke(one)
     service.tasks.interject(one, "ZGODA")  # prośba po cofnięciu zgody
@@ -87,8 +87,8 @@ def test_consent_belongs_to_one_task_and_can_be_revoked(codex, tmp_path):  # noq
     service.tasks.approve(one, ask=ask["id"])
     assert "decyzja=accept" in report(codex, one)
     third = start_task(codex, "ZGODA", tmp_path, description="3")
-    asking(codex, third)  # nowe zlecenie zaczyna bez zgody
-    service.tasks.reject(third)
+    wanted = asking(codex, third)  # nowe zlecenie zaczyna bez zgody
+    service.tasks.reject(third, ask=wanted["id"])
     codex.finished(third)
 
 
@@ -238,11 +238,10 @@ def test_parallel_tasks_keep_their_own_instructions_and_consent(codex, tmp_path)
     service = codex.start()
     codex.cfg.set("tasks.workers", 3)
     ids = [start_task(codex, f"CZEKAJ:wszystkie ZGODA {n}", tmp_path, description=str(n), files=[f"cz{n}"]) for n in range(3)]
-    for tid in ids:
-        asking(codex, tid)
-    service.tasks.approve(ids[0], everything=True)
-    service.tasks.approve(ids[1])
-    service.tasks.reject(ids[2])
+    wanted = [asking(codex, tid)["id"] for tid in ids]
+    service.tasks.approve(ids[0], everything=True, ask=wanted[0])
+    service.tasks.approve(ids[1], ask=wanted[1])
+    service.tasks.reject(ids[2], ask=wanted[2])
     for n, tid in enumerate(ids):
         service.tasks.interject(tid, f"dla-{n}")
     until(lambda: all(statuses(codex, t) == ["sent"] for t in ids), "przekazane")

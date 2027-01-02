@@ -84,6 +84,11 @@ class CodexAdapter(Adapter):
     def limit_left(self) -> float | None:
         return usage.remaining(self.service.usage_data)
 
+    def resolve(self, model: str, effort: str) -> tuple[str, str]:
+        config = self.service.config
+        model = model or config["codex.model"] or next((self.model_name(m["id"]) for m in self.models() if m.get("default")), "")
+        return model, effort or config["codex.effort"]
+
     def limit_resets(self) -> float | None:
         return usage.resets_at(self.service.usage_data)
 

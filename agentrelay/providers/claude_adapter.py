@@ -90,6 +90,9 @@ class ClaudeAdapter(Adapter):
             configured = DEFAULT_MODEL
         return (model or configured).partition(":")[2] or (model or configured)
 
+    def resolve(self, model: str, effort: str) -> tuple[str, str]:
+        return self._task_model(model), effort or "medium"
+
     async def execute(self, job: Job) -> Outcome:
         """Jedna sesja `claude -p` na zadanie; instrukcje w trakcie idą tą samą drogą co wtrącenia w rozmowie."""
         if not self.state()["ready"]:

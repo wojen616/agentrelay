@@ -4,7 +4,7 @@ import { tr } from "./i18n.js";
 import { act, h, toast } from "./dom.js";
 import { call } from "./rpc.js";
 import { openTaskCenter } from "./taskCenter.js";
-import { askFix, chooseProvider } from "./results.js";
+import { askFix, chooseProvider, handoffTo } from "./results.js";
 
 const MARK = /\s*<relay\s+action="([a-z]+)"\s+task="([0-9a-f]{4,32})"\s*\/>/g;
 const PARTIAL = /\n?<(?:r(?:e(?:l(?:a(?:y[^>]*)?)?)?)?)?$/;
@@ -18,7 +18,7 @@ const RUN = {
   approve: (id) => openTaskCenter({ task: id }),
   open: (id) => openTaskCenter({ task: id }),
   fix: async (id) => askFix(await call("codex.task", { id })),
-  handoff: (id, anchor) => chooseProvider(anchor, "", act((provider) => call("tasks.handoff", { id, provider }))),
+  handoff: (id, anchor) => chooseProvider(anchor, "", act((provider) => handoffTo(id, provider))),
   review: (id, anchor) => chooseProvider(anchor, "", act(async (provider) => { await call("tasks.review", { id, provider }); toast(tr("codex.task_added")); })),
 };
 

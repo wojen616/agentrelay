@@ -279,7 +279,7 @@ def test_old_codex_chats_move_into_shared_history(tmp_path, monkeypatch):
     from agentrelay.core import db
     from agentrelay.core.store import Store
     every = db.MIGRATIONS
-    monkeypatch.setattr(db, "MIGRATIONS", every[:-13])  # bez przenosin do wspólnej historii i nowszych
+    monkeypatch.setattr(db, "MIGRATIONS", every[:-14])  # bez przenosin do wspólnej historii i nowszych
     old = Store(tmp_path)
     with old.tx() as con:
         con.execute("""INSERT INTO codex_chats(id,kind,title,thread_id,created_at,updated_at,prompt,draft,tokens)
@@ -361,7 +361,7 @@ def test_task_runs_with_structured_result(codex, tmp_path):
     done = codex.finished(task["id"])
     assert done["status"] == "completed", done["error"]
     assert done["result"]["summary"] == "Gotowe: atrapa." and done["result"]["findings"] == ["jedno"]
-    assert "Przejrzyj" in done["sent"] and "brak błędów" in done["sent"] and done["model"] == ""
+    assert "Przejrzyj" in done["sent"] and "brak błędów" in done["sent"] and done["model"]
     assert service.db.chat(done["chat_id"])["kind"] == "task" and not codex.chats().conversations()  # sesje robocze osobno
     assert codex.calls("turn/start")[0]["params"]["outputSchema"]
 
@@ -394,7 +394,7 @@ def test_runtime_approval_needs_the_user(codex, tmp_path):
     task = service.tasks.create("a", {"goal": "ZGODA", "cwd": str(tmp_path), "operation": "write"})
     codex.finished(task["id"], ("approval",))
     assert service.tasks.asks[task["id"]][0]["detail"].endswith("make deploy")
-    service.tasks.reject(task["id"])
+    service.tasks.reject(task["id"], ask=service.tasks.asks[task["id"]][0]["id"])
     assert "decyzja=decline" in codex.finished(task["id"])["result"]["report"]
 
 

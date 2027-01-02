@@ -294,15 +294,18 @@ class CodexService:
         """Zlecenie konsultanta z czatu idzie do kolejki zadań: obowiązują go limit równoległych, izolacja zmian,
         zgody i dziennik. Praca ponad tryb rozmowy czeka na zgodę. False: zostaje zwykłym wątkiem."""
         project_id = conv["project_id"]
-        level = limit or self.level(conv["id"])
         target = self.app.store.conversation(chat)
-        if target["module"] == "codex" or not self._routes(project_id):
+        if target["module"] == "codex":
             return False  # okno Codexa ma własny tryb Worker, a jego wątki to z założenia rozmowy
         start = self.app.engine.places.get(conv["id"])
-        # Wynik i skrót rozmowy nie mogą przejść między projektami, także gdy rozmowę przeniesiono w trakcie odpowiedzi.
+        # Przed wyborem mechanizmu (zadanie albo wątek): wynik i skrót rozmowy nie mogą przejść między projektami,
+        # a praca do innego folderu niż ten, w którym powstała odpowiedź.
         if target["project_id"] != project_id or start and start != self.app.engine.place(conv["id"]):
             self._refuse_dispatch(chat, title, tr("task.other_project"))
             return True
+        if not self._routes(project_id):
+            return False
+        level = limit or self.level(conv["id"])
         project = self.app.store.project(project_id)["folder"] if project_id else ""
         tools = self.config["tools.mode"] != "off"
         folder = project or (self.config["tools.folder"] if tools else "")
@@ -404,7 +407,7 @@ class CodexService:
                 self.app.store.mark_error(cid)
             elif not self.closing and task["status"] == "completed" and cid != self.current:
                 self.app.store.mark_unread(cid)
-            if not self.closing and not self.work.cards(task["id"]):  # karty nie ma (jeszcze): dopisujemy ją
+            if not self.closing and not self.work.has_card(cid, task["id"]):  # karty nie ma (jeszcze): dopisujemy ją
                 self.work.link(cid, task["id"])
             self.emit("activity_changed", {}, "codex")
             return
@@ -438,6 +441,8 @@ class CodexService:
             parts.append(tr("task.report_files", files=", ".join(files)))
         if task["integration"] == "pending":
             parts.append(tr("codex.report_pending"))
+        if self.work.foreign(cid, task):  # rozmowa jest już w innym projekcie: sama informacja, bez treści
+            parts = [tr("task.report_elsewhere", title=task["title"], id=task["id"])]
         engine = self.app.engine
         with engine._posting:
             key, text = self.report_key(task), "\n\n".join(p for p in parts if p)
@@ -484,7 +489,7 @@ class CodexService:
                 task = self.db.task(row["id"])
                 cid = task["conversation_id"]
                 if self.work.conversation(cid):
-                    if not self.work.cards(task["id"]):
+                    if not self.work.has_card(cid, task["id"]):
                         self.work.link(cid, task["id"])
                     self.work.sync(task["id"])
                 elif self.work.has_card(cid, task["id"]):

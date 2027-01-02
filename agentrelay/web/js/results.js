@@ -100,6 +100,17 @@ export async function askFix(task) {
   toast(tr("codex.task_added"));
 }
 
+/** Przekazanie dopiero po pokazaniu, kto i jak będzie pracował oraz które niezastosowane zmiany przejmie. */
+export async function handoffTo(id, provider) {
+  const plan = await call("tasks.handoff_preview", { id, provider });
+  const lines = [tr("handoff.who", { name: plan.provider, operation: tr(`operation.${plan.operation}`) }), tr(`handoff.${plan.isolation}`),
+    plan.count ? tr("handoff.takes", { count: plan.count, files: plan.files.join(", ") }) : tr("handoff.takes_none"),
+    plan.running ? tr("handoff.stops") : ""].filter(Boolean);
+  if (!await ask(tr("result.handoff"), { text: lines.join("\n"), ok: tr("result.handoff") })) return;
+  await call("tasks.handoff", { id, provider });
+  toast(tr("result.handed", { provider: plan.provider }));
+}
+
 /** Działania zależne od stanu zadania. */
 export function actions(task) {
   const open = ["queued", "paused", "starting", "running", "approval", "input", "rate_limited"].includes(task.status);
@@ -125,7 +136,7 @@ export function actions(task) {
     done && task.result && button(tr("result.second"), (e) => chooseProvider(e.currentTarget, task.provider,
       act(async (provider) => { await call("tasks.review", { id: task.id, provider }); toast(tr("codex.task_added")); })), "review"),
     !["completed", "cancelled"].includes(task.status) && button(tr("result.handoff"), (e) => chooseProvider(e.currentTarget, task.provider,
-      act(async (provider) => { await call("tasks.handoff", { id: task.id, provider }); toast(tr("result.handed", { provider: providerName(provider) })); })), "handoff"),
+      act((provider) => handoffTo(task.id, provider))), "handoff"),
   ].filter(Boolean);
 }
 
