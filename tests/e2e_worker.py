@@ -306,6 +306,25 @@ def details_of_the_first_task_in_an_empty_chat_keep_it_in_the_chat():
     assert value() == ""
 
 
+def details_form_keeps_the_automatic_brief_apart_from_typed_context():
+    tab("Chat")
+    new_chat()
+    clear()
+    say("PRYWATNA HISTORIA")
+    tab("Worker")
+    js("(document.querySelector('main .composer textarea').focus(), document.execCommand('insertText', false, 'z dopiskiem'))")
+    h.spin(.3)
+    click(".worker-bar .button:not(.carried)")
+    wait("document.querySelector('.dialog .brief')?.textContent.includes('PRYWATNA HISTORIA')", "skrót osobno")
+    assert js("document.querySelectorAll('.dialog textarea')[1].value") == ""
+    count = len(tasks())
+    choice["path"] = str(FOLDER)
+    js("[...document.querySelectorAll('.dialog button')].find(b => b.textContent === 'Zleć zadanie').click()")
+    h.until(lambda: len(tasks()) == count + 1, "zadanie")
+    task = max(tasks(), key=lambda t: t["created_at"])
+    assert "PRYWATNA HISTORIA" in task["spec"]["brief"] and not task["spec"]["context"], task["spec"]
+
+
 def minimal_context_keeps_the_chat_out_of_the_worker():
     h.app.config.set("tasks.context", "minimal")
     h.app.emit("settings", h.app.config.all())

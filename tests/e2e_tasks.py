@@ -323,6 +323,52 @@ def earlier_attempts_stay_on_the_card():
     h.picture("historia-prob")
 
 
+def role_change_does_not_widen_an_empty_chat():
+    real = h.app.engine.provider_id
+    # Nowy konsultant ma w teście narzędzia jak Claude przez plan: bez wybranego trybu mógłby zapisywać.
+    h.app.engine.provider_id = lambda model: "plan" if model.startswith("trzeci:") else real(model)
+    h.app.roles.set("consultant", {"provider": "drugi"})
+    h.app.config.set("tools.mode", "full")
+    h.app.emit("roles", h.app.roles.describe())
+    js("[...document.querySelectorAll('.sidebar button')].find(b => b.textContent.includes('Nowa rozmowa')).click()")
+    wait("!document.querySelector('main .message')", "pusty czat")
+    bar = f"document.querySelector('.statusbar .roles select[aria-label=\"{tr('role.consultant')}\"]')"
+    wait(f"{bar}?.value === 'drugi'", "konsultant bez narzędzi")
+    js(f"(() => {{ const s = {bar}; s.value = 'trzeci'; s.dispatchEvent(new Event('change')) }})()")
+    wait("document.querySelector('main .composer select.access')?.value === 'chat'", "dostęp został na rozmowie")
+    h.picture("zmiana-roli-bez-poszerzenia")
+    h.app.engine.provider_id = real
+    h.app.config.set("tools.mode", "ask")
+    h.app.roles.set("consultant", {"provider": ""})
+
+
+def approval_in_the_window_names_its_request():
+    h.app.config.set("tasks.autonomy", "manual")
+    task = h.app.codex.tasks.create("za zgodą", {"goal": "POŁOWA za zgodą", "operation": "read"}, "agent")
+    js("document.querySelector('.task-center') || [...document.querySelectorAll('.chip')].find(b => b.textContent === 'Task Center').click()")
+    wait("[...document.querySelectorAll('.task-center .task-row.approval')].some(r => r.textContent.includes('za zgodą'))", "na liście")
+    js("[...document.querySelectorAll('.task-center .task-row.approval')].find(r => r.textContent.includes('za zgodą')).click()")
+    wait("document.querySelector('.task-center .task-detail .approval button.once')", "zgoda")
+    js("document.querySelector('.task-center .task-detail .approval button.once').click()")
+    h.until(lambda: h.app.codex.db.task(task["id"])["status"] == "completed", "ruszyło po zgodzie")
+    h.app.config.set("tasks.autonomy", "semi")
+
+
+def handoff_says_who_and_how_before_it_happens():
+    wait("document.querySelector('.task-center .task-detail button.handoff')", "przycisk przekazania")
+    before = len(h.app.codex.db.tasks())
+    js("document.querySelector('.task-center .task-detail button.handoff').click()")
+    wait("[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Codex' && b.closest('.menu'))", "wybór wykonawcy")
+    js("[...document.querySelectorAll('.menu button')].find(b => b.textContent.trim() === 'Codex').click()")
+    wait("document.querySelector('.dialog .ask p')?.textContent.includes('Wykonawca: Codex')", "co się stanie")
+    assert len(h.app.codex.db.tasks()) == before and "Tylko odczyt" in js("document.querySelector('.dialog .ask p').textContent")
+    h.picture("przekazanie-potwierdzenie")
+    js("document.querySelector('.dialog .ask [type=submit]').click()")
+    h.until(lambda: len(h.app.codex.db.tasks()) == before + 1, "przekazane po potwierdzeniu")
+    wait("!document.querySelector('.dialog')", "zamknięte")
+    js("document.querySelector('.task-center header .icon-button').click()")
+
+
 def whole_window_fits_the_screen():
     h.app.windows.items["full"].showFullScreen()
     h.until(lambda: js("innerWidth") == 1920, "pełny ekran")

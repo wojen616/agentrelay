@@ -83,7 +83,7 @@ Wykonawca dostaje tę treść, którą zatwierdziłeś: instrukcje i wyniki, kt�
 
 Stany: w kolejce, wstrzymane, uruchamianie, w toku, czeka na odpowiedź lub zgodę, czeka na limit, ukończone, nieudane, anulowane, zablokowane, przerwane, rozłączone. Ukończone zadanie ma też ocenę: cel osiągnięty, częściowo, nieosiągnięty albo nieznany. Nie ma zmyślonych pasków postępu: widać czas, ostatni potwierdzony etap i dziennik.
 
-Można anulować (z procesami potomnymi), ponowić, dosłać instrukcje, przekazać innemu dostawcy, zlecić przegląd i poprawki, poprosić o drugą opinię albo porównać modele z zestawieniem. Łańcuch przekazań ma najwyżej 4 ogniwa. Automatyczne przejęcie po limicie jest wyłączone, dopóki nie wskażesz dostawcy.
+Można anulować (z procesami potomnymi), ponowić, dosłać instrukcje, przekazać innemu dostawcy (po potwierdzeniu, kto i w jakim trybie będzie pracował i które niezastosowane zmiany przejmie), zlecić przegląd i poprawki, poprosić o drugą opinię albo porównać modele z zestawieniem. Łańcuch przekazań ma najwyżej 4 ogniwa. Automatyczne przejęcie po limicie jest wyłączone, dopóki nie wskażesz dostawcy.
 
 W projekcie zlecenia konsultanta (znacznik `<watek>`) trafiają do kolejki jako zadania w tle Wykonawcy. Zlecenie, które wymaga więcej, niż pozwala tryb rozmowy (także rozmowa bez dostępu do plików), czeka na twoją zgodę. Zostają zwykłymi wątkami, gdy wybierzesz to w **Ustawienia → Zadania → Zlecenia konsultanta z projektu**, wyłączysz delegowanie, nikt nie może wykonać zadania w tle albo praca z zapisem lub testami dotyczy folderu bez Git.
 

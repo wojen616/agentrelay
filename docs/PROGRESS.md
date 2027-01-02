@@ -146,3 +146,18 @@ Decyzje, które zmieniają zachowanie:
 - Okno Codexa nie otwiera rozmów głównego okna; omówienie zadania to osobna rozmowa.
 - Po przywróceniu kopii zapasowej zadania z kolejki są wstrzymane.
 - Baza: tabela `outbox` (raporty czekające na koniec odpowiedzi).
+
+## Piąty code review (21 uwag)
+
+Wszystkie uwagi potwierdziły się w kodzie i zostały poprawione. Testy: `tests/test_review_round5.py` oraz nowe kroki w `tests/e2e_tasks.py` i `tests/e2e_worker.py`.
+
+Decyzje, które zmieniają zachowanie:
+- Każda prośba o zgodę (także przed startem) ma numer; kliknięcie bez pasującego numeru nic nie robi.
+- Zmiana ról, profilu lub `claude.model` zachowuje dostęp rozmów idących za domyślnym modelem, także niezapisanej.
+- Rozmowy z niezakończonym zadaniem w tle albo niedostarczonym raportem nie da się przenieść; wynik nie trafia do rozmowy innego projektu.
+- Domyślny model i wysiłek są rozstrzygane przy zlecaniu i zapisane w zadaniu; odcisk podglądu obejmuje też tytuł.
+- Zmiana wykonawcy i automatyczne przejęcie zachowują zatwierdzone instrukcje i kontekst.
+- Zadanie tylko do odczytu w folderze użytkownika nie daje artefaktów; poza tym liczy się zmiana względem stanu sprzed próby (pamiętamy najwyżej 200 000 plików folderu, ponad to nowych nie rozpoznajemy).
+- Artefakty każdego wykonania leżą w osobnym, niepowtarzalnym katalogu.
+- Przekazanie najpierw sprawdza następcę, potem zatrzymuje poprzednika, i pokazuje w oknie, co przejmie.
+- Baza: migracja dopisuje starszym zadaniom `spec.isolation = worktree`.

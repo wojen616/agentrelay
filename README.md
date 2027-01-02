@@ -91,7 +91,7 @@ Start one with **+ Task** next to the message box, from **Task Center**, or ask 
 
 A task can be queued, held, starting, running, waiting for your answer or approval, waiting for a limit, completed, failed, cancelled, blocked, interrupted or disconnected. A finished task is also rated: success, partial, failed or unknown. There are no made-up progress bars: you see elapsed time, the last confirmed step and the log.
 
-You can cancel (including child processes), retry, send further instructions, hand over to another provider, ask for a review and send the findings back for fixing, ask for a second opinion, or compare models with a summary at the end. Handover chains are limited to 4. Automatic fallback to another provider on a limit is off until you choose one.
+You can cancel (including child processes), retry, send further instructions, hand over to another provider (after you confirm who will work, in which mode, and which unapplied changes it takes over), ask for a review and send the findings back for fixing, ask for a second opinion, or compare models with a summary at the end. Handover chains are limited to 4. Automatic fallback to another provider on a limit is off until you choose one.
 
 In a project, work the consultant hands off (a `<watek>` marker) goes to the task queue as a background Worker task. Work that needs more than the chat's mode allows (including a chat without file access) waits for your approval. It stays an ordinary thread if you choose so in **Settings → Tasks → Consultant delegations in projects**, turn delegation off, no provider can run background tasks, or writing or testing targets a folder without Git.
 
