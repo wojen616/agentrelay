@@ -1298,7 +1298,11 @@
   "roles.offline": ["{name} (niedostępny)", "{name} (unavailable)"],
   "roles.model_default": ["Domyślny", "Default"],
   "roles.swap": ["Zamień konsultanta z Workerem", "Swap consultant and worker"],
-  "roles.consultant_now": ["Od teraz w tej rozmowie odpowiada {name}.", "{name} now answers in this chat."],
+  "roles.actual": ["Wybrano {requested}, dostawca zgłosił model {actual}.", "Selected {requested}, provider reported {actual}."],
+  "roles.manual": ["{name} (ostatni)", "{name} (last used)"],
+  "roles.unlisted": ["{name} (poza listą)", "{name} (not listed)"],
+  "roles.by_author": ["Przy recenzji wybór zależy od autora", "The reviewer depends on the author"],
+  "roles.last_answer": ["Ostatnia odpowiedź: {name}", "Last reply: {name}"],
   "composer.mode": ["Tryb: co może ta rozmowa", "Mode: what this chat may do"],
   "composer.mode_auto": ["Tryb: wg ustawień", "Mode: default"],
   "composer.mode_chat": ["Chat", "Chat"],
@@ -1389,7 +1393,7 @@
   "cap.interject": ["wtrącenia", "interjections"],
   "cap.usage": ["odczyt limitów", "usage limits"],
   "cap.no_sandbox": ["bez izolacji poleceń: każde wymaga zgody", "no command sandbox: each one needs approval"],
-  "roles.help": ["Rola mówi, kto co robi. „Automatycznie” bierze gotowego dostawcę. Zmiana roli nie rusza historii ani działających zadań.", "A role says who does what. “Automatic” picks a ready provider. Changing a role leaves history and running tasks untouched."],
+  "roles.help": ["Rola mówi, kto co robi. „Automatycznie” bierze gotowego dostawcę. Zmiany dotyczą nowych rozmów i zadań. Model bieżącej rozmowy wybierzesz przy polu wiadomości.", "A role says who does what. “Automatic” picks a ready provider. Changes apply to new chats and tasks. Choose the current chat model next to the message box."],
   "roles.effort": ["wysiłek", "effort"],
   "roles.effort_default": ["Wysiłek: domyślny", "Effort: default"],
   "roles.instructions": ["Instrukcje dla tej roli", "Instructions for this role"],
@@ -1472,5 +1476,6 @@
   "codex.outside_tree": ["Nie można przygotować kopii roboczej: {path} prowadzi przez dowiązanie poza drzewo zadania.", "Cannot prepare the working copy: {path} leads through a symlink outside the task tree."],
   "result.attempt_n": ["Próba {attempt}", "Attempt {attempt}"],
   "result.history": ["Poprzednie próby", "Earlier attempts"],
-  "result.history_full": ["Raporty poprzednich prób", "Reports of earlier attempts"]
+  "result.history_full": ["Raporty poprzednich prób", "Reports of earlier attempts"],
+  "roles.chat_keeps": ["Ta rozmowa zostaje przy modelu {name}. Zmienisz go przy polu wiadomości.", "This chat keeps {name}. You can change it next to the message box."]
 }

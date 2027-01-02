@@ -163,6 +163,7 @@ class ClaudeAdapter(Adapter):
                         job.mark({i["id"] for i in extra}, "sent")
                     elif event.type == "final":
                         out.usage, out.finished_turns = event.data["usage"], 1
+                        out.model = self.model_name(event.data.get("model") or "")
 
         try:
             await asyncio.wait_for(run(), job.timeout)

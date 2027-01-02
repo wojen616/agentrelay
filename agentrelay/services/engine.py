@@ -12,13 +12,13 @@ from dataclasses import asdict, replace
 from typing import Any, Callable
 
 from ..codex import permissions
-from ..config import DEFAULT_MODEL, Config
+from ..config import Config
 from ..core import context
 from ..core.media import Media
 from ..core.secrets import Vault
 from ..core.store import Store
 from ..i18n import tr
-from ..providers.adapter import MODES
+from ..providers.adapter import MODES, same_model
 from ..providers.base import Provider, ProviderError, Request, Turn
 from ..providers.claude_code import describe
 from ..providers.registry import PROVIDERS, provider_for
@@ -146,37 +146,7 @@ class Engine:
 
     # ---- to, czym różnią się silniki modułów ----------------------------------
     def default_model(self, project_id: str | None = None) -> str:
-        """Model konsultanta. Bez przypisania roli: Claude z ustawień, a gdy Claude nie działa, inny gotowy dostawca.
-        Niedostępny dostawca wybrany jawnie to błąd: rozmowa nie przechodzi po cichu gdzie indziej."""
-        claude = self.config["claude.model"]
-        if not self.roles:
-            return claude
-        if "claude" in self.roles.adapters and not self.roles.adapters["claude"].owns(claude):
-            claude = DEFAULT_MODEL  # zapisany wcześniej model innego dostawcy nie przekierowuje rozmowy
-        entry, adapters = self.roles.entry("consultant", project_id), self.roles.adapters
-        named = entry["model"] and adapters.for_model(entry["model"])
-        wanted = entry["provider"] or (named.id if named else "")
-        if wanted == "claude":  # brak logowania albo klucza opisze sam Claude przy wysyłaniu
-            return entry["model"] if entry["model"] and adapters["claude"].owns(entry["model"]) else claude
-        if not wanted and "claude" in adapters:
-            own = adapters["claude"]
-            if own.status().ready or not getattr(own, "checked", lambda: True)():  # przed wykryciem nic nie zmieniamy
-                return claude
-        try:
-            found = self.roles.resolve("consultant", project_id)
-        except ValueError:
-            if wanted:
-                raise
-            return claude  # nie ma kim rozmawiać: Claude powie, czego mu brakuje
-        if found.model:
-            return found.model
-        models = found.adapter.models()
-        if not models:
-            raise ValueError(tr("role.not_ready", role=self.roles.label("consultant"), provider=found.adapter.name, detail=""))
-        preferred = f"codex:{self.config['codex.model']}" if found.adapter.id == "codex" and self.config["codex.model"] else ""
-        if any(m["id"] == preferred for m in models):
-            return preferred
-        return next((m for m in models if m.get("default")), models[0])["id"]
+        return self.roles.consultant_model(project_id) if self.roles else self.config["claude.model"]
 
     def kept_access(self, previous: str, model: str, access: str) -> str:
         """Tryb rozmowy po zmianie modelu: gdy nowy dostawca mógłby przy nim więcej niż poprzedni, zostaje dawny poziom."""
@@ -216,8 +186,15 @@ class Engine:
         return found
 
     def last_model(self, cid: str) -> str:
-        return next((m["model"] for m in reversed(self.store.thread(cid))
-                     if m["role"] == "assistant" and m["kind"] == "normal" and m["model"] and m["status"] != "streaming"), "")
+        # Także podczas migracji długich wątków nie wczytujemy treści i załączników.
+        row = self.store._one("""WITH RECURSIVE branch(id, depth) AS (
+            SELECT leaf_id, 0 FROM conversations WHERE id=?
+            UNION ALL SELECT m.parent_id, depth+1 FROM messages m JOIN branch b ON b.id=m.id
+            WHERE m.parent_id IS NOT NULL AND m.conversation_id=?)
+            SELECT m.model FROM messages m JOIN branch b ON b.id=m.id WHERE m.conversation_id=?
+            AND m.role='assistant' AND m.kind='normal' AND coalesce(m.model,'')!='' AND m.status!='streaming'
+            ORDER BY b.depth LIMIT 1""", cid, cid, cid)
+        return row["model"] if row else ""
 
     def sync_defaults(self, current: str | None = None) -> None:
         """Domyślny model zmienia się też bez udziału użytkownika (wykrycie dostawcy, logowanie, nowy plan). Porównujemy go
@@ -267,14 +244,43 @@ class Engine:
 
     def effort_for(self, conv: dict, model: str) -> str:
         """Rozmowa, potem rola w projekcie, rola ogólna, na końcu ustawienie dostawcy."""
-        if own := conv["params"].get("effort"):
-            return own
+        if "effort" in conv["params"]:
+            return conv["params"]["effort"]
+        if conv.get("default_effort") is not None:
+            return conv["default_effort"]
+        return self.default_effort(conv["project_id"], model)
+
+    def default_effort(self, project_id: str | None, model: str) -> str:
         if self.roles:
-            entry = self.roles.entry("consultant", conv["project_id"])
-            adapter = self.roles.adapters.for_model(model)
-            if entry["effort"] and (not entry["provider"] or adapter and entry["provider"] == adapter.id):
+            adapter = self.roles.adapters.for_model(model) if model else None
+            entry = self.roles.entry("consultant", project_id, adapter.id if adapter else "")
+            if entry["effort"] and (adapter or not entry["provider"]):
                 return entry["effort"]
-        return self.config["codex.effort" if self.provider_id(model) == "codex" else "claude.effort"]
+        return self.config["codex.effort" if self.store.module == "codex" or model.startswith("codex:") else "claude.effort"]
+
+    def pin_conversation(self, conv: dict, fallback: str = "") -> dict:
+        """Utrwala parametry rozmowy niezależnie od późniejszych zmian ról i listy modeli."""
+        if conv["model"] and conv["default_effort"] is not None:
+            return conv
+        model = conv["model"] or self.last_model(conv["id"]) or fallback or self.default_model(conv["project_id"])
+        if not model:
+            return conv
+        effort = self.default_effort(conv["project_id"], model)
+        with self.store.tx() as con:
+            con.execute("""UPDATE conversations SET model=coalesce(nullif(model,''),?),
+                        default_effort=coalesce(default_effort,?) WHERE id=?""", (model, effort, conv["id"]))
+        return self.store.conversation(conv["id"])
+
+    def pin_history(self) -> None:
+        """Migracja przy otwarciu bazy. Nie nadpisuje modelu rozmowy ani danych sesji."""
+        defaults = self.config["session.defaults"] if self.store.module == "claude" else {}
+        with self.store.tx():
+            for row in self.store._all("SELECT id FROM conversations WHERE module=? AND default_effort IS NULL", self.store.module):
+                conv = self.store.conversation(row["id"])
+                previous = defaults.get(conv["project_id"] or "", "")
+                if not (conv["model"] or previous or self.last_model(conv["id"])):
+                    continue  # brak historii i wykrytych dostawców, ustalimy przy pierwszym wysłaniu
+                self.pin_conversation(conv, previous)
 
     def role_instructions(self, conv: dict) -> str:
         if not self.roles or conv["thread_of"]:
@@ -345,11 +351,15 @@ class Engine:
             self._reserved.add(cid)
 
     def _launch(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
+        conv = self.store.conversation(cid)
+        effort, instructions = self.effort_for(conv, model), self.role_instructions(conv)
+        log.info("Start odpowiedzi %s: model=%s effort=%s", mid, model, effort)
+
         def launch() -> None:
             # Skrzynka powstaje razem z odpowiedzią: wtrącenie wysłane, zanim zapytanie jest gotowe, poczeka w niej, a nie w kolejce.
             if self.provider_id(model) in ("plan", "codex"):
                 self.inboxes[cid] = asyncio.Queue()
-            task = self.tasks[cid] = self.loop.create_task(self._generate(cid, parent, mid, model, held, auto))
+            task = self.tasks[cid] = self.loop.create_task(self._generate(cid, parent, mid, model, effort, instructions, held, auto))
             task.add_done_callback(lambda _: self._release(cid, mid))
         self.loop.call_soon_threadsafe(launch)
 
@@ -359,7 +369,7 @@ class Engine:
         try:
             self.sync_defaults(cid)
             with self._posting:
-                conv = self.store.conversation(cid)
+                conv = self.pin_conversation(self.store.conversation(cid))
                 model = conv["model"] or self.default_model(conv["project_id"])
                 self.provider_id(model)  # nieznany lub niedostępny dostawca: błąd, zanim cokolwiek zapiszemy
                 parent = prepare()
@@ -863,7 +873,7 @@ class Engine:
         self.emit("lists", {})
 
     # ---- generowanie ---------------------------------------------------------
-    def build_request(self, cid: str, leaf: str, model: str) -> Request:
+    def build_request(self, cid: str, leaf: str, model: str, effort: str | None = None, instructions: str | None = None) -> Request:
         conv = self.store.conversation(cid)
         params = conv["params"]
         system, files, folder = [self.config["claude.system"]], [], ""
@@ -872,7 +882,7 @@ class Engine:
             system += [project["instructions"], project["context"] and f"Kontekst projektu „{project['name']}”:\n{project['context']}"]
             files, folder = project["files"], project["folder"]
         system.append(params.get("system", ""))
-        system.append(self.role_instructions(conv))
+        system.append(self.role_instructions(conv) if instructions is None else instructions)
         if conv["project_id"]:  # także w wątkach: ten sam początek zapytania trafia w pamięć podręczną
             system.append(self.delegation_prompt())
             system.append(self.worker_note(conv["project_id"]) if self.worker_note else "")
@@ -894,7 +904,7 @@ class Engine:
         turns, _ = context.fit(turns, int(self.config["context.budget"]))
         return Request(model=model.partition(":")[2] if ":" in model else model, turns=turns, system="\n\n".join(s.strip() for s in system if s and s.strip()),
                        context_files=files, folder=folder, max_tokens=int(params.get("max_tokens") or self.config["claude.max_tokens"]),
-                       effort=self.effort_for(conv, model), show_thinking=self.config["claude.show_thinking"],
+                       effort=self.effort_for(conv, model) if effort is None else effort, show_thinking=self.config["claude.show_thinking"],
                        fallback=self.config["claude.fallback"], access=params.get("access") if params.get("access") in MODES else "")
 
     async def _snapshot(self, request: Request, pid: str, cid: str, mid: str) -> None:
@@ -910,7 +920,8 @@ class Engine:
         except Exception:
             log.exception("Nie zrobiono migawki przed pracą")
 
-    async def _generate(self, cid: str, parent: str, mid: str, model: str, held: dict | None = None, auto: bool = False) -> None:
+    async def _generate(self, cid: str, parent: str, mid: str, model: str, effort: str, instructions: str,
+                        held: dict | None = None, auto: bool = False) -> None:
         prior = self.store.message(mid) if held else {"text": "", "thinking": ""}
         text: list[str] = [prior["text"]] if prior["text"] else []
         thinking: list[str] = [prior["thinking"]] if prior["thinking"] else []
@@ -957,7 +968,7 @@ class Engine:
             for attempt in range(2):
                 # Gdy przed przerwą coś powstało, model dostaje to razem z listą działań; inaczej zwykłe ponowienie.
                 resumed = bool(held) and bool(prior["text"] or ACTION.search(prior["thinking"]) or tasks)
-                request = await asyncio.to_thread(self.build_request, cid, mid if resumed else parent, model)
+                request = await asyncio.to_thread(self.build_request, cid, mid if resumed else parent, model, effort, instructions)
                 if resumed:
                     request.turns.append(Turn("user", resume_prompt(prior["thinking"], tasks)))
                 if auto:  # pod nieobecność użytkownika nie robimy zrzutów jego ekranu
@@ -1044,6 +1055,10 @@ class Engine:
                             self.emit(event.type, {"conversation": cid, "message": mid, "text": event.text})
                         elif event.type == "final":
                             d = event.data
+                            if d["model"] and not same_model(model, d["model"]):
+                                log.info("Odpowiedź %s: żądany model=%s, zgłoszony=%s", mid, model, d["model"])
+                                self.emit("notice", {"conversation": cid, "message": mid,
+                                                     "text": tr("roles.actual", requested=model or tr("roles.model_default"), actual=d["model"])})
                             result.update(status="done", blocks=d["blocks"], stop_reason=d["stop_reason"], model=d["model"], usage=d["usage"])
                             if d["stop_reason"] == "refusal":
                                 result["error"] = {"kind": "refusal", "retryable": False, "message": tr("engine.refusal")}

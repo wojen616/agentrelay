@@ -75,7 +75,7 @@ Text you send to Codex, and the files it reads, go to OpenAI.
 
 ## Roles and profiles
 
-Roles: consultant, worker, reviewer, planner, auditor, debugger, prompt writer, summarizer, plus your own. For each you can pick a provider, model, effort and instructions in **Settings → Models & Roles**, globally or per project. "Automatic" takes a ready provider. The bar above the chat switches consultant, worker and reviewer, and swaps consultant with worker. Save the whole setup as a profile and switch back later. Changing a role never loses history and never changes a task that is already running.
+Roles: consultant, worker, reviewer, planner, auditor, debugger, prompt writer, summarizer, plus your own. For each you can pick a provider, model, effort and instructions in **Settings → Models & Roles**, globally or per project. "Automatic" takes a ready provider. The bar above the chat switches consultant, worker and reviewer, and swaps consultant with worker. Save the whole setup as a profile and switch back later. Each role remembers the model and effort chosen for each provider. Role and default changes apply to new chats and tasks: an existing chat keeps its model until you change it next to the message box, and a running task is never changed.
 
 A conversation can move between Claude and Codex: AgentRelay keeps its own history and passes it on. Very long histories are sent as a digest of the oldest turns plus the recent ones, within `context.budget` (about 60,000 tokens by default).
 

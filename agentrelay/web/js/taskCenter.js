@@ -4,7 +4,7 @@ import { act, debounce, h, icon, iconButton } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { approval, consent, instructions, keepFocus, opList, opinionForm, statusLine, taskForm, taskInput } from "./codexTasks.js";
 import { attemptHistory, actions, gallery, question, report } from "./results.js";
-import { directory, loadDirectory, providerColor, providerName } from "./providers.js";
+import { directory, loadDirectory, providerColor, providerName, sameModel } from "./providers.js";
 import { OPEN_STATUSES } from "./modes.js";
 import { state } from "./state.js";
 
@@ -37,6 +37,7 @@ async function detailView(id) {
   return h("div.task-detail", { "data-task": t.id },
     h("h3", t.title),
     h("p.muted", `${providerName(t.provider)}${t.model ? ` · ${t.model}` : ""} · ${tr(`role.${t.role}`)} · ${tr(`operation.${t.operation}`)} · ID ${t.id}`),
+    t.output?.model && !sameModel(t.output.model, t.model) && h("p.muted", tr("roles.actual", { requested: t.model || tr("roles.model_default"), actual: t.output.model })),
     h("p", statusLine(t), t.outcome && t.status === "completed" ? ` · ${tr(`result.outcome_${t.outcome}`)}` : ""),
     t.cwd && h("p.muted", t.cwd),
     consent(t), approval(t, { shown: true }), question(t), instructions(t),

@@ -81,6 +81,22 @@ def setup():
     send("Cześć")
 
 
+def consultant_dropdown_does_not_change_the_open_chat_or_swap_roles():
+    app = h.app
+    cid = app.current
+    before = app.store.conversation(cid)
+    worker = app.roles.entry("worker")
+    control = f"document.querySelector('.statusbar .roles select[aria-label=\"{tr('role.consultant')}\"]')"
+    for provider in ("drugi", ""):
+        js(f"(() => {{ const s = {control}; s.value = '{provider}'; s.dispatchEvent(new Event('change')) }})()")
+        h.until(lambda: app.roles.entry("consultant")["provider"] == provider, "zmiana konsultanta")
+        wait(f"{control}.value === '{provider}'", "aktualna rola")
+        assert app.roles.entry("worker") == worker and app.store.conversation(cid)["model"] == before["model"]
+        assert before["model"] in js("document.querySelector('main .composer button.model').title")
+        if provider:  # otwarta rozmowa zostaje przy swoim modelu i użytkownik się o tym dowiaduje
+            wait(f"document.getElementById('toasts').textContent.includes({json.dumps(tr('roles.chat_keeps', name=before['model']))})", "informacja o modelu")
+
+
 def task_from_an_empty_chat_keeps_attachments_and_gets_the_result():
     js("[...document.querySelectorAll('.sidebar button')].find(b => b.textContent.includes('Nowa rozmowa')).click()")
     wait("!document.querySelector('main .message')", "pusty czat")

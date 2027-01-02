@@ -5,7 +5,7 @@ import { render } from "./markdown.js";
 import { call, on } from "./rpc.js";
 import { openUsage, tightest, windowName } from "./codexUsage.js";
 import { matches } from "./keys.js";
-import { directory, loadDirectory, providerName, workers } from "./providers.js";
+import { directory, loadDirectory, providerName, sameModel, workers } from "./providers.js";
 import { setting } from "./state.js";
 import { codex } from "./flavor.js";
 
@@ -179,6 +179,8 @@ export function taskDetail(t, handoff, input = null) {
   return h("div.task-detail", { "data-task": t.id },
     h("h2", t.title),
     h("p.muted", `${t.source === "user" ? tr("codex.from_you") : tr("codex.from_agent", { name: t.initiator ? providerName(t.initiator) : tr("roles.consultant_short") })} · ${tr(`kind.${t.kind}`)} · ${tr(`operation.${t.operation}`)} · ID ${t.id}`),
+    h("p.muted", [providerName(t.provider), t.model, t.effort].filter(Boolean).join(" · ")),
+    t.output?.model && !sameModel(t.output.model, t.model) && h("p.muted", tr("roles.actual", { requested: t.model || tr("roles.model_default"), actual: t.output.model })),
     h("p", statusLine(t)),
     t.cwd && h("p.muted", t.worktree ? tr("codex.worktree_at", { path: t.cwd, branch: t.branch }) : t.cwd),
     t.files.length > 0 && h("p.muted", tr("codex.scope", { files: t.files.join(", ") })),

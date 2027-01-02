@@ -140,8 +140,12 @@ def _roles_changed(app: App) -> dict:
 
 
 def _changing_roles(app: App, change: Callable[[], None], chat: str | None = None, follow: bool = False) -> dict:
-    """Zmiana ról razem z zachowaniem dostępu, w jednej operacji. `chat`: otwarta rozmowa; `follow`: przechodzi ona od
-    razu na nowego konsultanta."""
+    # RPC wykonuje pula wątków. Dwa zapisy nie mogą odczytać tego samego starego słownika ról.
+    with app.engine._syncing:
+        return _apply_roles(app, change, chat, follow)
+
+
+def _apply_roles(app: App, change: Callable[[], None], chat: str | None, follow: bool) -> dict:
     row = chat and app.store._one("SELECT module FROM conversations WHERE id=?", chat)
     if row and row["module"] != "claude":
         raise ValueError(tr("api.other_module"))
@@ -157,6 +161,9 @@ def _changing_roles(app: App, change: Callable[[], None], chat: str | None = Non
 
 def _follow_consultant(app: App, cid: str, before: dict) -> None:
     conv = app.store.conversation(cid)
+    # Także starszy frontend może przysłać follow=True. Tylko czat bez przypisania i bez odpowiedzi.
+    if conv["thread_of"] or conv["model"] or cid in app.engine.active() or app.engine.last_model(cid):
+        return
     try:
         model = app.engine.default_model(conv["project_id"])
     except ValueError:
@@ -165,16 +172,13 @@ def _follow_consultant(app: App, cid: str, before: dict) -> None:
     previous = conv["model"] or app.engine.last_model(cid) or before.get(conv["project_id"]) or ""
     if access := app.engine.kept_access(previous, model, params.get("access", "")):
         params["access"] = access
-    if effort := app.engine.effort_for({"params": {}, "project_id": conv["project_id"]}, model):
-        params["effort"] = effort
-    else:
-        params.pop("effort", None)
-    app.emit("conversation", app.store.update_conversation(cid, {"model": model, "params": params}))
+    conv = app.store.update_conversation(cid, {"model": model, "params": params})
+    app.emit("conversation", app.engine.pin_conversation(conv))
 
 
 @rpc("roles.set")
 def roles_set(app: App, role: str, values: dict, project_id: str | None = None, chat: str | None = None, follow: bool = False) -> dict:
-    if not set(values) <= {"provider", "model", "effort", "instructions"}:
+    if not set(values) <= {"provider", "model", "effort", "instructions"} and not (project_id and values == {"inherit": True}):
         raise ValueError(tr("api.bad_args"))
     change = (lambda: _set_project_role(app, project_id, role, values)) if project_id else (lambda: app.roles.set(role, values))
     return _changing_roles(app, change, chat, follow and role == "consultant")
@@ -183,10 +187,13 @@ def roles_set(app: App, role: str, values: dict, project_id: str | None = None, 
 def _set_project_role(app: App, project_id: str, role: str, values: dict) -> None:
     app.roles.check(role)
     own = app.store.project_roles(project_id)
-    entry = {**own.get(role, {}), **values}
-    if "provider" in values and "model" not in values:
-        entry["model"] = ""
-    own[role] = {k: v for k, v in entry.items() if v}
+    if values == {"inherit": True}:
+        # Powrót do globalnych bez kasowania lokalnej pamięci modeli.
+        own[role] = app.roles.updated(role, own.get(role, {}), {"provider": ""})
+        own[role].pop("auto", None)
+        own[role].pop("effort", None)
+    else:
+        own[role] = app.roles.updated(role, own.get(role, {}), values, project_id)
     app.store.save_project_roles(project_id, own)
 
 
@@ -197,8 +204,9 @@ def roles_swap(app: App, first: str = "consultant", second: str = "worker", proj
     def change() -> None:
         if not project_id:
             return app.roles.swap(first, second)
-        for role, values in app.roles.swapped(first, second, project_id).items():
-            _set_project_role(app, project_id, role, values)
+        with app.store.tx():
+            for role, values in app.roles.swapped(first, second, project_id).items():
+                _set_project_role(app, project_id, role, values)
     return _changing_roles(app, change, chat, follow and "consultant" in (first, second))
 
 
@@ -430,6 +438,9 @@ def chat_update(s: Scope, id: str, changes: dict) -> dict:
     if changes.get("mode") not in (None, *MODES):
         raise ValueError(tr("common.unknown_mode"))
     before = s.store.conversation(id)
+    if changes.get("model") and before["model"] and "params" not in changes:
+        if s.engine.provider_id(before["model"]) != s.engine.provider_id(changes["model"]):
+            changes = {**changes, "params": {k: v for k, v in before["params"].items() if k != "effort"}}
     if "project_id" in changes and changes["project_id"] != before["project_id"]:
         root = before["thread_of"] or id
         _require_still(s, [root, *(t["id"] for t in s.store.threads(root))])
@@ -441,7 +452,11 @@ def chat_update(s: Scope, id: str, changes: dict) -> dict:
             pass
     elif s.claude and "model" in changes:
         changes = _keep_access(s, before, changes)
-    conv = s.store.update_conversation(id, changes)
+    with s.store.tx():
+        conv = s.store.update_conversation(id, changes)
+        if changes.get("model") and conv["model"] != before["model"]:
+            s.store.set_fields(id, default_effort=s.engine.default_effort(conv["project_id"], conv["model"]))
+            conv = s.store.conversation(id)
     s.emit("lists", {})
     s.emit("conversation", conv)
     return conv
@@ -484,6 +499,12 @@ def new_conversation(s: Scope, options: dict, adopt: bool = True) -> dict:
     parent = options.get("thread_of")
     conv = s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
                                        thread_of=parent, anchor_id=options.get("anchor_id"), mode=mode)
+    try:
+        fallback = "" if s.claude else s.app.codex.adapter.resolve("", "")[0]
+        conv = s.engine.pin_conversation(conv, fallback)
+    except ValueError:
+        # Można zlecić zadanie także bez dostępnego konsultanta. Wysyłka do niego zwróci właściwy błąd.
+        pass
     if adopt and s.claude and not parent:
         s.store.adopt_consultation(conv["id"])
     return conv
@@ -775,7 +796,7 @@ def settings_set(app: App, values: dict) -> dict:
     def save() -> None:
         app.config.update(values)
         app.settings_changed(set(values))
-    if "claude.model" in values:  # domyślny model to też zmiana konsultanta: dostęp rozmów się nie poszerza
+    if values.keys() & {"claude.model", "claude.effort", "codex.model", "codex.effort"}:  # domyślny model to też zmiana konsultanta: dostęp rozmów się nie poszerza
         _changing_roles(app, save)
     else:
         save()
@@ -855,7 +876,7 @@ def plan_check(app: App) -> dict:
 
 @rpc("models.refresh")
 def models_refresh(app: App) -> list:
-    app.set_models(app.engine.fetch_models())
+    app.fetch_api_models()
     return app.models
 
 

@@ -274,6 +274,9 @@ CREATE TABLE outbox(key TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENC
 """, """
 -- Sposób izolacji jest częścią zlecenia. Starsze zadania powstały, gdy zapis zawsze szedł do osobnej kopii.
 UPDATE tasks SET spec=json_set(spec,'$.isolation','worktree') WHERE json_extract(spec,'$.isolation') IS NULL;
+""", """
+-- Ustawienie odziedziczone przez rozmowę. Jawny wybór nadal ma pierwszeństwo w params.effort.
+ALTER TABLE conversations ADD COLUMN default_effort TEXT;
 """
 ]
 

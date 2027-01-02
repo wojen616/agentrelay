@@ -295,7 +295,7 @@ class CodexEngine(Engine):
             super().wake()
 
     # ---- zapytanie ---------------------------------------------------------------
-    def build_request(self, cid: str, leaf: str, model: str) -> CodexRequest:
+    def build_request(self, cid: str, leaf: str, model: str, effort: str | None = None, instructions: str | None = None) -> CodexRequest:
         store = self.store
         conv = store.conversation(cid)
         own = store.thread(cid, leaf)
@@ -342,7 +342,8 @@ class CodexEngine(Engine):
         if self.may_look(model):
             developer.append(look.PROMPT)
         system = "\n\n".join(s.strip() for s in developer if s and s.strip())
-        effort = conv["params"].get("effort") or self.config["codex.effort"]
+        if effort is None:
+            effort = self.effort_for(conv, model)
         folder = next((f for f in (conv["cwd"], folder, self.config["codex.workdir"]) if f and Path(f).is_dir()), "")
         cwd = folder or str(paths.private_dir(paths.cache_dir() / "codex-chat"))
         return CodexRequest(model=model, turns=turns, system=system, context_files=files, effort=effort, cid=cid,

@@ -67,7 +67,7 @@ Tekst wysyłany do Codexa i czytane przez niego pliki trafiają do OpenAI.
 
 ## Role i profile
 
-Role: konsultant, wykonawca, recenzent, planista, audytor, diagnosta, autor promptów, streszczający oraz własne. Każdej przypiszesz dostawcę, model, wysiłek i instrukcje w **Ustawienia → Modele i role**, globalnie albo dla projektu. „Automatycznie” bierze gotowego dostawcę. Pasek nad czatem przełącza konsultanta, wykonawcę i recenzenta oraz zamienia konsultanta z wykonawcą. Cały układ zapiszesz jako profil. Zmiana roli nie gubi historii i nie rusza działającego zadania.
+Role: konsultant, wykonawca, recenzent, planista, audytor, diagnosta, autor promptów, streszczający oraz własne. Każdej przypiszesz dostawcę, model, wysiłek i instrukcje w **Ustawienia → Modele i role**, globalnie albo dla projektu. „Automatycznie” bierze gotowego dostawcę. Pasek nad czatem przełącza konsultanta, wykonawcę i recenzenta oraz zamienia konsultanta z wykonawcą. Cały układ zapiszesz jako profil. Każda rola pamięta osobno model i wysiłek dla każdego dostawcy. Zmiany ról i ustawień domyślnych dotyczą nowych rozmów i zadań: istniejąca rozmowa zachowuje model, dopóki nie zmienisz go przy polu wiadomości, a działającego zadania nic nie rusza.
 
 Rozmowa może przechodzić między Claude i Codexem, bo historia należy do aplikacji. Bardzo długa historia idzie jako skrót najstarszych tur i pełne ostatnie, w budżecie `context.budget` (ok. 60 tys. tokenów).
 

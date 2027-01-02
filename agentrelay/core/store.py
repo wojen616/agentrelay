@@ -85,17 +85,22 @@ class Store:
         """task: 0 wątek użytkownika, 1 zadanie zlecone z głównego czatu, 2 zadanie zlecone z innego wątku."""
         cid, now = new_id(), time.time()
         with self.tx() as con:
+            default_effort = None
             if thread_of:
-                if self.conversation(thread_of)["module"] != self.module:
+                parent = self.conversation(thread_of)
+                if parent["module"] != self.module:
                     raise ValueError(tr("common.bad_message"))
-                if self.conversation(thread_of)["thread_of"]:
+                if parent["thread_of"]:
                     raise ValueError(tr("store.no_nested_threads"))
-                project_id = self.conversation(thread_of)["project_id"]  # wątek nie ma własnego projektu
+                model = model or parent["model"]
+                if model == parent["model"]:
+                    default_effort = parent["default_effort"]
+                project_id = parent["project_id"]  # wątek nie ma własnego projektu
                 if self.message(anchor_id)["conversation_id"] != thread_of:
                     raise ValueError(tr("common.bad_message"))
-            con.execute("""INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id,task,module,mode,cwd)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id, int(task), self.module, mode, cwd))
+            con.execute("""INSERT INTO conversations(id,project_id,folder_id,model,params,created_at,updated_at,opened_at,thread_of,anchor_id,task,module,mode,cwd,default_effort)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (cid, project_id, folder_id, model, json.dumps(params or {}), now, now, now, thread_of, anchor_id, int(task), self.module, mode, cwd, default_effort))
         return self.conversation(cid)
 
     def conversation(self, cid: str) -> dict:
@@ -142,7 +147,7 @@ class Store:
 
     def set_fields(self, cid: str, **changes: Any) -> None:
         """Pola ustawiane przez aplikację (nie przez stronę): katalog, tryb, prompt i zużycie sesji."""
-        assert set(changes) <= {"cwd", "mode", "prompt", "tokens"}
+        assert set(changes) <= {"cwd", "mode", "prompt", "tokens", "default_effort"}
         values = [_dump(v) if k == "tokens" else v for k, v in changes.items()]
         with self.tx() as con:
             con.execute(f"UPDATE conversations SET {','.join(k + '=?' for k in changes)} WHERE id=?", values + [cid])
@@ -249,6 +254,7 @@ class Store:
             path = path[:ids.index(upto) + 1]
         with self.tx():
             conv = self.create_conversation(src["project_id"], src["model"], src["folder_id"], src["params"], mode=src["mode"], cwd=src["cwd"])
+            self.set_fields(conv["id"], default_effort=src["default_effort"])
             if src["prompt"] or src["tokens"]:
                 self.set_fields(conv["id"], prompt=src["prompt"], tokens=src["tokens"])
             parent = None

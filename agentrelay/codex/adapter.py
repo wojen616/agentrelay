@@ -100,9 +100,7 @@ class CodexAdapter(Adapter):
         """Tura za turą w jednej sesji: instrukcje dodane w trakcie idą do trwającej tury albo do następnej."""
         s = self.service
         s.require_active()
-        model = job.model or s.config["codex.model"]
-        effort = job.effort or s.config["codex.effort"]
-        policy = Policy(job.mode, job.cwd, model, effort, developer=job.instructions_text, schema=job.schema, approve=job.approve,
+        policy = Policy(job.mode, job.cwd, job.model, job.effort, developer=job.instructions_text, schema=job.schema, approve=job.approve,
                         protect=job.protect)
         state = State()
         out = Outcome()
@@ -165,6 +163,7 @@ class CodexAdapter(Adapter):
             out.status = "stopped" if state.status == "streaming" else state.status
             out.text, out.thinking, out.ops = state.text, state.thinking, list(state.ops.values())
             out.usage, out.tokens, out.error = state.usage, state.tokens, state.error
+            out.model = state.model
         return out
 
     async def _steer(self, job: Job, state: State, over: asyncio.Event) -> None:

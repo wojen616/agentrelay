@@ -4,7 +4,7 @@ import { act, debounce, h, iconButton, toast } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { duration, stageText } from "./codexTasks.js";
 import { openTaskCenter, toggleTaskCenter } from "./taskCenter.js";
-import { directory, loadDirectory, onDirectory, providerColor, providerName } from "./providers.js";
+import { changeRole, directory, loadDirectory, onDirectory, providerColor, providerName } from "./providers.js";
 import { save, setting, state } from "./state.js";
 
 const MAIN_ROLES = ["consultant", "worker", "reviewer"];
@@ -16,14 +16,22 @@ export function statusBar() {
   const roles = h("div.roles"), chips = h("div.chips"), active = h("ul.active-tasks", { "aria-label": tr("center.active") });
   const el = h("section.statusbar", { "aria-label": tr("center.title") }, roles, chips, active);
 
+  /** Otwarta rozmowa zostaje przy swoim modelu; mówimy o tym, gdy konsultant jest już inny. */
+  async function keptModel() {
+    if (!state.id) return; // niezapisana rozmowa przejmuje nowego konsultanta
+    const { model } = await call("roles.consultant", { project_id: state.projectId() });
+    if (model && model !== state.model()) toast(tr("roles.chat_keeps", { name: state.model() }));
+  }
+
+  let generation = 0;
   const roleSelect = (row) => {
-    const select = h("select", { "aria-label": row.label, title: row.problem || row.label, onchange: act(async () => {
-      const project = state.projectId();
-      const done = await call("roles.set", { role: row.id, values: { provider: select.value }, project_id: project, chat: state.id, follow: true });
-      await loadRoles();
-      if (row.id === "consultant") await switchConsultant(project, done.held);
+    const title = row.problem || [row.label, providerName(row.resolved?.provider), row.resolved?.model,
+      row.resolved?.effort, row.id === "reviewer" && !row.provider && tr("roles.by_author")].filter(Boolean).join(" · ");
+    const select = h("select", { "aria-label": row.label, title, onchange: act(async () => {
+      await changeRole("roles.set", { role: row.id, values: { provider: select.value }, project_id: state.projectId(), chat: state.id });
+      if (row.id === "consultant") await keptModel();
     }) }, h("option", { value: "" }, row.resolved && !row.provider ? tr("roles.auto_is", { name: providerName(row.resolved.provider) }) : tr("roles.auto")),
-      directory.providers.map((p) => h("option", { value: p.id, disabled: !p.status.ready }, p.status.ready ? p.name : tr("roles.offline", { name: p.name }))));
+      directory.providers.map((p) => h("option", { value: p.id, disabled: !p.status.ready }, p.status.ready ? p.id === row.last_provider ? tr("roles.manual", { name: p.name }) : p.name : tr("roles.offline", { name: p.name }))));
     select.value = row.provider;
     return h("label.role", { style: { "--provider": providerColor(row.provider || row.resolved?.provider) } }, h("small", row.label), select);
   };
@@ -34,11 +42,8 @@ export function statusBar() {
     roles.hidden = !main.length;
     roles.replaceChildren(...(main.length ? [roleSelect(main[0]),
       iconButton("retry", tr("roles.swap"), act(async () => {
-        const project = state.projectId();
-        const done = await call("roles.swap", { first: "consultant", second: "worker", project_id: project, chat: state.id, follow: true });
-        await loadDirectory();
-        await loadRoles();
-        await switchConsultant(project, done.held);
+        await changeRole("roles.swap", { first: "consultant", second: "worker", project_id: state.projectId(), chat: state.id, follow: true });
+        await keptModel();
       }), "swap"), ...main.slice(1).map(roleSelect)] : []));
     const o = overview ?? { active: [], running: 0, attention: 0, unseen: 0, queued: 0 };
     const chip = (count, label, filter, cls) => count ? h("button.chip", { type: "button", class: cls, onclick: () => openTaskCenter({ filter }) }, h("b", String(count)), ` ${label}`) : null;
@@ -58,25 +63,11 @@ export function statusBar() {
   };
 
   async function loadRoles() {
-    const project = state.projectId();
-    own = { project, rows: project ? (await call("roles.get", { project_id: project })).roles : null };
+    const project = state.projectId(), ticket = ++generation;
+    const rows = project ? (await call("roles.get", { project_id: project })).roles : null;
+    if (ticket !== generation || project !== state.projectId()) return;
+    own = { project, rows };
     draw();
-  }
-
-  /** Zmiana konsultanta dotyczy też bieżącej rozmowy: historia zostaje, odpowiada model i wysiłek przypisane roli. */
-  async function switchConsultant(project, held) {
-    if (project !== state.projectId()) return; // w międzyczasie otwarto inny projekt
-    const { model, effort } = await call("roles.consultant", { project_id: project });
-    if (!model) return;
-    if (!state.id) { // zapisaną rozmowę przestawiła już sama zmiana roli, razem z zachowaniem dostępu
-      const params = { ...state.params() };
-      if (effort) params.effort = effort; else delete params.effort;
-      const access = held?.[project ?? ""];
-      if (access && !params.access) params.access = access;
-      await state.change({ model, params });
-    }
-    const provider = directory.providers.find((p) => p.models.some((m) => m.id === model));
-    toast(tr("roles.consultant_now", { name: provider?.name ?? model }));
   }
 
   // Inna rozmowa może należeć do innego projektu.

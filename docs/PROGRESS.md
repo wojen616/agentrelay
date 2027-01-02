@@ -169,3 +169,7 @@ Wszystkie potwierdzone i poprawione (dwie dotyczyły skryptów kopii i powrotu w
 - Wtrącenia Codexa: `codex/steering.py`. FORCE przerywa turę bez czekania na odpowiedź `turn/steer`; wysłana wiadomość jest rozliczana przed końcem odpowiedzi.
 - Dostęp pustych i niezapisanych rozmów jest zachowywany także po wykryciu dostawcy lub zmianie planu (`session.defaults`, `session.held`).
 - „Przekaż”, „Popraw” i konsultant korzystają z jednego opisu przejmowanych zmian; konsultant pyta o zgodę, gdy jest co przejąć.
+
+## Role, dostawcy i modele (02.01.2027)
+
+Zmiana konsultanta na pasku ról przestawiała model otwartej rozmowy. Teraz rozmowa ma przypięty model i wysiłek (migracja: `conversations.default_effort`), a role pamiętają wybór osobno dla każdego dostawcy (`by_provider`). Testy: `tests/test_role_isolation.py`, `tests/e2e_tasks.py` (lista konsultanta).

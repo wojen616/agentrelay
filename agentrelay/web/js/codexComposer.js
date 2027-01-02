@@ -66,7 +66,7 @@ export class CodexComposer extends Composer {
   }
 
   effort() {
-    return this.pane.params().effort || setting("codex.effort") || this.pane.modelInfo().default_effort;
+    return super.effort() || this.pane.modelInfo().default_effort;
   }
 
   /** Niezakończone zadanie tej rozmowy: najpierw to, które działa lub czeka na zgodę. */

@@ -303,16 +303,16 @@ class Reviews:
 
     def reviewer(self, project_id: str | None = None, author: str = "claude") -> tuple:
         """(adapter, model, wysiłek, instrukcje roli). Bez przypisania recenzentem jest ktoś inny niż `author` pracy."""
-        config, roles = self.service.config, getattr(self.service.app, "roles", None)
+        roles = getattr(self.service.app, "roles", None)
         if roles is None:
             self.service.require_active()
-            return self.service.adapter, config["codex.model"], config["codex.effort"], ""
+            return self.service.adapter, *self.service.adapter.resolve("", ""), ""
         found = roles.resolve("reviewer", project_id, author=author, capability="tasks")
         model = found.adapter.model_name(found.model) if found.model else ""
         effort = found.effort
         if found.adapter.id == "codex":
             self.service.require_active()
-            model, effort = model or config["codex.model"], effort or config["codex.effort"]
+        model, effort = found.adapter.resolve(model, effort)
         return found.adapter, model, effort, found.instructions
 
     def describe(self, project_id: str | None = None, author: str = "claude") -> dict:

@@ -36,7 +36,6 @@ from .i18n import in_game_mode, tr
 from .providers import claude_code
 from .providers.adapters import Adapters
 from .providers.claude_adapter import ClaudeAdapter
-from .providers.registry import provider_for
 from .services import api
 from .services.engine import Engine
 
@@ -71,6 +70,7 @@ class App(QObject):
         self._notified: str | None = None  # wątek z ostatniego powiadomienia systemowego
         self._review: dict | None = None  # review z ostatniego powiadomienia systemowego
         self._task = ""  # zadanie z ostatniego powiadomienia systemowego
+        self._models_generation = 0
         self.api_models = [asdict(m) for m in self.engine.provider("anthropic").default_models()]
         self.open_store()
         self.events = EventLog(lambda: self.store)
@@ -95,6 +95,8 @@ class App(QObject):
         self.engine.external = lambda pid: self.adapters[pid].provider()
         self.roles = Roles(self.config, self.adapters, lambda pid: self.store.project_roles(pid))
         self.engine.roles = self.roles
+        self.engine.pin_history()
+        self.codex.engine.pin_history()
         self.engine.app_tools = self.codex.claude_tools
         self.engine.app_state = self.codex.task_state
         self.engine.reserved_by = self.codex.tasks.reserved
@@ -404,19 +406,24 @@ class App(QObject):
         if not key and not os.environ.get("ANTHROPIC_API_KEY"):
             return
         try:
-            self.set_models(self.engine.fetch_models())
+            self.fetch_api_models()
         except Exception as exc:
             log.info("Lista modeli niedostępna (%s), używam wbudowanej", type(exc).__name__)
 
-    def set_models(self, models: list[dict]) -> None:
-        if models:
-            self.api_models = models
-            self.emit("models", self.models)
+    def fetch_api_models(self) -> None:
+        with self.engine._syncing:
+            self._models_generation += 1
+            generation = self._models_generation
+        models = self.engine.fetch_models()
+        with self.engine._syncing:
+            if models and generation == self._models_generation:
+                self.api_models = models
+                self.emit("models", self.models)
 
     def adopt_plan(self) -> None:
         """Bez klucza API jedyną działającą drogą jest plan, więc ustawiamy jego model jako domyślny."""
         has_key = self.vault.peek("anthropic") or os.environ.get("ANTHROPIC_API_KEY")
-        if self.plan["ready"] and not has_key and provider_for(self.config["claude.model"]) != "plan":
+        if self.plan["ready"] and not has_key and not self.config.is_set("claude.model"):
             self.config.set("claude.model", self.adapters["claude"].models()[0]["id"])
             self.emit("settings", self.config.all())
 
@@ -468,6 +475,8 @@ class App(QObject):
         return str(source)
 
     def _reloaded(self) -> None:
+        self.engine.pin_history()
+        self.codex.engine.pin_history()
         self.current = self.store.last_conversation()
         self.config.set("session.pending", None)  # przywrócone dane mogą mieć inne projekty
         self.codex.current = self.store.view("codex").last_conversation()

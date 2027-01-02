@@ -5,6 +5,7 @@ przez `Provider.stream` (wspólny silnik), a zadanie w tle przez `execute` (wsp�
 """
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
@@ -93,10 +94,18 @@ class Outcome:
     error: dict | None = None
     finished_turns: int = 0
     final: str | None = None  # ostatnia wiadomość ostatniej tury; None: dostawca ich nie rozdziela
+    model: str = ""  # model zgłoszony przez dostawcę, jeśli znany
 
     def last_text(self) -> str:
         """Tam szukamy raportu: wcześniejsza tura mogła zgłosić sukces, którego ostatnia nie potwierdza."""
         return self.text if self.final is None else self.final
+
+
+def same_model(requested: str, reported: str) -> bool:
+    """Wydanie z datą (`…-20260101`) i przedrostek dostawcy to nadal ten sam wybrany model."""
+    def plain(model: str) -> str:
+        return re.sub(r"-\d{8}$", "", model.rpartition(":")[2])
+    return plain(requested) == plain(reported)
 
 
 class Adapter(ABC):

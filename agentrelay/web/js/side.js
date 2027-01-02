@@ -108,7 +108,7 @@ export class SidePanel {
   async start(anchor) {
     const c = state.conversation;
     this.composer.saveDraft.flush();
-    await side.fresh({ thread_of: state.id, anchor_id: anchor, model: c.model, project_id: c.project_id, params: { ...c.params } });
+    await side.fresh({ thread_of: state.id, anchor_id: anchor, model: state.model(), project_id: c.project_id, params: { ...c.params } });
     this.show();
   }
 

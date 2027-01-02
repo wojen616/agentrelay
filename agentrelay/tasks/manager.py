@@ -24,7 +24,7 @@ from ..codex import context, isolation, permissions
 from ..codex.client import CodexError
 from ..codex.runner import failure
 from ..i18n import tr
-from ..providers.adapter import Job, Outcome
+from ..providers.adapter import Job, Outcome, same_model
 from .artifacts import Artifacts, find
 from .store import ACTIVE, DONE, RETRYABLE, STOPPED_BY, UNFINISHED, retryable
 
@@ -312,20 +312,20 @@ class Tasks:
         """(dostawca, model, wysiłek, instrukcje roli). Rzuca, gdy wybrany nie umie tego zrobić."""
         adapter = self.adapter_for(provider) if provider else None
         if not adapter and model and ":" in model:
-            adapter, model = self.adapter_for(model.partition(":")[0]), model.partition(":")[2]
-        assigned, instructions = self.service.assignment(role, project_id, adapter.id if adapter else "")
+            adapters = getattr(self.service.app, "adapters", None)
+            adapter = (adapters and adapters.for_model(model)) or self.adapter_for(model.partition(":")[0])
+        assigned, chosen, reasoning, instructions = self.service.assignment(role, project_id, adapter.id if adapter else "")
         adapter = adapter or assigned
         if not adapter.status().ready or not adapter.capabilities().tasks:
             self.service.explain_unavailable(adapter)
         if operation not in adapter.capabilities().modes:
             raise ValueError(tr("task.mode_unsupported", provider=adapter.name, mode=operation))
-        entry = self.service.role_entry(role, project_id)
-        if not model and entry.get("model") and adapter.owns(entry["model"]):
-            model = adapter.model_name(entry["model"])
+        if not model and chosen and adapter.owns(chosen):
+            model = adapter.model_name(chosen)
         if model and ":" in model:
             model = model.partition(":")[2]
         # Domyślne wartości rozstrzygamy teraz: to one trafiają do podglądu, odcisku i specyfikacji.
-        model, effort = adapter.resolve(model, effort or entry.get("effort", ""))
+        model, effort = adapter.resolve(model, effort or reasoning)
         return adapter.id, model, effort, instructions
 
     def reassign(self, tid: str, provider: str, model: str = "") -> None:
@@ -948,6 +948,7 @@ class Tasks:
                       session=lambda sid: self.db.update_chat(chat["id"], thread_id=sid),
                       spawned=lambda pid: self.db.update_task(tid, pid=process_identity(pid)),
                       protect=task["repo"] if task["worktree"] else "", resume_session=resume)
+            log.info("Start zadania %s: provider=%s model=%s effort=%s", tid, adapter.id, job.model, job.effort)
             out, result = Outcome(status="stopped"), {}
             try:
                 while True:
@@ -959,6 +960,9 @@ class Tasks:
             finally:
                 self.db.update_message(reply["id"], text=self._render(self._parse(out.last_text() or out.text)) if out.text else "", thinking=out.thinking,
                                        ops=out.ops, usage=out.usage, status="stopped" if out.status == "streaming" else out.status, error=out.error)
+                if out.model and not same_model(job.model, out.model):
+                    self.db.update_message(reply["id"], model=out.model)
+                    self.service.event("task.message", tid, {"text": tr("roles.actual", requested=job.model or tr("roles.model_default"), actual=out.model)})
                 if out.tokens:
                     self.db.update_chat(chat["id"], tokens=out.tokens)
             error = out.error

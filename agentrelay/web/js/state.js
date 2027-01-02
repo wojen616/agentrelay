@@ -70,14 +70,19 @@ export class Pane {
 
   /** Zmienia ustawienie rozmowy niezależnie od tego, czy już istnieje w bazie. */
   async change(changes) {
-    if (this.id) this.conversation = await this.call("chat.update", { id: this.id, changes });
-    else {
+    const pending = this.pending, id = this.id;
+    if (id) {
+      const updated = await this.call("chat.update", { id, changes });
+      if (id !== this.id) return;
+      this.conversation = updated;
+    } else {
       // Nowy model w jeszcze niezapisanej rozmowie też nie poszerza dostępu.
       if (this.main && !this.isCodex && changes.model && !("access" in (changes.params ?? {}) && changes.params.access !== this.pending.params?.access)) {
         const params = { ...this.pending.params, ...changes.params };
         const access = await call("chat.kept_access", { previous: this.pending.model ?? "", model: changes.model, access: params.access ?? "", project_id: this.pending.project_id ?? null });
         changes = { ...changes, params: access ? { ...params, access } : params };
       }
+      if (pending !== this.pending || this.id) return;
       Object.assign(this.pending, changes);
       if (this.main && "project_id" in changes) { this.rememberPending(); this.emit("moved"); }
     }
@@ -105,7 +110,8 @@ export function setting(key) { return state?.settings[key]; } // deklaracja: pie
 /** Model, którym pójdzie wiadomość, gdy rozmowa nie ma własnego. */
 const consultant = (pane) => state.consultants[pane.projectId?.() ?? ""] ?? state.consultants[""];
 const defaultModel = (pane) => pane.isCodex ? setting("codex.model") || (pane.modelList().find((m) => m.default)?.id ?? "") : consultant(pane)?.model || setting("claude.model");
-export const defaultEffort = (pane) => consultant(pane)?.effort ?? setting("claude.effort");
+export const defaultEffort = (pane) => pane.conversation?.default_effort ??
+  (pane.isCodex ? setting("codex.effort") : consultant(pane)?.effort ?? setting("claude.effort"));
 /** Czy jest czym rozmawiać: plan przez Claude Code albo klucz API. */
 export const ready = () => !!(state.key.present || state.key.plan?.ready || state.consultants[""]?.ready);
 on("consultants", (found) => { state.consultants = found; state.emit("options"); side.emit("options"); emit("codex-changed"); }); // przycisk review zależy od Recenzenta

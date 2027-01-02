@@ -3,7 +3,7 @@ import { tr } from "./i18n.js";
 import { act, debounce, h, number } from "./dom.js";
 import { attachmentCard } from "./chat.js";
 import { on } from "./rpc.js";
-import { change, model, modelInfo, params, projectId, setting, state } from "./state.js";
+import { change, defaultEffort, model, modelInfo, params, projectId, setting, state } from "./state.js";
 import { editProject } from "./projects.js";
 import { usagePanel } from "./usage.js";
 
@@ -42,7 +42,7 @@ export class Context {
     const tokens = h("input", { type: "number", min: 256, max: info.max_output || 128000, step: 256, value: String(p.max_tokens ?? ""), placeholder: String(setting("claude.max_tokens")) });
     tokens.addEventListener("change", act(() => this.setParam("max_tokens", tokens.value ? Math.max(256, Math.min(128000, Number(tokens.value))) : null)));
     return h("section", h("h3", tr("chat.label")), this.modelFields(),
-      info.efforts.length ? this.field(tr("ctx.effort"), select(p.effort ?? "", [["", tr("ctx.default_effort", { name: EFFORT[setting("claude.effort")].split(" —")[0].toLowerCase() })], ...info.efforts.map((e) => [e, EFFORT[e]])], act((v) => this.setParam("effort", v)))) : null,
+      info.efforts.length ? this.field(tr("ctx.effort"), select(p.effort ?? "", [["", tr("ctx.default_effort", { name: EFFORT[defaultEffort(state)]?.split(" —")[0].toLowerCase() || defaultEffort(state) || tr("roles.model_default") })], ...info.efforts.map((e) => [e, EFFORT[e] ?? e])], act((v) => this.setParam("effort", v)))) : null,
       this.field(tr("set.max_tokens"), tokens), this.instructions());
   }
 

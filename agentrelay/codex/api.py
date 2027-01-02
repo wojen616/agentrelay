@@ -67,7 +67,7 @@ def create_chat(app: App, options: dict | None = None) -> dict:
     if mode not in MODES:
         raise ValueError(tr("common.unknown_mode"))
     s = scope(app)
-    return s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"), mode=mode)
+    return new_conversation(s, options)
 
 
 @rpc("codex.pick_folder", gui=True)
@@ -245,7 +245,7 @@ def task(app: App, id: str) -> dict:
     return {**_summary(app, row), "context_changed": bool(row["spec"].get("context_changed")), "attempts": row["attempts"],
             "instructions": row["instructions"], "sent": sent, "context_seen": context_seen, "history": history,
             "current_attempt": row["attempts"] if row["started_at"] else 0, "artifacts": s.tasks.artifacts.list(id), "result": row["result"], "tokens": tokens, "worktree": row["worktree"],
-            "branch": row["branch"], "output": reply and {k: reply[k] for k in ("text", "thinking", "ops", "status")},
+            "branch": row["branch"], "output": reply and {k: reply[k] for k in ("text", "thinking", "ops", "status", "model")},
             "ask": s.tasks.asks[id][0] if id in s.tasks.asks else None}
 
 

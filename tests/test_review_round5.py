@@ -172,7 +172,7 @@ def test_05_a_handoff_of_an_old_task_keeps_the_copy(app, tmp_path, stored):
 def test_05_the_migration_marks_old_tasks_as_isolated(tmp_path, monkeypatch):
     from agentrelay.core.store import Store
     every = db.MIGRATIONS
-    monkeypatch.setattr(db, "MIGRATIONS", every[:-1])
+    monkeypatch.setattr(db, "MIGRATIONS", every[:21])  # schemat sprzed dodania spec.isolation
     old = Store(tmp_path)
     with old.tx() as con:
         con.execute("INSERT INTO tasks(id,title,spec,status,source,priority,created_at) VALUES('t','t',?,'completed','user',0,1)",

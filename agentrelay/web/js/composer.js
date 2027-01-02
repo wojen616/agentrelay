@@ -309,6 +309,9 @@ export class Composer {
     this.sendButton.classList.toggle("stop", running);
     this.sendButton.disabled = !running && (this.sending || this.loading > 0 || (!this.input.value.trim() && !this.attachments.length));
     const project = state.lists.projects.find((p) => p.id === this.pane.projectId());
+    const last = this.pane.messages.findLast((m) => m.role === "assistant" && m.kind === "normal" && m.model);
+    this.modelButton.title = [tr("composer.model_effort"), this.pane.model(), this.effort(),
+      last && last.model !== this.pane.model() && tr("roles.last_answer", { name: last.model })].filter(Boolean).join(" · ");
     this.modelButton.textContent = `${this.pane.modelInfo().name.replace(/^Claude /, "")}${project ? ` · ${project.name}` : ""}`;
   }
 

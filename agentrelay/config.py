@@ -217,6 +217,10 @@ class Config:
             else:
                 log.warning("Pomijam niepoprawne ustawienie %s", key)
 
+    def is_set(self, key: str) -> bool:
+        with self._lock:
+            return key in self._values
+
     def __getitem__(self, key: str) -> Any:
         default = SPEC[key][0]
         with self._lock:

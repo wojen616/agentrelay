@@ -41,6 +41,8 @@ class CodexService:
         self.info: dict[str, Any] = {"installed": False, "path": "", "version": "", "auth": "unknown", "method": "", "app_server": False,
                                      "resume": False, "missing": [], "problem": "", "bad_path": False, "checked": False}
         self.models: list[dict] = []
+        self._models_generation = 0
+        self._detection = 0
         self.usage_data = usage.empty()
         self.account: dict = {}
         self.warnings = usage.Warnings()
@@ -89,14 +91,15 @@ class CodexService:
         return self.adapter
 
     def assignment(self, role: str, project_id: str | None, provider: str) -> tuple:
-        """(adapter, instrukcje) dla roli; bez menedżera ról (testy modułu) pracuje Codex."""
+        """Jedna migawka roli dla zadania, także przy jednorazowym wyborze dostawcy."""
         roles = getattr(self.app, "roles", None)
         if roles is None:
-            return self.adapter, ""
-        instructions = roles.entry(role, project_id)["instructions"]
+            return self.adapter, "", "", ""
         if provider:
-            return self.adapter_for(provider), instructions
-        return roles.resolve(role, project_id, capability="tasks").adapter, instructions
+            entry = roles.entry(role, project_id, provider)
+            return self.adapter_for(provider), entry["model"], entry["effort"], entry["instructions"]
+        found = roles.resolve(role, project_id, capability="tasks")
+        return found.adapter, found.model, found.effort, found.instructions
 
     def role_entry(self, role: str, project_id: str | None) -> dict:
         roles = getattr(self.app, "roles", None)
@@ -138,13 +141,22 @@ class CodexService:
 
     async def redetect(self) -> None:
         """Wyłączony moduł niczego nie uruchamia, nawet `codex --version`."""
+        self._models_generation += 1
+        self._detection += 1
+        ticket = self._detection
         if not self.config["codex.enabled"]:
             await self.client.close()
+            if ticket != self._detection:
+                return
             self.models, self.usage_data = [], usage.empty()
         else:
             info = await asyncio.to_thread(detect.detect, self.config["codex.path"], self.config["codex.autodetect"])
+            if ticket != self._detection:
+                return
             if info["path"] != self.info["path"]:
                 await self.client.close()
+                if ticket != self._detection:
+                    return
             self.info = {**info, "checked": True}
             if self.active_module:
                 await self.refresh_models()
@@ -185,15 +197,21 @@ class CodexService:
 
     # ---- modele i limity ------------------------------------------------------
     async def refresh_models(self) -> None:
+        self._models_generation += 1
+        generation = self._models_generation
         try:
             data = (await self.client.request("model/list", {}))["data"]
         except (CodexError, KeyError) as exc:
             log.info("Lista modeli Codexa niedostępna (%s)", type(exc).__name__)
             return
-        self.models = [{"id": m["model"], "name": m.get("displayName") or m["model"], "default": m.get("isDefault", False),
-                        "efforts": [e["reasoningEffort"] for e in m.get("supportedReasoningEfforts") or []],
-                        "default_effort": m.get("defaultReasoningEffort") or "", "images": "image" in (m.get("inputModalities") or [])}
-                       for m in data if not m.get("hidden")]
+        if generation != self._models_generation:
+            return
+        models = [{"id": m["model"], "name": m.get("displayName") or m["model"], "default": m.get("isDefault", False),
+                   "efforts": [e["reasoningEffort"] for e in m.get("supportedReasoningEfforts") or []],
+                   "default_effort": m.get("defaultReasoningEffort") or "", "images": "image" in (m.get("inputModalities") or [])}
+                  for m in data if not m.get("hidden")]
+        if models:
+            self.models = models
 
     async def refresh_usage(self) -> None:
         if not self.active_module:

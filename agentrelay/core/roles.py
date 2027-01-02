@@ -22,7 +22,17 @@ NAME = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 
 
 def valid_entry(value: Any) -> bool:
-    return isinstance(value, dict) and set(value) <= set(FIELDS) and all(isinstance(v, str) and len(v) <= (20_000 if k == "instructions" else 120) for k, v in value.items())
+    # Starsze profile mają model i effort bezpośrednio w roli.
+    if not isinstance(value, dict) or set(value) - {*FIELDS, "by_provider", "last_provider", "auto"}:
+        return False
+    choices = value.get("by_provider", {})
+    return (isinstance(value.get("auto", False), bool) and isinstance(choices, dict)
+            and all(isinstance(k, str) and 0 < len(k) <= 120 and isinstance(options, dict)
+                    and set(options) <= {"model", "effort"}
+                    and all(isinstance(v, str) and len(v) <= 120 for v in options.values())
+                    for k, options in choices.items())
+            and all(isinstance(v, str) and len(v) <= (20_000 if k == "instructions" else 120)
+                    for k, v in value.items() if k not in ("by_provider", "auto")))
 
 
 def valid_roles(value: Any) -> bool:
@@ -65,16 +75,40 @@ class Roles:
         if role not in self.ids():
             raise ValueError(tr("role.unknown", role=role))
 
-    def entry(self, role: str, project_id: str | None = None) -> dict:
-        """Ustawienie roli: projekt nadpisuje globalne w tych polach, które sam ustala."""
+    def _preferences(self, raw: dict) -> dict:
+        """Stary format przeliczamy w pamięci. Zapis dopiero przy edycji tej roli."""
+        prefs = dict(raw)
+        model = prefs.pop("model", "")
+        if model and not prefs.get("provider"):
+            owner = self.adapters.for_model(model)
+            prefs["provider"] = owner.id if owner else model.partition(":")[0] if ":" in model else "claude"
+        if provider := prefs.get("provider"):
+            if model or "effort" in prefs:
+                prefs["by_provider"] = {**prefs.get("by_provider", {}),
+                                        provider: {"model": model, "effort": prefs.pop("effort", "")}}
+        return prefs
+
+    def _scope(self, role: str, project_id: str | None) -> dict:
         self.check(role)
-        entry = {f: "" for f in FIELDS} | self.config["roles"].get(role, {})
-        if project_id:
-            own = self.project_roles(project_id).get(role, {})
-            if own.get("provider") or own.get("model"):
-                entry |= {"provider": own.get("provider", ""), "model": own.get("model", "")}
-            entry |= {k: v for k, v in own.items() if v and k in ("effort", "instructions")}
-        return entry
+        general = self._preferences(self.config["roles"].get(role, {}))
+        if not project_id:
+            return general
+        own = self._preferences(self.project_roles(project_id).get(role, {}))
+        if not own.get("provider") and not own.get("auto"):
+            return {**general, **{k: own[k] for k in ("instructions", "effort") if own.get(k)}, "inherited": True}
+        return {**own, "instructions": own.get("instructions") or general.get("instructions", ""),
+                "by_provider": {**general.get("by_provider", {}), **own.get("by_provider", {})}}
+
+    def entry(self, role: str, project_id: str | None = None, provider: str = "") -> dict:
+        """Jawne przypisanie oraz opcje dla wskazanego dostawcy (również przy jednorazowym zleceniu)."""
+        return self._entry(self._scope(role, project_id), provider)
+
+    @staticmethod
+    def _entry(prefs: dict, provider: str = "") -> dict:
+        selected = prefs.get("provider", "")
+        options = prefs.get("by_provider", {}).get(provider or selected, {})
+        return {"provider": selected, "model": options.get("model", ""),
+                "effort": prefs.get("effort") or options.get("effort", ""), "instructions": prefs.get("instructions", "")}
 
     def _auto(self, role: str, capability: str, author: str | None) -> Adapter | None:
         ready = self.adapters.ready(capability)
@@ -86,9 +120,8 @@ class Roles:
 
     def resolve(self, role: str, project_id: str | None = None, author: str | None = None, capability: str = "chat") -> Assignment:
         """Kto teraz pełni rolę. `capability="tasks"`: potrzebny wykonawca zadań w tle."""
-        entry = self.entry(role, project_id)
-        model = entry["model"]
-        wanted = entry["provider"] or (model and (a := self.adapters.for_model(model)) and a.id) or ""
+        prefs = self._scope(role, project_id)
+        wanted = prefs.get("provider", "")
         if wanted:
             if wanted not in self.adapters:
                 raise ValueError(tr("role.no_provider", provider=wanted))
@@ -100,20 +133,87 @@ class Roles:
             adapter = self._auto(role, capability, author)
             if not adapter:
                 raise ValueError(tr("role.nobody", role=self.label(role)))
+        entry = self._entry(prefs, adapter.id)
+        model = entry["model"]
         if model and not adapter.owns(model):
             model = ""
         return Assignment(role, adapter, model, entry["effort"], entry["instructions"], BUILTIN.get(role, "read"), bool(wanted))
 
+    def consultant_model(self, project_id: str | None = None) -> str:
+        """Pełny identyfikator dla nowej rozmowy. Brak na liście nie unieważnia wyboru."""
+        from ..config import DEFAULT_MODEL
+
+        claude = self.config["claude.model"]
+        own = self.adapters["claude"] if "claude" in self.adapters else None
+        if own and not own.owns(claude):
+            claude = DEFAULT_MODEL
+        prefs = self._scope("consultant", project_id)
+        wanted = prefs.get("provider", "")
+        if own and (wanted == "claude" or not wanted and (own.status().ready or not getattr(own, "checked", lambda: True)())):
+            model = self._entry(prefs, "claude")["model"]
+            return model if model and own.owns(model) else claude
+        try:
+            found = self.resolve("consultant", project_id)
+        except ValueError:
+            if wanted:
+                raise
+            return claude
+        if found.model:
+            return found.model
+        if found.adapter.id == "codex" and self.config["codex.model"]:
+            return f"codex:{self.config['codex.model']}"
+        models = found.adapter.models()
+        if not models:
+            raise ValueError(tr("role.not_ready", role=self.label("consultant"), provider=found.adapter.name, detail=""))
+        return next((m for m in models if m.get("default")), models[0])["id"]
+
     # ---- zmiany --------------------------------------------------------------
-    def set(self, role: str, values: dict) -> None:
+    def updated(self, role: str, raw: dict, values: dict, project_id: str | None = None) -> dict:
         self.check(role)
-        roles = dict(self.config["roles"])
-        entry = {**roles.get(role, {}), **values}
-        if "provider" in values and "model" not in values:  # model należał do poprzedniego dostawcy
-            entry["model"] = ""
-        if entry.get("provider") and entry["provider"] not in self.adapters:
-            raise ValueError(tr("role.no_provider", provider=entry["provider"]))
-        roles[role] = {k: v for k, v in entry.items() if v}
+        if not valid_entry(values) or set(values) - set(FIELDS):
+            raise ValueError(tr("api.bad_args"))
+        prefs = self._preferences(raw)
+        if "instructions" in values:
+            prefs["instructions"] = values["instructions"]
+        if "provider" in values:
+            previous = prefs.pop("provider", "")
+            provider = values["provider"]
+            if provider:
+                if provider not in self.adapters:
+                    raise ValueError(tr("role.no_provider", provider=provider))
+                prefs["provider"] = provider
+                prefs.pop("auto", None)
+                prefs.pop("last_provider", None)
+                if legacy_effort := prefs.pop("effort", ""):
+                    options = prefs.setdefault("by_provider", {})
+                    options.setdefault(provider, {"effort": legacy_effort})
+            else:
+                if previous:
+                    prefs["last_provider"] = previous
+                prefs["auto"] = True  # także w projekcie, niezależnie od ustawienia globalnego
+        if "model" in values or "effort" in values:
+            provider = prefs.get("provider")
+            model = values.get("model", "")
+            if not provider and model and (owner := self.adapters.for_model(model)):
+                provider = prefs["provider"] = owner.id
+                prefs.pop("auto", None)
+            if provider:
+                if provider not in self.adapters:
+                    raise ValueError(tr("role.no_provider", provider=provider))
+                if model and not self.adapters[provider].owns(model):
+                    raise ValueError(tr("api.bad_args"))
+                choices = dict(prefs.get("by_provider", {}))
+                previous = self.entry(role, None, provider) if project_id else {}
+                options = choices.get(provider, previous)
+                choices[provider] = {k: values.get(k, options.get(k, "")) for k in ("model", "effort")}
+                prefs["by_provider"] = choices
+            elif "effort" in values:
+                prefs["effort"] = values["effort"]
+        return {k: v for k, v in prefs.items() if v}
+
+    def set(self, role: str, values: dict) -> None:
+        roles = self.config["roles"]
+        roles[role] = self.updated(role, roles.get(role, {}), values)
         self.config.update({"roles": roles, "roles.profile": ""})
 
     def swapped(self, first: str, second: str, project_id: str | None = None) -> dict[str, dict]:
@@ -121,8 +221,8 @@ class Roles:
         def actual(role: str) -> dict:
             entry = self.entry(role, project_id)
             if not entry["provider"]:
-                chosen = self.resolve(role, project_id)
-                entry |= {"provider": chosen.adapter.id}
+                chosen = self.resolve(role, project_id, capability="tasks" if role == "worker" else "chat")
+                entry = {"provider": chosen.adapter.id, "model": chosen.model, "effort": chosen.effort}
             return {k: entry[k] for k in ("provider", "model", "effort")}
 
         a, b = actual(first), actual(second)
@@ -130,16 +230,15 @@ class Roles:
 
     def swap(self, first: str = "consultant", second: str = "worker") -> None:
         """Zamienia wykonawców (dostawcę, model i wysiłek); instrukcje zostają przy rolach."""
+        roles = self.config["roles"]
         for role, values in self.swapped(first, second).items():
-            self.set(role, values)
+            roles[role] = self.updated(role, roles.get(role, {}), values)
+        self.config.update({"roles": roles, "roles.profile": ""})
 
     def assign_all(self, provider: str) -> None:
-        roles = dict(self.config["roles"])
-        if provider and provider not in self.adapters:
-            raise ValueError(tr("role.no_provider", provider=provider))
+        roles = self.config["roles"]
         for role in self.ids():
-            entry = {k: v for k, v in roles.get(role, {}).items() if k == "instructions"}
-            roles[role] = {**entry, **({"provider": provider} if provider else {})}
+            roles[role] = self.updated(role, roles.get(role, {}), {"provider": provider})
         self.config.update({"roles": roles, "roles.profile": ""})
 
     def add_custom(self, role: str, name: str) -> None:
@@ -171,10 +270,18 @@ class Roles:
         for role in self.ids():
             entry = self.entry(role, project_id)
             try:
-                found = self.resolve(role, project_id)
-                resolved, problem = {"provider": found.adapter.id, "model": found.model}, ""
+                tasks = role in ("worker", "reviewer")
+                found = self.resolve(role, project_id, capability="tasks" if tasks else "chat")
+                model, effort = found.model, found.effort
+                if tasks:
+                    model, effort = found.adapter.resolve(found.adapter.model_name(model), effort)
+                elif role == "consultant":
+                    model = self.consultant_model(project_id)
+                resolved, problem = {"provider": found.adapter.id, "model": model, "effort": effort}, ""
             except ValueError as exc:
                 resolved, problem = None, str(exc)
-            rows.append({"id": role, "label": self.label(role), "custom": role not in BUILTIN, "mode": BUILTIN.get(role, "read"),
+            prefs = self._scope(role, project_id)
+            rows.append({"inherited": bool(prefs.get("inherited")), "last_provider": prefs.get("last_provider", ""),
+                         "id": role, "label": self.label(role), "custom": role not in BUILTIN, "mode": BUILTIN.get(role, "read"),
                          **entry, "resolved": resolved, "problem": problem})
         return {"roles": rows, "profiles": sorted(self.config["profiles"]), "profile": self.config["roles.profile"]}
