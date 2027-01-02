@@ -236,7 +236,7 @@ def task(app: App, id: str) -> dict:
     tokens = s.db.chat(row["chat_id"])["tokens"] if row["chat_id"] else None
     # Dopóki zadanie nie ruszyło, pokazujemy treść, jaka poszłaby teraz, a nie tę z chwili zlecenia.
     live = row["status"] in ("queued", "paused", "rate_limited") or row["status"] == "approval" and id not in s.tasks.asks
-    sent, context_seen = s.tasks.shown(row) if live else (row["sent"], "")
+    sent, context_seen = s.tasks.shown(row, approved=row["status"] != "approval") if live else (row["sent"], "")
     history = s.tasks.history(row)
     return {**_summary(app, row), "context_changed": bool(row["spec"].get("context_changed")), "attempts": row["attempts"],
             "instructions": row["instructions"], "sent": sent, "context_seen": context_seen, "history": history,
@@ -288,6 +288,8 @@ def handover_context(app: App, id: str, message: str = "") -> str:
     store.conversation(id)
     if message and store.message(message)["conversation_id"] != id:
         raise ValueError(tr("common.bad_message"))
+    if app.config["tasks.context"] == "minimal":  # „tylko treść zadania”: rozmowa nie wychodzi poza okno
+        return ""
     return app.codex.work.brief(id, message or None)
 
 
@@ -306,13 +308,14 @@ def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder
     """
     if module not in ("claude", "codex"):
         raise ValueError(tr("api.bad_args"))
-    chosen = app.desktop.take_paths(folder)[0] if folder else ""
+    chosen = app.desktop.peek_path(folder) if folder else ""  # po błędzie walidacji ten sam wybór zostaje ważny
     spec, conversation_id = _order(app, spec, source_chat, conversation_id, project_id, chosen)
     chat = app.codex.work.conversation(source_chat)
     new = None
     if from_chat and not chat and not conversation_id:  # najpierw odbiorca wyniku, potem zlecenie
         # Rozmowa powstaje z tym, co wybrano w edytorze, tak samo jak przy pierwszej wiadomości.
-        new = conversation_id = new_conversation(Scope(app, module), {**(options or {}), "project_id": project_id})["id"]
+        # Konsultacja i szkic panelu przechodzą do rozmowy dopiero, gdy zadanie naprawdę powstało.
+        new = conversation_id = new_conversation(Scope(app, module), {**(options or {}), "project_id": project_id}, adopt=False)["id"]
     try:
         row = app.codex.tasks.create(title, spec, "user", priority, conversation_id, project_id=project_id, role=role,
                                      provider=provider, model=model, effort=effort, answer_to=answer_to, card=True if from_chat else None,
@@ -321,7 +324,11 @@ def task_create(app: App, spec: dict, title: str = "", priority: int = 0, folder
         if new:
             app.store.delete_conversation(new)
         raise
+    if folder:
+        app.desktop.take_paths(folder)
     if new:
+        if module == "claude":
+            app.store.adopt_consultation(new)
         app.emit("lists", {}, "codex" if module == "codex" else "")
     return _summary(app, row)
 
@@ -452,8 +459,9 @@ def review_message(app: App, conversation: str, message: str) -> dict:
     cwd = app.store.project(project_id)["folder"] if project_id else app.config["codex.workdir"]
     spec = {"goal": tr("codex.review_goal"), "kind": "review", "operation": "read", "context": context.clip(m["text"], 40_000),
             "cwd": cwd if cwd and Path(cwd).is_dir() else ""}
+    reviewer = app.codex.reviews.reviewer(project_id, app.codex.reviews.author_of(conversation, message))[0]
     return _summary(app, app.codex.tasks.create(tr("codex.review_title"), spec, "user", 0, conversation, project_id=project_id,
-                                                role="reviewer"))
+                                                role="reviewer", provider=reviewer.id))
 
 
 @rpc("codex.show_task", gui=True)

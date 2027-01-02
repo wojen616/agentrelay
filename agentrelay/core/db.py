@@ -267,6 +267,10 @@ CREATE TABLE task_attempts(task_id TEXT NOT NULL, attempt INTEGER NOT NULL, stat
                            started_at REAL, finished_at REAL, PRIMARY KEY(task_id, attempt)) WITHOUT ROWID;
 -- Wątki należą do projektu swojej rozmowy; dawne przeniesienia zostawiały je w poprzednim.
 UPDATE conversations SET project_id=(SELECT p.project_id FROM conversations p WHERE p.id=conversations.thread_of) WHERE thread_of IS NOT NULL;
+""", """
+-- Raporty czekające, aż rozmowa skończy odpowiadać: przeżywają zamknięcie i kolejne próby zadania.
+CREATE TABLE outbox(key TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                    task_id TEXT NOT NULL, body TEXT NOT NULL, at REAL NOT NULL);
 """
 ]
 

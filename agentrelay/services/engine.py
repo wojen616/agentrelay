@@ -100,6 +100,7 @@ class Engine:
         self.reports: dict[str, list[tuple[str, str, str]]] = {}  # (wątek, treść, rodzaj) czekające, aż główny czat skończy
         self._posting = threading.RLock()  # wynik wątku nie może wejść w środek rozpoczynanej tury
         self.levels: dict[str, str] = {}  # rozmowa → uprawnienia trwającej odpowiedzi, ustalone na jej starcie
+        self.places: dict[str, tuple] = {}  # rozmowa → (projekt, jego folder) z początku trwającej odpowiedzi
         self.on_report_failed: Callable[[], None] | None = None  # raport został w kolejce: ktoś musi spróbować ponownie
         self.closing = False  # przerwanie przy zamykaniu to nie decyzja użytkownika
         self._watch: Any = None  # pilnowanie godzin wznowienia
@@ -176,6 +177,34 @@ class Engine:
             return preferred
         return next((m for m in models if m.get("default")), models[0])["id"]
 
+    def kept_access(self, previous: str, model: str, access: str) -> str:
+        """Tryb rozmowy po zmianie modelu: gdy nowy dostawca mógłby przy nim więcej niż poprzedni, zostaje dawny poziom."""
+        try:
+            old, new = self.provider_id(previous), self.provider_id(model)
+        except ValueError:
+            return access
+        if old == new:
+            return access
+        had = permissions.reach(old, access, self.config["tools.mode"])
+        gets = permissions.reach(new, access, self.config["tools.mode"])
+        return had if permissions.lower(had, gets) != gets else access
+
+    def _hold_access(self, cid: str, model: str) -> None:
+        """Model mógł się zmienić bez udziału rozmowy (role, domyślny): porównujemy z ostatnią odpowiedzią."""
+        conv = self.store.conversation(cid)
+        params = conv["params"]
+        previous = next((m["model"] for m in reversed(self.store.thread(cid))
+                         if m["role"] == "assistant" and m["kind"] == "normal" and m["model"] and m["status"] != "streaming"), "")
+        try:
+            if not previous or params.get("access_for") == self.provider_id(model):
+                return
+        except ValueError:
+            return
+        access = self.kept_access(previous, model, params.get("access", ""))
+        if access != params.get("access", ""):
+            self.store.update_conversation(cid, {"params": {**params, "access": access}})
+            self.emit("conversation", self.store.conversation(cid))
+
     def effort_for(self, conv: dict, model: str) -> str:
         """Rozmowa, potem rola w projekcie, rola ogólna, na końcu ustawienie dostawcy."""
         if own := conv["params"].get("effort"):
@@ -191,6 +220,11 @@ class Engine:
         if not self.roles or conv["thread_of"]:
             return ""
         return self.roles.entry("consultant", conv["project_id"])["instructions"]
+
+    def place(self, cid: str) -> tuple[str | None, str]:
+        """Gdzie pracuje ta rozmowa: projekt i jego folder."""
+        project_id = self.store.conversation(cid)["project_id"]
+        return project_id, self.store.project(project_id)["folder"] if project_id else ""
 
     def provider_id(self, model: str) -> str:
         return provider_for(model)
@@ -640,6 +674,7 @@ class Engine:
         if reply["status"] == "done" and not reply["error"]:  # po zatrzymaniu lub błędzie kolejka czeka na użytkownika
             self._delegate(cid, mid, tasks)
             self._report(cid, reply)
+        self.places.pop(cid, None)
         self._post_reports(cid)
         if reply["status"] == "done" and not reply["error"] or rushed and not self.closing:
             self.dispatch(cid)
@@ -734,6 +769,8 @@ class Engine:
                         new = not key or con.execute("INSERT OR IGNORE INTO deliveries(key,at) VALUES(?,?)", (key[0], time.time())).rowcount
                         if new:
                             self.store.add_message(cid, "assistant", body, self.store.conversation(cid)["leaf_id"], kind=kind, ref=thread)
+                        if key:
+                            con.execute("DELETE FROM outbox WHERE key=?", (key[0],))
                         if self.on_report:
                             self.on_report(thread, kind)
                 except Exception:  # raport zostaje w kolejce; usuwamy go dopiero po zatwierdzonym zapisie
@@ -838,6 +875,8 @@ class Engine:
         tick = asyncio.create_task(ticker())
         try:
             pid = self.provider_id(model)
+            if not self.store.conversation(cid)["params"].get("access"):
+                self._hold_access(cid, model)
             if pid == "anthropic":
                 await asyncio.to_thread(self.vault.get, pid)  # ewentualne okno odblokowania nie może wstrzymać pętli
             for attempt in range(2):
@@ -854,6 +893,7 @@ class Engine:
                 reached = permissions.reach(pid, request.access, self.config["tools.mode"])
                 level = permissions.lower(level, reached) if level else reached  # ponowienie i wznowienie niczego nie poszerzają
                 self.levels[cid] = level
+                self.places.setdefault(cid, self.place(cid))
                 request.approve = lambda tool, args, access=request.access: self._approve(cid, mid, tool, args, access)
                 if pid == "plan" and self.app_tools:
                     request.mcp = self.app_tools(cid, lambda tool, detail, always=None: self._ask(cid, mid, tool, detail, always))

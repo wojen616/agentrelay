@@ -26,8 +26,14 @@ export class CodexComposer extends Composer {
     this.carriedChip = h("button.button.small.carried", { type: "button", title: tr("codex.drop_context"),
       onclick: () => { this.carried.delete(this.key); this.dropped.add(this.key); this.drawButtons(); } }, h("span", tr("codex.with_context")), icon("close"));
     this.workerBar = h("div.worker-bar", this.kind, this.operation, h("button.button.small", { type: "button",
-      onclick: act(async () => taskForm({ goal: this.input.value, context: await this.context(), operation: this.operation.value, kind: this.kind.value,
-        project_id: this.pane.projectId(), source_chat: this.pane.id, folder: this.folder(), attachments: this.attachments.map((a) => a.id) })) }, tr("codex.details")),
+      onclick: act(async () => {
+        const key = this.key;
+        // Zlecenie z edytora także z formularza: powstaje w rozmowie (w razie potrzeby nowej) i tam wraca wynik.
+        taskForm({ goal: this.input.value, context: await this.context(), operation: this.operation.value, kind: this.kind.value,
+          project_id: this.pane.projectId(), source_chat: this.pane.id, folder: this.folder(), attachments: this.attachments.map((a) => a.id),
+          from_chat: true, options: this.pane.id ? null : this.pane.pending, answer_to: this.answers.get(key) ?? null,
+          done: async (task) => { this.forget(key); await this.delegated(task); emit("show-card", task.id); } });
+      }) }, tr("codex.details")),
       this.carriedChip);
     // Stan zadania tej rozmowy widać w każdym trybie, także przy zwiniętym edytorze.
     this.runState = h("button.run-state", { type: "button", hidden: true, onclick: () => emit("show-card", this.running().id) });
@@ -72,9 +78,10 @@ export class CodexComposer extends Composer {
   setTasks(tasks) { this.tasks = tasks; this.drawButtons(); }
 
   async context() {
+    // „Tylko treść zadania”: rozmowy nie dołączamy sami, także tej przeniesionej z Chat.
+    if (setting("tasks.context") === "minimal") return "";
     if (this.carried.has(this.key)) return this.carried.get(this.key);
-    // „Tylko treść zadania”: rozmowy nie dołączamy sami; przeniesienie z Chat to osobny, jawny wybór.
-    if (this.dropped.has(this.key) || !this.pane.id || setting("tasks.context") === "minimal") return "";
+    if (this.dropped.has(this.key) || !this.pane.id) return "";
     return call("codex.handover_context", { id: this.pane.id });
   }
 
@@ -147,7 +154,7 @@ export class CodexComposer extends Composer {
       if (this.operation.value !== "read" && !this.folder() && !await this.pickFolder()) return toast(tr("codex.needs_folder"), "error");
       await this.ensure(); // zadanie zostaje w rozmowie jako karta, więc rozmowa musi istnieć
       const key = this.key;
-      const spec = { goal, operation: this.operation.value, kind: this.kind.value, context: await this.context(), attachments: this.attachments.map((a) => a.id) };
+      const spec = { goal, operation: this.operation.value, kind: this.kind.value, brief: await this.context(), attachments: this.attachments.map((a) => a.id) };
       const task = await call("codex.task_create", { spec, project_id: this.pane.projectId() ?? null, folder: "", source_chat: this.pane.id, answer_to: this.answers.get(key) ?? null });
       this.forget(key);
       if (this.key === key) { this.fill("", []); this.saveDraft(); }
@@ -177,7 +184,7 @@ export class CodexComposer extends Composer {
       this.runState.title = task.title;
     }
     this.workerBar.hidden = !this.worker;
-    this.carriedChip.hidden = this.carried.has(this.key) ? !this.carried.get(this.key) : this.dropped.has(this.key) || !this.pane.messages.length || setting("tasks.context") === "minimal";
+    this.carriedChip.hidden = setting("tasks.context") === "minimal" || (this.carried.has(this.key) ? !this.carried.get(this.key) : this.dropped.has(this.key) || !this.pane.messages.length);
     this.input.placeholder = tr(`codex.placeholder_${this.worker && task ? "worker_next" : mode}`);
     const cwd = this.folder();
     this.folderButton.replaceChildren(icon("folder"), h("span", cwd ? cwd.split("/").pop() : tr("codex.folder")));

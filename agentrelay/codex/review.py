@@ -160,7 +160,7 @@ class Reviews:
         """Migawki robimy, gdy jest komu je sprawdzić; recenzentem nie musi być Codex."""
         if self.service.config["codex.enabled"] and self.service.info["installed"]:
             return True
-        return self.describe(self.store.conversation(cid)["project_id"])["ready"]
+        return self.describe(self.store.conversation(cid)["project_id"], self.author_of(cid))["ready"]
 
     def before(self, cid: str, mid: str, folder: str) -> None:
         """Przed turą Claude z dostępem do plików. Nigdy nie przerywa odpowiedzi."""
@@ -219,7 +219,8 @@ class Reviews:
             tracked = any(s["before"] for s in segments)
         if any(i["status"] == "running" for i in items):
             target = None
-        return {"items": items, "target": target, "tracked": tracked}
+        author = self.author_of(cid, target) if target else ""
+        return {"items": items, "target": target, "tracked": tracked, "author": author}
 
     def _public(self, row: dict) -> dict:
         return {k: row[k] for k in ("id", "message_id", "status", "stage", "report", "raw", "error", "scope", "sent", "model", "created_at", "seen")}
@@ -283,13 +284,27 @@ class Reviews:
             self._emit(row["conversation_id"])
 
     # ---- zlecanie ---------------------------------------------------------------
-    def reviewer(self, project_id: str | None = None) -> tuple:
-        """(adapter, model, wysiłek, instrukcje roli). Bez przypisania recenzentem jest ktoś inny niż Claude, autor pracy."""
+    def author_of(self, cid: str, mid: str | None = None) -> str:
+        """Dostawca, który napisał ocenianą odpowiedź (bez `mid`: ostatnią w rozmowie)."""
+        if mid:
+            model = self.store.message(mid)["model"]
+        else:
+            model = next((m["model"] for m in reversed(self.store.thread(cid)) if m["role"] == "assistant" and m["kind"] == "normal" and m["model"]), "")
+        adapters = getattr(self.service.app, "adapters", None)
+        found = adapters.for_model(model) if adapters and model else None
+        return found.id if found else "claude"
+
+    def author_name(self, author: str) -> str:
+        adapters = getattr(self.service.app, "adapters", None)
+        return adapters[author].name if adapters and author in adapters else "Claude"
+
+    def reviewer(self, project_id: str | None = None, author: str = "claude") -> tuple:
+        """(adapter, model, wysiłek, instrukcje roli). Bez przypisania recenzentem jest ktoś inny niż `author` pracy."""
         config, roles = self.service.config, getattr(self.service.app, "roles", None)
         if roles is None:
             self.service.require_active()
             return self.service.adapter, config["codex.model"], config["codex.effort"], ""
-        found = roles.resolve("reviewer", project_id, author="claude", capability="tasks")
+        found = roles.resolve("reviewer", project_id, author=author, capability="tasks")
         model = found.adapter.model_name(found.model) if found.model else ""
         effort = found.effort
         if found.adapter.id == "codex":
@@ -297,10 +312,10 @@ class Reviews:
             model, effort = model or config["codex.model"], effort or config["codex.effort"]
         return found.adapter, model, effort, found.instructions
 
-    def describe(self, project_id: str | None = None) -> dict:
+    def describe(self, project_id: str | None = None, author: str = "claude") -> dict:
         """Dla przycisku review: kto sprawdzi i czy teraz może."""
         try:
-            adapter = self.reviewer(project_id)[0]
+            adapter = self.reviewer(project_id, author)[0]
         except (ValueError, KeyError) as exc:
             return {"ready": False, "name": "", "problem": str(exc)}
         return {"ready": True, "name": adapter.name, "problem": ""}
@@ -311,7 +326,7 @@ class Reviews:
             raise ValueError(tr("common.bad_message"))
         if cid in self.service.app.engine.active():
             raise ValueError(tr("review.claude_busy"))
-        chosen = self.reviewer(conv["project_id"])
+        chosen = self.reviewer(conv["project_id"], self.author_of(cid, mid))
         with self._lock:
             if running := self.store._one("SELECT id FROM reviews WHERE conversation_id=? AND status='running'", cid):
                 return running["id"]
@@ -400,7 +415,7 @@ class Reviews:
             prompt, root, scope, now = await asyncio.to_thread(self._prepare, rid)
             self._update(rid, prompt=prompt, scope=scope)
             config = self.service.config
-            adapter, model, effort, instructions = self.chosen.get(rid) or self.reviewer()
+            adapter, model, effort, instructions = self.chosen.get(rid) or self.reviewer(author=self.author_of(cid, row["message_id"]))
             developer = "\n\n".join(p for p in (DEVELOPER, instructions) if p)
             shown = [""]
 
@@ -565,10 +580,11 @@ class Reviews:
 
     def prompt(self, cid: str, row: dict, found: dict) -> str:
         conv = self.store.conversation(cid)
+        who = self.author_name(self.author_of(cid, row["message_id"]))
         branch = self.store.thread(cid, row["message_id"])
         users = lambda rows: [m for m in rows if m["role"] == "user" and m["kind"] == "normal"]
         mine = users(branch)
-        parts = ["# Niezależne code review pracy asystenta Claude", SCOPE,
+        parts = [f"# Niezależne code review pracy asystenta {who}", SCOPE,
                  f"Odpowiadaj po {'polsku' if language() == 'pl' else 'angielsku'}."]
         talk: list[str] = []
         if conv["thread_of"]:
@@ -586,8 +602,8 @@ class Reviews:
         last = replies[-1]["id"] if replies else None
         first = mine[0]["id"] if mine else None
         for m in [m for m in branch if m["id"] not in (first, last) and m["kind"] != "continue" and m["text"].strip()][-24:]:
-            who = "Użytkownik" if m["role"] == "user" else "Claude"
-            talk.append(f"**{who}:** {clip(m['text'], 4000 if m['role'] == 'user' else 1500)}")
+            speaker = "Użytkownik" if m["role"] == "user" else who
+            talk.append(f"**{speaker}:** {clip(m['text'], 4000 if m['role'] == 'user' else 1500)}")
         if talk:
             parts.append("## Ustalenia z rozmowy (od najstarszych)\n" + clip("\n\n".join(talk), 40_000))
         if conv["project_id"]:
@@ -596,17 +612,17 @@ class Reviews:
                 if value := project[key].strip():
                     parts.append(f"## {label}\n{clip(value, context.LIMIT)}")
         if replies:
-            parts.append(f"## Podsumowanie pracy od Claude (ostatnia odpowiedź; to jego deklaracje, sprawdź je)\n{clip(replies[-1]['text'], 10_000)}")
+            parts.append(f"## Podsumowanie pracy od {who} (ostatnia odpowiedź; to jego deklaracje, sprawdź je)\n{clip(replies[-1]['text'], 10_000)}")
         if found["actions"]:
-            parts.append("## Działania Claude (bez wyników)\n" + "\n".join(f"- {a}" for a in found["actions"]))
-        parts.append(self._changes_text(found))
+            parts.append(f"## Działania {who} (bez wyników)\n" + "\n".join(f"- {a}" for a in found["actions"]))
+        parts.append(self._changes_text(found, who))
         previous = self.store._all("SELECT id FROM reviews WHERE conversation_id=? AND status='done' AND id!=? ORDER BY created_at DESC LIMIT 1", cid, row["id"])
         if previous:
             old = self._row(previous[0]["id"])
             sent = old["sent"] or []
             if old["report"]:
                 lines = [f"- [{f['priority']}] {f['title']} ({f['location']}): {clip(f['description'], 600)}"
-                         + (" — **przekazana Claude do poprawy**" if i in sent else " — użytkownik nie zlecił poprawy")
+                         + (f" — **przekazana {who} do poprawy**" if i in sent else " — użytkownik nie zlecił poprawy")
                          for i, f in enumerate(old["report"]["findings"])]
                 if lines:
                     parts.append("## Uwagi z poprzedniego review\nSprawdź, czy przekazane do poprawy są naprawione i czy poprawki niczego nie zepsuły. "
@@ -616,7 +632,7 @@ class Reviews:
         return "\n\n".join(parts)
 
     @staticmethod
-    def _changes_text(found: dict) -> str:
+    def _changes_text(found: dict, who: str) -> str:
         names = lambda items: ", ".join(items[:60]) + (" …" if len(items) > 60 else "")
         parts = [f"## Zmienione pliki\nKatalog projektu (Twój katalog roboczy): {found['root']}"]
         if found["separable"] == "none":
@@ -624,7 +640,7 @@ class Reviews:
                          + ("Poniżej są WSZYSTKIE niezacommitowane pliki repozytorium i diff względem HEAD; część może nie dotyczyć zadania, a zacommitowanych "
                             "zmian tu nie ma. Nowych, nieśledzonych plików diff nie pokazuje: są na liście, przeczytaj je." if found["git"] else "Poniżej są tylko pliki z dziennika działań (lista może być niepełna), bez diffu."))
         else:
-            parts.append("Lista i diff pochodzą z migawek zrobionych przed turami Claude i po nich, więc wcześniejsze niezacommitowane zmiany "
+            parts.append(f"Lista i diff pochodzą z migawek zrobionych przed turami {who} i po nich, więc wcześniejsze niezacommitowane zmiany "
                          "użytkownika nie są w diffie.")
             if found["separable"] == "partial":
                 parts.append("**Uwaga: migawki nie obejmują całej pracy** z tej rozmowy; porównaj z dziennikiem działań.")
@@ -632,8 +648,8 @@ class Reviews:
             parts.append("**Uwaga:** w tym folderze równolegle pracowała inna rozmowa, więc część zmian może pochodzić od niej.")
         parts.append("\n".join(f"- {f['status']} {f['path']}" for f in found["files"][:300]) or "Nie wykryto zmian w plikach.")
         for key, label in (("dirty_before", "Miały niezacommitowane zmiany użytkownika już przed zadaniem"),
-                           ("between", "Zmieniane także między turami Claude (przez użytkownika lub inny proces)"),
-                           ("after_work", "Zmienione już po pracy Claude; diff ich nie pokazuje, czytaj obecny plik"),
+                           ("between", f"Zmieniane także między turami {who} (przez użytkownika lub inny proces)"),
+                           ("after_work", f"Zmienione już po pracy {who}; diff ich nie pokazuje, czytaj obecny plik"),
                            ("secret", "Wyglądają na sekrety, więc ich treść pominięto"),
                            ("outside", "Edytowane poza katalogiem projektu (bez diffu)")):
             if found[key]:

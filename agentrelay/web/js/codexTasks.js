@@ -247,7 +247,7 @@ export function taskForm(defaults = {}) {
         folder = null;
         let task;
         try {
-          task = await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, from_chat: !!defaults.done, options: defaults.options ?? null, module: codex ? "codex" : "claude", context_seen: contextSeen, ...executor() });
+          task = await call("codex.task_create", { spec: spec(), title: title.value, folder: token ?? "", project_id: defaults.project_id ?? null, conversation_id: defaults.conversation_id ?? null, source_chat: defaults.source_chat ?? null, answer_to: defaults.answer_to ?? null, from_chat: defaults.from_chat ?? !!defaults.done, options: defaults.options ?? null, module: codex ? "codex" : "claude", context_seen: contextSeen, ...executor() });
         } catch (error) { // np. od obejrzenia podglądu doszła nowa treść: pokazujemy ją przed wysłaniem
           folder = token;
           if (!preview.hidden) await showPreview();

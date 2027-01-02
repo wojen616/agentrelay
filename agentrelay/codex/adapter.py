@@ -237,7 +237,7 @@ class CodexChat(Provider):
         if not repo:
             raise ProviderError("folder", tr("codex.test_needs_git"))
         try:
-            tree, branch, _ = isolation.create(repo, f"chat-{uuid.uuid4().hex[:12]}", self.service.worktrees_dir())
+            tree, branch, _ = isolation.create(repo, f"chat-{uuid.uuid4().hex[:12]}", self.service.worktrees_dir(), private=True)
             try:
                 isolation.seed(repo, tree, isolation.dirty(repo))
                 inside = isolation.folder_in(tree, repo, folder)

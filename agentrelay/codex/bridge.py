@@ -99,6 +99,7 @@ class Bridge:
     def __init__(self, service: CodexService, conversation: str, ask):
         self.service, self.conversation, self.ask = service, conversation, ask  # ask(tool, detail, always) → zgoda
         self.delegated = 0
+        self.place = service.app.engine.place(conversation)  # projekt i folder, w których powstaje ta odpowiedź
 
     async def handle(self, message: dict) -> dict:
         """Wiadomość JSON-RPC protokołu MCP."""
@@ -124,13 +125,27 @@ class Bridge:
                 raise ValueError(f"unknown tool {name}")
             if legacy and name == "task_delegate":
                 args = {"provider": "codex", **args}
+            self._allowed()
             value, failed = await getattr(self, name)(**args), False
+            self._allowed()  # narzędzie mogło czekać: wynik nie wychodzi po cofnięciu zgody
         except (ValueError, KeyError, TypeError) as exc:
             value, failed = {"error": str(exc.args[0] if exc.args else exc)}, True
         except Exception:
             log.exception("Narzędzie %s", name)
             value, failed = {"error": tr("common.internal_error")}, True
         return {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}], "isError": failed}
+
+    def _allowed(self) -> None:
+        """Zgoda i miejsce pracy z chwili wywołania, nie z chwili uruchomienia serwera."""
+        if not self.service.config["codex.delegation"]:
+            raise ValueError(tr("task.delegation_off"))
+        if self.service.app.engine.place(self.conversation) != self.place:
+            raise ValueError(tr("task.other_project"))
+
+    async def _consent(self, tool: str, detail: str, always) -> bool:
+        answer = await self.ask(tool, detail, always)
+        self._allowed()  # pytanie mogło czekać długo
+        return answer
 
     # ---- narzędzia -----------------------------------------------------------
     async def provider_status(self) -> dict:
@@ -217,7 +232,7 @@ class Bridge:
         """Spojrzenie poza projekt (rozmowę) to wybór użytkownika, nie modelu."""
         if self.conversation in self.service.wide:
             return
-        if not await self.ask("tasks_all_projects", tr("task.all_projects_ask"), lambda: self.service.wide.add(self.conversation)):
+        if not await self._consent("tasks_all_projects", tr("task.all_projects_ask"), lambda: self.service.wide.add(self.conversation)):
             raise ValueError(tr("codex.rejected"))
 
     async def task_status(self, task_id: str) -> dict:
@@ -282,7 +297,7 @@ class Bridge:
         task = self._task(task_id)
         # Instrukcja z rozmowy o mniejszych uprawnieniach nie może pokierować pracą, która ma większe.
         if permissions.exceeds(task["spec"]["operation"], self._level()):
-            if not await self.ask("task_instruct", f"{task['title']}\n\n{text}", lambda: None):
+            if not await self._consent("task_instruct", f"{task['title']}\n\n{text}", lambda: None):
                 raise ValueError(tr("codex.rejected"))
         await asyncio.to_thread(self.service.tasks.interject, task_id, text)
         return brief(self.service.db.task(task_id))
@@ -303,7 +318,7 @@ class Bridge:
         tasks = self.service.tasks
         if not trusted and not tasks.has_full(task_id):
             detail = "\n".join([task["repo"], state["stat"], *(f"{f['status']} {f['path']}" for f in state["files"])])
-            if not await self.ask("codex_integrate", detail, lambda: tasks.allow_all(task_id)):
+            if not await self._consent("codex_integrate", detail, lambda: tasks.allow_all(task_id)):
                 raise ValueError(tr("codex.rejected"))
         # Ta odpowiedź sama pisze w tym folderze, więc nie liczy się jako zajętość: integruje ją właśnie ona.
         files = await asyncio.to_thread(isolation.apply, task["repo"], task["worktree"], task["base"], task["spec"]["files"])

@@ -397,10 +397,11 @@ def test_15_preview_includes_earlier_results_and_role_instructions(app):
     task = app.create("drugie", project_id=project)
     assert "WCZEŚNIEJSZE-USTALENIE" in task["sent"]
     app.store.save_project({"instructions": "NOWE REGUŁY"}, project)
-    assert "NOWE REGUŁY" in app.tasks.preview(task["id"])
+    assert "NOWE REGUŁY" not in app.tasks.preview(task["id"])  # w kolejce stoi to, co zatwierdzono
     app.tasks.pause(False)
     done = app.finished(task["id"])
-    assert done["spec"]["context_changed"] and "NOWE REGUŁY" in app.fake.jobs[-1].prompt
+    assert done["spec"]["context_changed"] and "NOWE REGUŁY" not in app.fake.jobs[-1].prompt
+    assert "WCZEŚNIEJSZE-USTALENIE" in app.fake.jobs[-1].prompt
 
 
 # ---- 16. pierwsze zadanie zachowuje ustawienia czatu -------------------------------------

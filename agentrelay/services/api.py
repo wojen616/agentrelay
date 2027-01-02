@@ -79,11 +79,26 @@ class Scope:
         return f"codex:{key}" if not self.claude and (key == "new" or key.startswith(("new:", "side:"))) else key
 
 
+def _own_conversations(s: Scope, args: dict) -> None:
+    """Numer rozmowy z drugiego modułu to błąd: jego silnik nie może czytać, zmieniać ani wysyłać tej historii."""
+    for cid in (args.get("id"), (args.get("options") or {}).get("thread_of")):
+        row = isinstance(cid, str) and s.app.store._one("SELECT module FROM conversations WHERE id=?", cid)
+        if row and row["module"] != s.module:
+            raise ValueError(tr("api.other_module"))
+
+
 def shared(name: str, gui: bool = False):
     """Rejestruje metodę dla obu modułów: `name` dla Claude i `codex.name` dla Codexa."""
     def wrap(fn: Callable) -> Callable:
-        METHODS[name] = (lambda app, **args: fn(Scope(app), **args), gui)
-        METHODS[f"codex.{name}"] = (lambda app, **args: fn(Scope(app, "codex"), **args), gui)
+        def bind(module: str) -> Callable:
+            def run(app: App, **args: Any) -> Any:
+                s = Scope(app, module)
+                if name.startswith(("chat.", "thread.")):
+                    _own_conversations(s, args)
+                return fn(s, **args)
+            return run
+        METHODS[name] = (bind("claude"), gui)
+        METHODS[f"codex.{name}"] = (bind("codex"), gui)
         return fn
     return wrap
 
@@ -343,10 +358,50 @@ def chat_archived(s: Scope) -> list:
     return s.store.conversations(archived=True)
 
 
+def _require_still(s: Scope, ids: list[str]) -> None:
+    """Rozmowa z pracą w toku albo zawieszoną zostaje w swoim projekcie: jej kontekst powstał w nim."""
+    active = set(s.engine.active())
+    if any(cid in active or s.store.wait(cid) or s.engine.queued(cid) for cid in ids):
+        raise ValueError(tr("api.move_busy"))
+
+
+def _keep_access(s: Scope, before: dict, changes: dict) -> dict:
+    """Zmiana modelu nie poszerza dostępu. Rozszerzenie to osobny wybór trybu."""
+    params = changes.get("params", before["params"])
+    if params.get("access", "") != before["params"].get("access", ""):  # użytkownik właśnie sam wybrał tryb
+        return changes
+    try:
+        model = changes["model"] or s.engine.default_model(before["project_id"])
+        previous = before["model"] or s.engine.default_model(before["project_id"])
+        access = s.engine.kept_access(previous, model, params.get("access", ""))
+    except ValueError:
+        return changes
+    return changes if access == params.get("access", "") else {**changes, "params": {**params, "access": access}}
+
+
+@rpc("chat.kept_access")
+def chat_kept_access(app: App, model: str, previous: str = "", access: str = "", project_id: str | None = None) -> str:
+    """To samo dla rozmowy, której jeszcze nie ma w bazie."""
+    default = app.engine.default_model(project_id)
+    return app.engine.kept_access(previous or default, model or default, access)
+
+
 @shared("chat.update")
 def chat_update(s: Scope, id: str, changes: dict) -> dict:
     if changes.get("mode") not in (None, *MODES):
         raise ValueError(tr("common.unknown_mode"))
+    before = s.store.conversation(id)
+    if "project_id" in changes and changes["project_id"] != before["project_id"]:
+        root = before["thread_of"] or id
+        _require_still(s, [root, *(t["id"] for t in s.store.threads(root))])
+    if s.claude and "params" in changes and changes["params"].get("access", "") != before["params"].get("access", ""):
+        try:
+            provider = s.engine.provider_id(changes.get("model") or before["model"] or s.engine.default_model(before["project_id"]))
+            changes = {**changes, "params": {**changes["params"], "access_for": provider}}
+        except ValueError:
+            pass
+    elif s.claude and "model" in changes:
+        changes = _keep_access(s, before, changes)
     conv = s.store.update_conversation(id, changes)
     s.emit("lists", {})
     s.emit("conversation", conv)
@@ -382,7 +437,7 @@ def chat_search(s: Scope, query: str) -> list:
     return s.store.search(query)
 
 
-def new_conversation(s: Scope, options: dict) -> dict:
+def new_conversation(s: Scope, options: dict, adopt: bool = True) -> dict:
     """Rozmowa z tego, co przygotowano w edytorze: przy pierwszej wiadomości i przy pierwszym zadaniu tak samo."""
     mode = options.get("mode") or "chat"
     if mode not in MODES:
@@ -390,7 +445,7 @@ def new_conversation(s: Scope, options: dict) -> dict:
     parent = options.get("thread_of")
     conv = s.store.create_conversation(options.get("project_id"), options.get("model"), params=options.get("params"),
                                        thread_of=parent, anchor_id=options.get("anchor_id"), mode=mode)
-    if s.claude and not parent:
+    if adopt and s.claude and not parent:
         s.store.adopt_consultation(conv["id"])
     return conv
 
@@ -544,6 +599,8 @@ def project_save(app: App, values: dict, id: str | None = None, folder: str | No
 
 @rpc("project.delete")
 def project_delete(app: App, id: str) -> None:
+    for s in (Scope(app), Scope(app, "codex")):
+        _require_still(s, [r["id"] for r in app.store._all("SELECT id FROM conversations WHERE project_id=? AND module=?", id, s.module)])
     app.store.delete_project(id)
     app.emit("lists", {})
 

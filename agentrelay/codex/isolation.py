@@ -51,15 +51,21 @@ def dirty(repo: str) -> set[str]:
     return out - {""}
 
 
-def create(repo: str, task: str, base_dir: Path, start: str = "") -> tuple[str, str, str]:
-    """Zwraca (drzewo robocze, gałąź, commit bazowy)."""
+def create(repo: str, task: str, base_dir: Path, start: str = "", private: bool = False) -> tuple[str, str, str]:
+    """Zwraca (drzewo robocze, gałąź, commit bazowy). `private`: jednorazowa kopia do testów jest osobnym klonem,
+    więc to, co w niej powstanie (także z niezatwierdzonych plików), nie trafia do magazynu obiektów użytkownika."""
     base_dir.mkdir(parents=True, exist_ok=True)
     base_dir.chmod(0o700)
     tree, branch = base_dir / task, f"codex/task-{task}"
     if tree.exists():  # może w nim leżeć niezastosowana praca: tego nie kasuje nikt poza jawnym odrzuceniem
         raise GitError(tr("codex.tree_taken", folder=tree))
     base = start or git(repo, "rev-parse", "HEAD").stdout.decode().strip()
-    git(repo, "worktree", "add", "-q", "-b", branch, str(tree), base)
+    if private:
+        git(repo, "clone", "-q", "--shared", "--no-checkout", repo, str(tree))
+        git(tree, "remote", "remove", "origin")
+        git(tree, "checkout", "-q", "-b", branch, base)
+    else:
+        git(repo, "worktree", "add", "-q", "-b", branch, str(tree), base)
     return str(tree), branch, base
 
 

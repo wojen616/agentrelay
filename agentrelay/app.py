@@ -377,10 +377,13 @@ class App(QObject):
                 model, problem, ready = entry["model"], str(exc), False
             found[pid] = {"model": model, "problem": problem, "ready": ready,
                           "effort": self.engine.effort_for({"params": {}, "project_id": pid or None}, model)}
-        found["@reviewer"] = self.codex.reviews.describe()
-        for project in self.store.projects():
-            if self.store.project_roles(project["id"]).get("reviewer"):
-                found.setdefault(f"@reviewer:{project['id']}", self.codex.reviews.describe(project["id"]))
+        # Kto sprawdzi, zależy od autora pracy: klucz bez końcówki to praca Claude, „/codex” to praca Codexa.
+        own = [p["id"] for p in self.store.projects() if self.store.project_roles(p["id"]).get("reviewer")]
+        for author in dict.fromkeys(("claude", *(a.id for a in self.adapters))):
+            suffix = "" if author == "claude" else f"/{author}"
+            found[f"@reviewer{suffix}"] = self.codex.reviews.describe(author=author)
+            for pid in own:
+                found[f"@reviewer{suffix}:{pid}"] = self.codex.reviews.describe(pid, author)
         return found
 
     def refresh_plan(self) -> None:

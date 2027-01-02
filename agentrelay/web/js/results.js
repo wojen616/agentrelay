@@ -8,12 +8,19 @@ import { openDiff } from "./codexTasks.js";
 import { providerName, workers } from "./providers.js";
 
 const button = (label, run, cls = "") => h("button.button.small", { type: "button", class: cls, onclick: run.length ? run : act(run) }, label);
-const previews = new Map(); // miniatury: karta rysuje się po każdej zmianie zadania, plik czytamy raz
+// Miniatury: karta rysuje się po każdej zmianie zadania, więc plik czytamy raz. Pamiętamy tylko ostatnio używane;
+// dużego podglądu wcale, żyje tyle co jego okno.
+export const THUMBNAILS = 40;
+const previews = new Map();
 
 async function preview(artifact, large = false) {
-  const key = `${artifact.id}:${large}`;
-  if (!previews.has(key)) previews.set(key, call("artifacts.preview", { id: artifact.id, large }));
-  return previews.get(key);
+  const read = () => call("artifacts.preview", { id: artifact.id, large });
+  if (large) return read();
+  const found = previews.get(artifact.id) ?? read();
+  previews.delete(artifact.id); // na koniec kolejki: Map pamięta kolejność wstawiania
+  previews.set(artifact.id, found);
+  if (previews.size > THUMBNAILS) previews.delete(previews.keys().next().value);
+  return found;
 }
 
 async function enlarge(artifact) {

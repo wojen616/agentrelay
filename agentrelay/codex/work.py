@@ -159,9 +159,10 @@ class Work:
             self.link(row["conversation_id"], row["id"])
 
     def adopt(self, tid: str) -> str:
-        """Rozmowa, w której można omówić lub poprawić zadanie. Zadanie spoza rozmów (od Claude, z formularza) dostaje nową."""
+        """Rozmowa z Codexem, w której można omówić lub poprawić zadanie. Zadanie bez karty w tym oknie (od Claude,
+        z głównego czatu, z formularza) dostaje osobną: historia głównej rozmowy nigdy tu nie przechodzi."""
         task = self.service.db.task(tid)
-        if found := self.cards(tid):
+        if found := [c for c in self.cards(tid) if self.conversation(c["conversation_id"])]:
             return found[-1]["conversation_id"]
         spec = task["spec"]
         cid = self.store.create_conversation(spec.get("project"), cwd=spec.get("cwd") or "")["id"]

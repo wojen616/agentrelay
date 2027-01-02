@@ -214,5 +214,8 @@ def unpack_backup(source: Path, target: Path) -> None:
     try:  # praca czekająca w chwili robienia kopii nie może po przywróceniu ruszyć sama
         if con.execute("SELECT 1 FROM sqlite_master WHERE name='waits'").fetchone():
             con.execute("DELETE FROM waits")
+        for table in ("tasks", "codex_tasks"):  # kopia sprzed przebudowy ma jeszcze dawną nazwę
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                con.execute(f"UPDATE {table} SET status='paused', stage='restored', resume_at=NULL WHERE status IN ('queued','rate_limited')")
     finally:
         con.close()

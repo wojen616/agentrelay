@@ -49,8 +49,12 @@ on("show-review", (id) => {
 
 const time = (t) => new Date(t * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 // Bez zainstalowanego albo przy wyłączonym Codexie nie ma przycisków; zapisane raporty zostają.
-// Recenzent projektu, a bez własnego przypisania ogólny.
-export const reviewer = (projectId) => state.consultants?.[`@reviewer:${projectId ?? ""}`] ?? state.consultants?.["@reviewer"] ?? { ready: false, name: "" };
+// Recenzent projektu, a bez własnego przypisania ogólny; zawsze względem autora ocenianej pracy.
+export const reviewer = (projectId, author = "claude") => {
+  const key = author && author !== "claude" ? `@reviewer/${author}` : "@reviewer";
+  return state.consultants?.[`${key}:${projectId ?? ""}`] ?? state.consultants?.[key] ?? { ready: false, name: "" };
+};
+export const authorOf = (model) => model?.includes(":") ? model.split(":")[0] : "claude";
 const available = (who) => who.ready || !!(state.codex?.enabled && state.codex.info.installed);
 const mine = (pane, m) => (pane.review?.items ?? []).filter((r) => r.message_id === m.id);
 
@@ -59,7 +63,7 @@ export function reviewKey(pane, m) {
   if (pane.isCodex || !pane.review) return null;
   const items = mine(pane, m), latest = pane.review.items.at(-1)?.id;
   const target = pane.review.target === m.id;
-  const who = reviewer(pane.projectId());
+  const who = reviewer(pane.projectId(), pane.review.author);
   if (!items.length && !target) return null;
   return [target, target && pane.review.tracked, pane.busy(), available(who), who.ready, who.name,
     items.map((r) => [r.id, r.status, r.stage, r.sent, r.id === latest, r.seen]), pane.review.target];
@@ -69,14 +73,14 @@ export function reviewNodes(pane, m) {
   if (pane.isCodex || !pane.review) return [];
   const items = mine(pane, m), latest = pane.review.items.at(-1)?.id;
   const nodes = items.map((r) => card(pane, r, r.id === latest));
-  if (pane.review.target === m.id && !items.length && available(reviewer(pane.projectId())) && !pane.busy()) nodes.push(offer(pane, m));
+  if (pane.review.target === m.id && !items.length && available(reviewer(pane.projectId(), pane.review.author)) && !pane.busy()) nodes.push(offer(pane, m));
   return nodes;
 }
 
 const start = (pane, message) => act(() => call("review.start", { conversation: pane.id, message }));
 
 function startButton(pane, message, label, cls = "") {
-  const who = reviewer(pane.projectId());
+  const who = reviewer(pane.projectId(), authorOf(pane.messages.find((m) => m.id === message)?.model));
   return h("button.button.small.review-start", { type: "button", class: cls, disabled: !who.ready,
     title: who.ready ? tr("review.start_hint", { who: who.name }) : who.problem || tr("codex.unavailable"), onclick: start(pane, message) }, icon("codex"), label);
 }
@@ -84,7 +88,7 @@ function startButton(pane, message, label, cls = "") {
 function offer(pane, m) {
   const fixed = pane.review.items.some((r) => r.sent?.length);
   return h("div.review-offer", startButton(pane, m.id, tr(fixed ? "review.start_fixes" : "review.start")),
-    !reviewer(pane.projectId()).ready && h("small", reviewer(pane.projectId()).problem || tr("codex.unavailable")),
+    !reviewer(pane.projectId(), pane.review.author).ready && h("small", reviewer(pane.projectId(), pane.review.author).problem || tr("codex.unavailable")),
     !pane.review.tracked && h("small", tr("review.untracked")));
 }
 
@@ -107,7 +111,7 @@ function card(pane, r, latest) {
     watcher.observe(el);
   }
   // Przy nowszej odpowiedzi jest osobny przycisk, więc stara karta go nie powtarza.
-  const again = () => latest && pane.review.target === r.message_id && available(reviewer(pane.projectId())) && !pane.busy()
+  const again = () => latest && pane.review.target === r.message_id && available(reviewer(pane.projectId(), pane.review.author)) && !pane.busy()
     && startButton(pane, r.message_id, tr("review.again"), "review-again");
 
   if (r.status === "running") {

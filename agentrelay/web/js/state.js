@@ -72,6 +72,12 @@ export class Pane {
   async change(changes) {
     if (this.id) this.conversation = await this.call("chat.update", { id: this.id, changes });
     else {
+      // Nowy model w jeszcze niezapisanej rozmowie też nie poszerza dostępu.
+      if (this.main && !this.isCodex && changes.model && !("access" in (changes.params ?? {}) && changes.params.access !== this.pending.params?.access)) {
+        const params = { ...this.pending.params, ...changes.params };
+        const access = await call("chat.kept_access", { previous: this.pending.model ?? "", model: changes.model, access: params.access ?? "", project_id: this.pending.project_id ?? null });
+        changes = { ...changes, params: access ? { ...params, access } : params };
+      }
       Object.assign(this.pending, changes);
       if (this.main && "project_id" in changes) { this.rememberPending(); this.emit("moved"); }
     }

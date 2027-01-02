@@ -298,7 +298,9 @@ class CodexService:
         target = self.app.store.conversation(chat)
         if target["module"] == "codex" or not self._routes(project_id):
             return False  # okno Codexa ma własny tryb Worker, a jego wątki to z założenia rozmowy
-        if target["project_id"] != project_id:  # wynik i skrót rozmowy nie mogą przejść między projektami
+        start = self.app.engine.places.get(conv["id"])
+        # Wynik i skrót rozmowy nie mogą przejść między projektami, także gdy rozmowę przeniesiono w trakcie odpowiedzi.
+        if target["project_id"] != project_id or start and start != self.app.engine.place(conv["id"]):
             self._refuse_dispatch(chat, title, tr("task.other_project"))
             return True
         project = self.app.store.project(project_id)["folder"] if project_id else ""
@@ -438,12 +440,21 @@ class CodexService:
             parts.append(tr("codex.report_pending"))
         engine = self.app.engine
         with engine._posting:
-            waiting = [r for r in engine.reports.get(cid, []) if not (r[0] == task["id"] and r[2] == "codex")]
-            engine.reports[cid] = [*waiting, (task["id"], "\n\n".join(p for p in parts if p), "codex", self.report_key(task))]
+            key, text = self.report_key(task), "\n\n".join(p for p in parts if p)
+            with self.app.store.tx() as con:  # na dysk od razu: nowa próba nadpisze rekord zadania
+                sent = con.execute("SELECT 1 FROM deliveries WHERE key=?", (key,)).fetchone()  # wtedy brakuje tylko znacznika
+                if not sent and con.execute("SELECT 1 FROM conversations WHERE id=?", (cid,)).fetchone():
+                    con.execute("INSERT OR REPLACE INTO outbox VALUES(?,?,?,?,?)", (key, cid, task["id"], text, time.time()))
+            self._queue_report(cid, task["id"], text, key)
         try:
             engine._post_reports(cid)
         except KeyError:  # rozmowę usunięto
             engine.reports.pop(cid, None)
+
+    def _queue_report(self, cid: str, tid: str, text: str, key: str) -> None:
+        """Wywoływane pod blokadą wysyłki. Zastępuje tylko ten sam raport, nie raporty innych prób."""
+        reports = self.app.engine.reports
+        reports[cid] = [*(r for r in reports.get(cid, []) if r[3:] != (key,)), (tid, text, "codex", key)]
 
     def report_posted(self, tid: str) -> None:
         try:
@@ -456,6 +467,13 @@ class CodexService:
 
     def deliver_missed(self) -> None:
         """Po uruchomieniu: wszystko, co nie zdążyło trafić do rozmowy (zamknięcie, restart), porcjami i bez limitu."""
+        engine = self.app.engine
+        waiting = self.app.store._all("SELECT * FROM outbox ORDER BY at, rowid")
+        with engine._posting:
+            for row in waiting:
+                self._queue_report(row["conversation_id"], row["task_id"], row["body"], row["key"])
+        for cid in {r["conversation_id"] for r in waiting}:
+            engine._post_reports(cid)
         states = ("completed", "failed", "blocked", "interrupted", "disconnected", "input")
         last = 0
         while rows := self.app.store._all(

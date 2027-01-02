@@ -1,6 +1,6 @@
 // Codex w oknie Claude: przyciski w nagłówku, akcje przy wiadomościach, przekazywanie treści i ustawienia.
 import { tr } from "./i18n.js";
-import { reviewer } from "./review.js";
+import { authorOf, reviewer } from "./review.js";
 import { act, h, icon, toast } from "./dom.js";
 import { call, emit, on } from "./rpc.js";
 import { openDashboard, taskForm } from "./codexTasks.js";
@@ -62,7 +62,7 @@ export function selected(id) {
 export function messageActions(cid, m, projectId, pane) {
   if (m.status === "streaming" || !m.text && !m.attachments.length) return [];
   // Prośba o review idzie do roli Recenzenta, więc nie zależy od tego, czy działa Codex.
-  const askReview = !pane.isCodex && m.role === "assistant" && reviewer(projectId).ready &&
+  const askReview = !pane.isCodex && m.role === "assistant" && reviewer(projectId, authorOf(m.model)).ready &&
     { icon: "check", label: tr("codex.ask_review"), run: async () => { await call("codex.review_message", { conversation: cid, message: m.id }); toast(tr("codex.task_added"), "info", dashboard); } };
   if (!active()) return askReview ? [askReview] : [];
   const delegate = { icon: "activity", label: tr("codex.delegate_to"), run: () => taskForm({ goal: m.role === "user" ? m.text : "", context: m.role === "user" ? "" : m.text, project_id: projectId,
