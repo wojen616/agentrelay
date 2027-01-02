@@ -132,3 +132,17 @@ Decyzje, które zmieniają zachowanie:
 - Przekazanie przez użytkownika zatrzymuje pracę jak anulowanie: agent potrzebuje nowej zgody, by wznowić źródło.
 - Baza: tabela `task_attempts` (historia prób) i wyrównanie projektu istniejących wątków.
 
+## Czwarty code review (19 uwag)
+
+Wszystkie uwagi potwierdziły się w kodzie i zostały poprawione. Testy: `tests/test_review_round4.py`, nowe kroki w `tests/e2e_worker.py` i `tests/e2e_tasks.py`. Komplet: 33 grupy, 504 testy jednostkowe.
+
+Decyzje, które zmieniają zachowanie:
+- Odcisk podglądu obejmuje treść, wykonawcę, model, wysiłek, folder, izolację i załączniki; podgląd pokazuje te parametry.
+- Zatwierdzona treść jest zamrożona w zleceniu (`spec.frozen`): późniejsze instrukcje i wyniki projektu nie dochodzą. Zmieniony diff do przejrzenia wraca po zgodę.
+- Rozmowy z trwającą, zawieszoną lub zakolejkowaną pracą nie da się przenieść ani usunąć jej projektu.
+- Zmiana modelu nie poszerza dostępu trybu domyślnego.
+- Następca (przekazanie, poprawki) dziedziczy izolację.
+- Kopia trybu Test to osobny klon (`git clone --shared`), nie worktree.
+- Okno Codexa nie otwiera rozmów głównego okna; omówienie zadania to osobna rozmowa.
+- Po przywróceniu kopii zapasowej zadania z kolejki są wstrzymane.
+- Baza: tabela `outbox` (raporty czekające na koniec odpowiedzi).

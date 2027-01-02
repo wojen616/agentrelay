@@ -146,6 +146,13 @@ def result_arrives_by_itself_with_an_image_preview():
     wait("!document.querySelector('.dialog')", "zamknięty podgląd")
 
 
+def preview_cache_stays_bounded():
+    js("import(new URL('results.js', document.querySelector('script[type=module]').src).href).then(async (m) => { for (let i = 0; i < 90; i++) await m.preview({ id: `brak-${i}` }).catch(() => {}); "
+       "await m.preview({ id: 'brak-89' }, true).catch(() => {}); window.cache = [m.previews.size, m.THUMBNAILS, m.previews.has('brak-89'), m.previews.has('brak-0')] })")
+    wait("window.cache", "pamięć podręczna", 30)
+    assert js("window.cache") == [40, 40, True, False]
+
+
 def discuss_fills_the_composer():
     press("Omów", "document.querySelector('main .task-card')")
     wait("document.querySelector('main .composer textarea').value.startsWith('Omówmy wynik')", "treść w edytorze")

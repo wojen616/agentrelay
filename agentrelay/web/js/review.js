@@ -54,7 +54,11 @@ export const reviewer = (projectId, author = "claude") => {
   const key = author && author !== "claude" ? `@reviewer/${author}` : "@reviewer";
   return state.consultants?.[`${key}:${projectId ?? ""}`] ?? state.consultants?.[key] ?? { ready: false, name: "" };
 };
-export const authorOf = (model) => model?.includes(":") ? model.split(":")[0] : "claude";
+// Przedrostki „plan:” i brak przedrostka to Claude; inny dostawca ma własny wpis z aplikacji.
+export const authorOf = (model) => {
+  const prefix = model?.includes(":") ? model.split(":")[0] : "";
+  return state.consultants?.[`@reviewer/${prefix}`] ? prefix : "claude";
+};
 const available = (who) => who.ready || !!(state.codex?.enabled && state.codex.info.installed);
 const mine = (pane, m) => (pane.review?.items ?? []).filter((r) => r.message_id === m.id);
 

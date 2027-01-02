@@ -11,9 +11,9 @@ const button = (label, run, cls = "") => h("button.button.small", { type: "butto
 // Miniatury: karta rysuje się po każdej zmianie zadania, więc plik czytamy raz. Pamiętamy tylko ostatnio używane;
 // dużego podglądu wcale, żyje tyle co jego okno.
 export const THUMBNAILS = 40;
-const previews = new Map();
+export const previews = new Map();
 
-async function preview(artifact, large = false) {
+export async function preview(artifact, large = false) {
   const read = () => call("artifacts.preview", { id: artifact.id, large });
   if (large) return read();
   const found = previews.get(artifact.id) ?? read();

@@ -149,7 +149,7 @@ def accept_in_existing_chat_keeps_text_files_and_folder():
     h.until(lambda: tasks(), "zadanie")
     task = tasks()[0]
     assert task["spec"]["cwd"] == str(FOLDER) and task["spec"]["goal"] == TEXT and task["spec"]["operation"] == "write"
-    assert len(task["spec"]["attachments"]) == 1 and "Pracujemy nad overlayem" in task["spec"]["context"], task["spec"]
+    assert len(task["spec"]["attachments"]) == 1 and "Pracujemy nad overlayem" in task["spec"]["brief"], task["spec"]
     assert choice["asked"] == asked, "folder nie jest wymagany ponownie"
     h.until(lambda: h.app.codex.db.task(task["id"])["status"] == "completed", "zadanie skończone", 30)
     calls = [json.loads(x) for x in (tmp / "bin-codex" / "codex_calls.jsonl").read_text().splitlines()]
@@ -287,6 +287,44 @@ def task_view_leads_back_to_the_conversation():
     click(".task-next .discuss")
     wait("document.querySelector('.task-view').hidden && !document.querySelector('main .composer').hidden", "powrót")
     assert h.app.codex.current == cid and mode() == "Chat" and len(store().thread(cid)) == count
+
+
+def details_of_the_first_task_in_an_empty_chat_keep_it_in_the_chat():
+    tab("Chat")
+    new_chat()
+    clear()
+    tab("Worker")
+    assert h.app.codex.current is None
+    js("(document.querySelector('main .composer textarea').focus(), document.execCommand('insertText', false, 'zlecenie z formularza'))")
+    h.spin(.3)
+    click(".worker-bar .button:not(.carried)")
+    wait("document.querySelectorAll('.dialog select').length >= 4", "formularz")
+    js("[...document.querySelectorAll('.dialog button')].find(b => b.textContent === 'Zleć zadanie').click()")
+    wait("document.querySelector('main .task-card')", "karta w nowej rozmowie")
+    task = max(tasks(), key=lambda t: t["created_at"])
+    assert task["spec"]["goal"] == "zlecenie z formularza" and task["conversation_id"] == h.app.codex.current is not None
+    assert value() == ""
+
+
+def minimal_context_keeps_the_chat_out_of_the_worker():
+    h.app.config.set("tasks.context", "minimal")
+    h.app.emit("settings", h.app.config.all())
+    tab("Chat")
+    new_chat()
+    clear()
+    say("PRYWATNA NOTATKA")
+    say(TEXT)
+    click(".worker-offer .primary")
+    wait("document.querySelector('main .composer textarea').value.length > 0", "treść w edytorze")
+    assert js("document.querySelector('.worker-bar .carried').hidden")
+    count = len(tasks())
+    choice["path"] = str(FOLDER)
+    js("document.querySelector('main .composer .send').click()")
+    h.until(lambda: len(tasks()) == count + 1, "zadanie")
+    task = max(tasks(), key=lambda t: t["created_at"])
+    assert "PRYWATNA" not in json.dumps(task["spec"]) + task["sent"], task["spec"]
+    h.app.config.set("tasks.context", "project")
+    h.app.emit("settings", h.app.config.all())
 
 
 h.run(globals())

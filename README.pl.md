@@ -73,11 +73,13 @@ Rozmowa może przechodzić między Claude i Codexem, bo historia należy do apli
 
 ## Tryby i uprawnienia
 
-**Chat** (bez narzędzi), **Odczyt**, **Test** (polecenia bez zmian w plikach), **Zapis**. Egzekwują je narzędzia i sandbox dostawcy, nie treść promptu; zmiana modelu ani przekazanie zadania ich nie poszerza, a „zezwalaj w tej rozmowie” przestaje działać po zmianie dostawcy lub trybu. Codex w trybach Odczyt i Test nie może nawet poprosić o wyjście poza sandbox. Claude nie ma sandboxa poleceń, więc w jego zadaniach i w trybie Test każde polecenie wymaga zgody; Codex działa w sandboxie (bez sieci, zapis tylko w folderze zadania i w `/tmp`). Tryb Test nigdy nie pracuje na oryginale u Codexa: zadanie i rozmowa dostają kopię (drzewo Git), więc rozmowa w tym trybie wymaga repozytorium. Automatyczne przejęcie nie przenosi zadania innego niż odczyt z sandboxa do dostawcy bez sandboxa.
+**Chat** (bez narzędzi), **Odczyt**, **Test** (polecenia bez zmian w plikach), **Zapis**. Egzekwują je narzędzia i sandbox dostawcy, nie treść promptu; zmiana modelu ani przekazanie zadania ich nie poszerza, a „zezwalaj w tej rozmowie” przestaje działać po zmianie dostawcy lub trybu. Codex w trybach Odczyt i Test nie może nawet poprosić o wyjście poza sandbox. Claude nie ma sandboxa poleceń, więc w jego zadaniach i w trybie Test każde polecenie wymaga zgody; Codex działa w sandboxie (bez sieci, zapis tylko w folderze zadania i w `/tmp`). Tryb Test nigdy nie pracuje na oryginale u Codexa: zadanie i rozmowa dostają kopię, więc rozmowa w tym trybie wymaga repozytorium. Ta kopia to osobny klon, więc niezatwierdzone pliki nie trafiają do magazynu obiektów Twojego repozytorium. Gdy po zmianie modelu tryb „domyślny” dawałby więcej niż dotąd, rozmowa zostaje przy dawnym poziomie, aż sam wybierzesz wyższy. Automatyczne przejęcie nie przenosi zadania innego niż odczyt z sandboxa do dostawcy bez sandboxa.
 
 ## Zadania w tle
 
 Zadanie zlecisz przyciskiem **+ Zadanie** przy polu wiadomości, w **Task Center** albo prosząc konsultanta. Limit równoległych zadań ustawisz w **Ustawienia → Zadania** (domyślnie 2). Zadania zapisujące pracują w osobnym drzewie Git, dopóki nie przejrzysz diffu i go nie zastosujesz; aplikacja nie commituje. Drzewo startuje od ostatniego commita.
+
+Wykonawca dostaje tę treść, którą zatwierdziłeś: instrukcje i wyniki, które dojdą w projekcie później, go nie obejmują (wyjątkiem są wyniki zadań, na które zlecenie czeka). Rozmowy nie da się przenieść do innego projektu, dopóki trwa w niej odpowiedź, czeka na wznowienie albo ma wiadomości w kolejce. Po przywróceniu kopii zapasowej zadania z kolejki są wstrzymane, aż je wznowisz.
 
 Stany: w kolejce, wstrzymane, uruchamianie, w toku, czeka na odpowiedź lub zgodę, czeka na limit, ukończone, nieudane, anulowane, zablokowane, przerwane, rozłączone. Ukończone zadanie ma też ocenę: cel osiągnięty, częściowo, nieosiągnięty albo nieznany. Nie ma zmyślonych pasków postępu: widać czas, ostatni potwierdzony etap i dziennik.
 
@@ -151,7 +153,7 @@ Codex w Ask Codex i Prompt Workshop wie, co w tym wątku zlecono Claude, co z te
 
 Adresy WWW i e-mail oraz istniejące ścieżki w rozmowach, raportach i logach są klikalne i otwierają się w domyślnych aplikacjach systemu; `src/main.ts:125:8` otwiera edytor w tym miejscu. Programów aplikacja w ten sposób nie uruchamia, tylko pokazuje ich folder. Prawy przycisk kopiuje adres lub ścieżkę.
 
-Żeby odróżnić zmiany Claude od Twoich, aplikacja przed każdą turą z dostępem do plików i po niej kopiuje pliki projektu do własnego katalogu danych (w Twoim repozytorium nic nie zapisuje). Nie da się tego zrobić dla katalogu domowego, bardzo dużych folderów i pracy wykonanej przy wyłączonym Codexie; raport wtedy to napisze. Treść rozmowy i zmiany trafiają do OpenAI.
+Żeby odróżnić zmiany Claude od Twoich, aplikacja przed każdą turą z dostępem do plików i po niej kopiuje pliki projektu do własnego katalogu danych (w Twoim repozytorium nic nie zapisuje). Nie da się tego zrobić dla katalogu domowego, bardzo dużych folderów i pracy wykonanej, gdy nie było dostępnego recenzenta; raport wtedy to napisze. Treść rozmowy i zmiany trafiają do OpenAI.
 
 ## Skróty
 

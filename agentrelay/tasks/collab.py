@@ -70,7 +70,9 @@ class Collaboration:
                 limit: str | None = None) -> dict:
         spec = {"cwd": task["spec"]["cwd"], "files": task["spec"]["files"], **spec}
         return self.tasks.create(title, spec, source, task["priority"], task["conversation_id"], project_id=task["spec"].get("project"),
-                                 role=role, provider=provider, model=model, parent_id=task["id"], limit=limit)
+                                 role=role, provider=provider, model=model, parent_id=task["id"], limit=limit,
+                                 # Następca pracuje tak jak poprzednik: zmiana ustawienia nie zdejmuje mu izolacji.
+                                 isolation_mode=task["spec"].get("isolation", ""))
 
     def handoff(self, tid: str, provider: str = "", note: str = "", model: str = "", source: str = "user",
                 limit: str | None = None) -> dict:
